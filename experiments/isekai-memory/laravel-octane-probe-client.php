@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use IlluminateFoundation\Application;
+use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Laravel\Octane\Contracts\Client;
 use Laravel\Octane\OctaneResponse;
