@@ -253,7 +253,19 @@ impl Lease{
         // Compare owner-thread acknowledged reset with detached reset.
         // Keep the same timeout, commands, exclusive capacity and discard policy.
         if pool.sync_reset{
+            // Sample only the existing diagnostic stream, never the standard profile.
+            let cpu_time=||{
+                let mut ts=libc::timespec{tv_sec:0,tv_nsec:0};
+                if unsafe{libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID,&mut ts)}==0{
+                    Some(ts.tv_sec as u128*1_000_000_000+ts.tv_nsec as u128)
+                }else{None}
+            };
+            let wall=sampled.then(Instant::now);
+            let cpu=if sampled{cpu_time()}else{None};
             rt.block_on(pool.recycle(back,if sampled{Some(&pool.profile)}else{None}));
+            if let (Some(wall),Some(cpu),Some(end))=(wall,cpu,if sampled{cpu_time()}else{None}){
+                eprintln!("MYSQL_NATIVE_RESET_OWNER_SAMPLE wall_ns={} cpu_ns={}",wall.elapsed().as_nanos(),end.saturating_sub(cpu));
+            }
             drop(slot);
             drop(admission);
             return

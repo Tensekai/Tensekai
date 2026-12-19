@@ -1472,7 +1472,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let (tx,rx)=crossbeam_channel::bounded::<Job>(inflight);
     let admission=Arc::new(Semaphore::new(inflight));
-    let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1");
+    let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
     // Immutable startup opt-in; disabled by default, no scheduler change for normal requests.
     let experimental_io=std::env::var("SAKER_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");

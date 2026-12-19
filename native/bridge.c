@@ -963,7 +963,7 @@ typedef enum {
     PR_PHASE_CLEANUP, PR_PHASE_RUNTIME, PR_PHASE_GLOBALS, PR_PHASE_RESTORE,
     PR_PHASE_OBJECT_CHECK, PR_PHASE_STATIC_CHECK, PR_PHASE_FUNCTION_CHECK,
     PR_PHASE_OBJECT_APPLY, PR_PHASE_STATIC_APPLY, PR_PHASE_FUNCTION_APPLY,
-    PR_PHASE_SURVIVORS, PR_PHASE_WEAKMAP, PR_PHASE_FINALIZE, PR_PHASE_ROOT,
+    PR_PHASE_SURVIVORS, PR_PHASE_WEAKMAP, PR_PHASE_FINALIZE, PR_PHASE_ROOT, PR_PHASE_EPOCH,
     PR_PHASE_COUNT
 } pr_phase;
 static __thread int pr_phase_enabled;
@@ -971,15 +971,25 @@ static __thread int pr_phase_enabled;
 // Read once per owning OS thread, never from request-mutated PHP state.
 static __thread bool pr_opt_cache,pr_opt_sync,pr_opt_restore_plan,pr_opt_deferred_cleanup;
 #endif
-static __thread uint64_t pr_phase_ns[PR_PHASE_COUNT],pr_phase_calls[PR_PHASE_COUNT];
-static inline uint64_t pr_phase_begin(void){
-    return pr_phase_enabled?pr_now_ns():0;
+static __thread uint64_t pr_phase_ns[PR_PHASE_COUNT],pr_phase_cpu_ns[PR_PHASE_COUNT],pr_phase_calls[PR_PHASE_COUNT];
+typedef struct { uint64_t wall,cpu; } pr_phase_stamp;
+static inline uint64_t pr_thread_cpu_ns(void){
+    struct timespec ts;
+    if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)!=0) return 0;
+    return (uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
 }
-static inline void pr_phase_end(pr_phase phase,uint64_t start){
-    if(start){pr_phase_ns[phase]+=pr_elapsed(start,pr_now_ns());pr_phase_calls[phase]++;}
+static inline pr_phase_stamp pr_phase_begin(void){
+    return pr_phase_enabled?(pr_phase_stamp){pr_now_ns(),pr_thread_cpu_ns()}:(pr_phase_stamp){0,0};
+}
+static inline void pr_phase_end(pr_phase phase,pr_phase_stamp start){
+    if(start.wall){
+        pr_phase_ns[phase]+=pr_elapsed(start.wall,pr_now_ns());
+        pr_phase_cpu_ns[phase]+=pr_elapsed(start.cpu,pr_thread_cpu_ns());
+        pr_phase_calls[phase]++;
+    }
 }
 static inline int pr_phase_call(pr_phase phase,int (*fn)(void)){
-    uint64_t start=pr_phase_begin();
+    pr_phase_stamp start=pr_phase_begin();
     int result=fn();
     pr_phase_end(phase,start);
     return result;
@@ -989,12 +999,12 @@ static void pr_phase_dump(void){
     static const char *const names[PR_PHASE_COUNT]={
         "select","bootstrap","prepare","dispatch","cleanup","runtime","globals","restore",
         "object_check","static_check","function_check","object_apply","static_apply",
-        "function_apply","survivors","weakmap_recheck","finalize","root"
+        "function_apply","survivors","weakmap_recheck","finalize","root","zend_epoch_restore"
     };
     if(!pr_phase_enabled)return;
     for(unsigned i=0;i<PR_PHASE_COUNT;i++)
-        if(pr_phase_calls[i])fprintf(stderr,"ISEKAI_PHASE_PROFILE phase=%s calls=%llu ns=%llu\n",names[i],
-            (unsigned long long)pr_phase_calls[i],(unsigned long long)pr_phase_ns[i]);
+        if(pr_phase_calls[i])fprintf(stderr,"ISEKAI_PHASE_PROFILE phase=%s calls=%llu ns=%llu cpu_ns=%llu\n",names[i],
+            (unsigned long long)pr_phase_calls[i],(unsigned long long)pr_phase_ns[i],(unsigned long long)pr_phase_cpu_ns[i]);
     pr_phase_enabled=0;
 }
 #endif
@@ -2694,7 +2704,7 @@ static int pr_boot_state_restore(void){
     pr_static_write_plan *selected=pr_restore_plan_enabled()?&writes:NULL;
     // All phases are read-only before apply. Report independent failures
     // even when another phase already requires recycling this world.
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     int objects_ok=pr_object_preflight(&budget);
     pr_phase_end(PR_PHASE_OBJECT_CHECK,phase);
     phase=pr_phase_begin();
@@ -3644,7 +3654,7 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
             zval_ptr_dtor(&s->warm_fiber);ZVAL_UNDEF(&s->warm_fiber);
         }
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
-        uint64_t phase=pr_phase_begin();
+        pr_phase_stamp phase=pr_phase_begin();
         if(good)good=pr_native_http_cleanup(res,s->warm_resource_floor,&recycle,&stage,pr_opt_deferred_cleanup);
         pr_phase_end(PR_PHASE_CLEANUP,phase);
         phase=pr_phase_begin();
@@ -3659,7 +3669,9 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
     }
     if(s->epoch&&good&&!recycle){
         F32_CHECK(!s->epoch_retired&&persistent_http_idle&&!pr_opt_deferred_cleanup,"epoch idle cleanup");
+        pr_phase_stamp epoch_phase=pr_phase_begin();
         F32_CHECK(pr_zend_epoch_restore(s->epoch),"epoch restore preflight");
+        pr_phase_end(PR_PHASE_EPOCH,epoch_phase);
     }
     s->warm_rc=pr_native_http_result(res,good,recycle,(const char *)stage);
     F32_CHECK(!SG(server_context),"warm logical SAPI detached");
@@ -3677,7 +3689,7 @@ static int pr_fixed32_warm_step(pr_fixed32_slot *s,int start,int cancel){
     zval result,arg,ignored;
     ZVAL_UNDEF(&result);ZVAL_UNDEF(&arg);ZVAL_UNDEF(&ignored);
     volatile int wait=0,good=0;
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     F32_CHECK(!zend_fiber_switch_blocked()&&!EG(current_execute_data),"warm owner fiber boundary");
     zend_first_try {
         zend_execute_data *frame=pr_http_enter_boundary();
@@ -3747,7 +3759,7 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
         if(pr_opt_cache||pr_opt_sync)fprintf(stderr,"ISEKAI_OPTIMIZATION cache=%d sync_only=%d\n",(int)pr_opt_cache,(int)pr_opt_sync);
         profile_initialized=1;
     }
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     pr_fixed32_warm_select(id);
     pr_phase_end(PR_PHASE_SELECT,phase);
     pr_fixed32_slot *s=&pr_fixed32_slots[id];
@@ -3805,7 +3817,7 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
     pr_phase_end(PR_PHASE_ROOT,phase);return wait;
 }
 int pr_fixed32_warm_resume(int id,int cancel){
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     pr_fixed32_warm_select(id);
     pr_phase_end(PR_PHASE_SELECT,phase);
     pr_fixed32_slot *s=&pr_fixed32_slots[id];
