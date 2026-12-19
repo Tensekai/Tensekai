@@ -157,6 +157,8 @@ with tempfile.TemporaryDirectory(prefix='tensei-http-') as td:
         assert len(seal)>=owners and len(dirty)>=owners, 'missing Z1 HTTP ownership evidence'
         (out/'z1-ownership.json').write_text(json.dumps(dict(seal=seal,dirty=dirty),indent=2))
         for line in seal+dirty:print(line,flush=True)
+    if os.environ.get('TENSEI_LARAVEL_OCTANE_PROBE')=='1':
+        assert text.count('TENSEI_PROBE_OCTANE_WORKER 2.28.0')==owners, 'missing Octane proof per owner'
     assert text.count('TENSEI_HTTP_OWNER_DRAINED')==owners and f'TENSEI_HTTP_DRAINED owners={owners}' in text,text[-12000:]
     if gate_only and mode in ('resident-block','resident-bulk'):
         assert text.count('TENSEI_LIGHT_HTTP_OK')==owners,text[-12000:]

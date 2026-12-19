@@ -1,0 +1,123 @@
+name: Laravel Classic-style and Octane on Tensei HTTP probe
+on:
+  push:
+    branches: [benchmark/probe-laravel-classic-octane]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PHP_INI_SCAN_DIR: ''
+      APP_RUNNING_IN_CONSOLE: 'false'
+      TENSEI_OWNERS: '4'
+      TENSEI_REPEATS: '2'
+      TENSEI_SECONDS: '7'
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CFLAGS: '-O2 -fno-lto'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-epoch-sdk
+          path: ${{ runner.temp }}/probe-sdk
+          github-token: ${{ github.token }}
+          run-id: 50513978503
+      - name: Validate and reuse the consolidated PHP SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p probe-results .build-core-epoch
+          gh api 'repos/Tensekai/Tensekai/actions/runs/50513978503' |
+            jq -e '.head_sha=="275ee7ed8cdc938bee75ae0adf941b3ed46a333f" and .conclusion=="success"' >/dev/null
+          gh api 'repos/Tensekai/Tensekai/compare/373bc0785cd42f2e2fafb8bd0416e7ad853347bd...275ee7ed8cdc938bee75ae0adf941b3ed46a333f' |
+            jq -e 'all(.files[]; .filename!="experiments/isekai-tsrm/patch.py" and .filename!="experiments/isekai-memory/patch.py" and .filename!="scripts/patch-mysqlnd-handle.py")' >/dev/null
+          sdk=$RUNNER_TEMP/probe-sdk
+          expected=$(awk 'NR==1{print $1}' "$sdk/core-epoch-sdk.sha256")
+          printf '%s  %s\n' "$expected" "$sdk/core-epoch-sdk.tar.gz" | sha256sum -c -
+          tar -C .build-core-epoch -xzf "$sdk/core-epoch-sdk.tar.gz"
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+          php="$PWD/.build-core-epoch/php/bin/php"
+          php_config="$PWD/.build-core-epoch/php/bin/php-config"
+          test "$("$php_config" --prefix)" = "$PWD/.build-core-epoch/php"
+          "$php" -n -r 'exit(PHP_VERSION_ID === 80513 && PHP_ZTS ? 0 : 1);'
+          "$php_config" --configure-options > probe-results/php-config.txt
+          "$php" -n -m > probe-results/php-modules.txt
+          "$php" -n -v > probe-results/php-version.txt
+          printf 'PHP_CONFIG=%s\nPROBE_PHP=%s\n' "$php_config" "$php" >> "$GITHUB_ENV"
+          printf 'sdk_run=50513978503\nsdk_source=275ee7ed8cdc938bee75ae0adf941b3ed46a333f\nsdk_archive_sha256=%s\n' "$expected" > probe-results/build-provenance.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: tensei-z29-laravel
+          path: pinned-laravel
+          github-token: ${{ github.token }}
+          run-id: 49773405544
+      - name: Install and export one pinned Laravel and Octane fixture
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/laravel-vendor"
+          vendor="$RUNNER_TEMP/laravel-vendor"
+          printf '%s\n' '{"name":"tensekai/probe-laravel-fixture","require":{"laravel/framework":"^13.0"},"config":{"platform":{"php":"8.5.13"}}}' > "$vendor/composer.json"
+          cp pinned-laravel/laravel-composer.lock "$vendor/composer.lock"
+          c=("$PROBE_PHP" -n "$(command -v composer)" --working-dir="$vendor")
+          "${c[@]}" require laravel/octane:2.28.0 --no-update --no-interaction
+          "${c[@]}" update laravel/octane --no-dev --no-interaction --no-plugins --no-scripts --prefer-dist
+          "${c[@]}" check-platform-reqs --no-dev
+          cp "$vendor/composer.lock" probe-results/composer.lock
+          python3 tests/laravel_native_lifecycle.py --vendor "$vendor/vendor" --export-app "$RUNNER_TEMP/laravel-app" --output probe-results/fixture
+          python3 benchmarks/competitive_suite.py laravel "$RUNNER_TEMP/suite.json"
+          "$PROBE_PHP" -n -l experiments/isekai-memory/laravel.php
+          "$PROBE_PHP" -n -l experiments/isekai-memory/laravel-octane-probe-client.php
+          python3 -m py_compile experiments/isekai-memory/laravel-client.py
+      - name: Build the standalone probe with ThinLTO and Rust profiling
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools-preview
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/probe-build"
+          export RUSTFLAGS="-Cprofile-generate=$RUNNER_TEMP/rust-prof"
+          m=experiments/isekai-memory/http/Cargo.toml
+          cargo generate-lockfile --manifest-path "$m"
+          cp experiments/isekai-memory/http/Cargo.lock probe-results/probe-cargo.lock
+          cargo build --locked --release --manifest-path "$m"
+          echo "PROBE_BIN=$CARGO_TARGET_DIR/release/tensei-http-probe" >> "$GITHUB_ENV"
+          sha256sum "$CARGO_TARGET_DIR/release/tensei-http-probe" > probe-results/training-binary.txt
+      - name: Verify both HTTP lifecycles and train on the same routes
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          mkdir -p "$RUNNER_TEMP/rust-prof"
+          TENSEI_REPEATS=1 TENSEI_SECONDS=5 bash experiments/isekai-memory/run-laravel-probe-pair.sh training
+      - name: Rebuild with matched Rust PGO plus ThinLTO
+        run: |
+          set -euo pipefail
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          profdata="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata"
+          mapfile -t profiles < <(find "$RUNNER_TEMP/rust-prof" -type f -name '*.profraw' -size +0c)
+          test "${#profiles[@]}" -ge 1
+          "$profdata" merge -o "$RUNNER_TEMP/probe.profdata" "${profiles[@]}"
+          "$profdata" show "$RUNNER_TEMP/probe.profdata" > probe-results/pgo-profile.txt
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/probe-build"
+          export RUSTFLAGS="-Cprofile-use=$RUNNER_TEMP/probe.profdata -Cllvm-args=-pgo-warn-missing-function"
+          cargo build --locked --manifest-path experiments/isekai-memory/http/Cargo.toml --release
+          sha256sum "$PROBE_BIN" "$RUNNER_TEMP/probe.profdata" >> probe-results/build-provenance.txt
+          rustc -vV > probe-results/rustc.txt
+          uname -a > probe-results/host.txt
+          lscpu >> probe-results/host.txt
+          git rev-parse HEAD >> probe-results/build-provenance.txt
+      - name: Measure Classic-style and Isekai Octane on the same probe
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          bash experiments/isekai-memory/run-laravel-probe-pair.sh measured
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: laravel-tensei-probe-paired
+          path: probe-results

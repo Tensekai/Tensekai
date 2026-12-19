@@ -5,16 +5,32 @@ use Illuminate\Contracts\Http\Kernel;
 if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('SAKER_FIXTURE_DB') === '1') throw new RuntimeException('CI fixture only');
 $root=getenv('TENSEI_APP');
 require $root.'/vendor/autoload.php';
-$app=require $root.'/bootstrap/app.php';
+$octane=getenv('TENSEI_LARAVEL_OCTANE_PROBE')==='1';
+if($octane){
+    if(getenv('TENSEI_RESET_MODE')!=='tracked-verified'||getenv('SAKER_COMPARE_OCTANE')!=='1')
+        throw new RuntimeException('Octane probe requires verified tracking');
+    require __DIR__.'/laravel-octane-probe-client.php';
+    $version=ltrim(\Composer\InstalledVersions::getPrettyVersion('laravel/octane')??'','v');
+    if($version!=='2.28.0')throw new RuntimeException('Expected pinned Octane');
+    $worker=new \Laravel\Octane\Worker(new \Laravel\Octane\ApplicationFactory($root),new TenseiOctaneProbeClient());
+    $worker->boot();
+    $app=$worker->application();
+    if(!$app->getProvider(\Laravel\Octane\OctaneServiceProvider::class))
+        throw new RuntimeException('Octane provider not active');
+    $GLOBALS['tensei_laravel_octane']=$worker;
+    error_log('TENSEI_PROBE_OCTANE_WORKER '.$version);
+}else{
+    $app=require $root.'/bootstrap/app.php';
+    $app->instance('request',Request::create('/'));
+    $kernel=$app->make(Kernel::class);
+    $kernel->bootstrap();
+    $GLOBALS['tensei_laravel_kernel']=$kernel;
+}
 $app->instance('fixture.boot',bin2hex(random_bytes(8)));
 $app->instance('fixture.autoload',bin2hex(random_bytes(8)));
 $app->scoped('fixture.scope',static fn()=>request()->header('X-Fixture-Identity'));
-$app->instance('request',Request::create('/'));
-$kernel=$app->make(Kernel::class);
-$kernel->bootstrap();
 $GLOBALS['tensei_laravel_app']=$app;
-$GLOBALS['tensei_laravel_kernel']=$kernel;
-unset($app,$kernel,$root);
+unset($app,$kernel,$root,$worker,$octane,$version);
 function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):array{
     $server=['SERVER_PROTOCOL'=>'HTTP/1.1','SERVER_NAME'=>'localhost','SERVER_PORT'=>80,'HTTP_HOST'=>'localhost','REMOTE_ADDR'=>'127.0.0.1','HTTP_ACCEPT'=>'application/json'];
     $cookies=[];$form=[];
@@ -29,6 +45,18 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
     }
     if($method==='POST'&&str_starts_with($server['CONTENT_TYPE']??'','application/x-www-form-urlencoded'))parse_str($body,$form);
     $request=Request::create($uri,$method,$form,$cookies,[],$server,$body);
+    if(isset($GLOBALS['tensei_laravel_octane'])){
+        $worker=$GLOBALS['tensei_laravel_octane'];
+        $context=new \Laravel\Octane\RequestContext([]);
+        try {
+            $worker->handle($request,$context);
+            if(isset($context->data['error']))throw $context->data['error'];
+            return $context->data['result']??throw new RuntimeException('Octane returned no response');
+        } finally {
+            unset($context,$request);
+            $worker->operationReleased();
+        }
+    }
     $kernel=$GLOBALS['tensei_laravel_kernel'];
     static $detail=null;
     $detail??=getenv('TENSEI_DETAIL')==='1';
