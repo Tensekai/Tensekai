@@ -43,6 +43,7 @@ mod error_pages;
 mod telemetry;
 mod metrics;
 mod reverse_proxy;
+mod classic_fpm;
 mod load_balance;
 mod private_delivery;
 mod download_registry;
@@ -134,6 +135,7 @@ struct Job {
 }
 struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
 struct App {
+    classic_fpm_socket:Option<PathBuf>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
@@ -667,7 +669,7 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     // As in the existing root controller, Zend executes the approved filename
     // (OPcache/__FILE__ semantics). Trusted deploy tree required until
     // race-safe PHP execution is independently validated.
-    if script.name!="/index.php"{
+    if script.name!="/index.php"||app.classic_fpm_socket.is_some(){
         let root=app.public_fd.clone();let name=script.name.clone();
         let permit=match app.admission.clone().try_acquire_owned(){
             Ok(p)=>p,Err(_)=>return plain(StatusCode::SERVICE_UNAVAILABLE,"Request admission limit reached")
@@ -706,7 +708,7 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     let mut ticket=None;
     // Persistent generations are not yet integrated with response-cache
     // tickets. Bypass only PHP caching until generation fencing is proven.
-    if !app.persistent_php&&!restricted&&app.basic_auth.is_none()&&!app.private_delivery.as_ref().is_some_and(|p|p.allow_php)&&cache_epoch.is_some()&&nominated.is_empty()&&req.body().size_hint().exact()==Some(0){
+    if app.classic_fpm_socket.is_none()&&!app.persistent_php&&!restricted&&app.basic_auth.is_none()&&!app.private_delivery.as_ref().is_some_and(|p|p.allow_php)&&cache_epoch.is_some()&&nominated.is_empty()&&req.body().size_hint().exact()==Some(0){
         if let (Some(p),Some(epoch),Some(authority))=(&policy,cache_epoch,authority.as_ref()){
             let mode=http_cache::request_mode(req.method(),req.headers());
             if mode!=http_cache::RequestMode::Bypass&&!p.cache().header_denied(req.headers()){
@@ -787,6 +789,21 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
         Err(_)=>return plain(StatusCode::REQUEST_TIMEOUT,"Request body timeout")
     };
     vars.push(("CONTENT_LENGTH".into(),body.len().to_string()));
+    if let Some(socket)=&app.classic_fpm_socket{
+        let out=match tokio::time::timeout(Duration::from_secs(60),classic_fpm::respond(socket,&vars,&body)).await{
+            Ok(Ok(out))=>out,
+            Ok(Err(_))=>return plain(StatusCode::BAD_GATEWAY,"PHP-FPM response unavailable"),
+            Err(_)=>return plain(StatusCode::GATEWAY_TIMEOUT,"PHP-FPM request timed out"),
+        };
+        let mut reply=Response::new(if method=="HEAD"||out.status==StatusCode::NO_CONTENT||out.status==StatusCode::NOT_MODIFIED{
+            Body::empty()
+        }else{admitted_body(out.body,Arc::new(permit))});
+        *reply.status_mut()=out.status;
+        *reply.headers_mut()=out.headers;
+        if mark_app||reply.status().is_client_error()||reply.status().is_server_error(){reply.extensions_mut().insert(response_policy::ApplicationResponse);}
+        if restricted{reply.extensions_mut().insert(hotlink::Restricted);}
+        return reply
+    }
     let (tx,rx)=oneshot::channel();
     if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
         return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
@@ -1041,7 +1058,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if args.iter().any(|x|x=="--help"||x=="-h"){
         println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
     }
-    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
+    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,classic_fpm_socket,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
     if handoff_sock.is_some()&&hosts.is_empty(){return Err("experimental handoff requires explicit site hosts".into())}
     let deploy_socket=std::env::var_os("TENSEKAI_DEPLOY_CONTROL_SOCKET").map(PathBuf::from);
@@ -1049,6 +1066,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if deploy_socket.is_some()&&handoff_sock.is_some(){return Err("standalone deploy control is not a managed supervisor endpoint".into())}
     let inspector_php=std::env::var_os("TENSEKAI_EXPERIMENTAL_INSPECTOR_PHP").map(PathBuf::from);
     std::env::remove_var("TENSEKAI_EXPERIMENTAL_INSPECTOR_PHP");
+    if classic_fpm_socket.is_some()&&(handoff_sock.is_some()||inspector_php.is_some()||deploy_socket.is_some()||
+       std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").is_some()){
+        return Err("classic_fpm_socket is only available in standalone Classic".into())
+    }
     if inspector_php.is_some()&&handoff_sock.is_some(){return Err("admission observer shadow is standalone only".into())}
     let public_relative=public.strip_prefix(&root)?;
     let mount_scopes=routing::MountTable::from_entrypoints(entrypoints.iter().map(|(name,_)|{
@@ -1514,7 +1535,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let (logging,log_writer,metrics_endpoint)=match logging{Some(settings)=>{let (log,writer,endpoint)=telemetry::start(settings)?;(Some(log),writer,endpoint)},None=>(None,None,None)};
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}
     let shutdown_log=logging.clone();
+    if classic_fpm_socket.is_some(){println!("TENSEKAI_CLASSIC_FPM_ACTIVE transport=unix");}
     let app=Arc::new(App{
+        classic_fpm_socket,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_snapshot_bridge,
         #[cfg(feature="experimental-ci-snapshot-bridge")]

@@ -45,8 +45,8 @@ impl IsekaiConfig{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Php { #[serde(default)] isekai:Option<IsekaiConfig>, #[serde(default)] extensions:Vec<String>, #[serde(default)] required_extensions:Vec<String>, #[serde(default,rename="runtime_id")] _runtime_id:Option<String>, #[serde(default)] locked_ini:Vec<String>, #[serde(default="default_ini")] ini:PathBuf, #[serde(default)] entrypoints:Option<Vec<String>>, #[serde(default)] application_roots:std::collections::BTreeMap<String,PathBuf>, #[serde(default="default_true")] forward_authorization:bool, #[serde(default)] persistent_bootstrap:Option<PathBuf>, #[serde(default)] persistent:bool, #[serde(default)] persistent_auto:bool, #[serde(default="crate::persistent_watch::default_excludes")] persistent_watch_exclude:Vec<PathBuf> }
-impl Default for Php { fn default()->Self { Self { isekai:None,extensions:Vec::new(),required_extensions:Vec::new(),_runtime_id:None,locked_ini:Vec::new(),ini:default_ini(),entrypoints:None,application_roots:Default::default(),forward_authorization:true,persistent_bootstrap:None,persistent:false,persistent_auto:false,persistent_watch_exclude:crate::persistent_watch::default_excludes() } } }
+struct Php { #[serde(default)] classic_fpm_socket:Option<PathBuf>, #[serde(default)] isekai:Option<IsekaiConfig>, #[serde(default)] extensions:Vec<String>, #[serde(default)] required_extensions:Vec<String>, #[serde(default,rename="runtime_id")] _runtime_id:Option<String>, #[serde(default)] locked_ini:Vec<String>, #[serde(default="default_ini")] ini:PathBuf, #[serde(default)] entrypoints:Option<Vec<String>>, #[serde(default)] application_roots:std::collections::BTreeMap<String,PathBuf>, #[serde(default="default_true")] forward_authorization:bool, #[serde(default)] persistent_bootstrap:Option<PathBuf>, #[serde(default)] persistent:bool, #[serde(default)] persistent_auto:bool, #[serde(default="crate::persistent_watch::default_excludes")] persistent_watch_exclude:Vec<PathBuf> }
+impl Default for Php { fn default()->Self { Self { classic_fpm_socket:None,isekai:None,extensions:Vec::new(),required_extensions:Vec::new(),_runtime_id:None,locked_ini:Vec::new(),ini:default_ini(),entrypoints:None,application_roots:Default::default(),forward_authorization:true,persistent_bootstrap:None,persistent:false,persistent_auto:false,persistent_watch_exclude:crate::persistent_watch::default_excludes() } } }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
@@ -70,6 +70,7 @@ pub struct Config {
     pub entrypoints:Vec<(String,PathBuf)>,
     pub application_roots:std::collections::BTreeMap<String,PathBuf>,
     pub ini:Option<PathBuf>,
+    pub classic_fpm_socket:Option<PathBuf>,
     pub forward_authorization:bool,
     pub locked_ini:Vec<String>,
     pub required_extensions:Vec<String>,
@@ -204,7 +205,20 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
     let mut selected=std::collections::HashSet::new();
     if raw.php.extensions.len()>128||raw.php.extensions.iter().any(|name|name.is_empty()||name.len()>128||!name.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_')||!selected.insert(name)){return Err("invalid or duplicate managed extension selection".into())}
     if scripts.is_empty()&&!raw.php.extensions.is_empty(){return Err("managed extensions require PHP entrypoints".into())}
-    let ini=if scripts.is_empty(){None}else{
+    let classic_fpm_socket=raw.php.classic_fpm_socket.map(|path|->Result<PathBuf>{
+        use std::os::unix::fs::FileTypeExt;
+        if !path.is_absolute()||path.as_os_str().len()>100||std::fs::canonicalize(&path)?!=path||
+           path.starts_with(&root)||!std::fs::symlink_metadata(&path)?.file_type().is_socket(){
+            return Err("classic_fpm_socket must be a canonical Unix socket outside the application root".into())
+        }
+        if scripts.is_empty()||raw.php.persistent||raw.php.persistent_auto||raw.php.persistent_bootstrap.is_some()||
+           raw.php.isekai.is_some()||raw.php._runtime_id.is_some()||!raw.php.locked_ini.is_empty()||!raw.php.extensions.is_empty()||
+           !raw.php.required_extensions.is_empty()||raw.php.ini!=default_ini()||raw.private_delivery.is_some(){
+            return Err("classic_fpm_socket requires standalone Classic with FPM-managed INI and extensions".into())
+        }
+        Ok(path)
+    }).transpose()?;
+    let ini=if scripts.is_empty()||classic_fpm_socket.is_some(){None}else{
         let ini=std::fs::canonicalize(base.join(raw.php.ini))?;
         if !ini.is_file() || ini.starts_with(&root){return Err("PHP ini must be a file outside application root".into())}
         Some(ini)
@@ -236,7 +250,7 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
     let proxy=raw.proxy.map(|c|c.compile(base,&root,listen)).transpose()?;
     let private_delivery=raw.private_delivery.map(|c|c.compile(&root,&public)).transpose()?;
     if bandwidth.is_some()&&proxy.as_ref().is_some_and(|p|p.has_websocket()){return Err("WebSocket routes cannot use HTTP response bandwidth policy".into())}
-    Ok(Config{listen,threads,inflight,root,observer_root,public,entrypoints:scripts,application_roots,ini,locked_ini:raw.php.locked_ini,required_extensions:raw.php.required_extensions,extensions:raw.php.extensions,forward_authorization:raw.php.forward_authorization,persistent_bootstrap:raw.php.persistent_bootstrap,persistent:raw.php.persistent,persistent_auto:raw.php.persistent_auto,isekai:raw.php.isekai,persistent_watch_exclude:raw.php.persistent_watch_exclude,tls,reject_expired,static_policy:raw.static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy,private_delivery})
+    Ok(Config{listen,threads,inflight,root,observer_root,public,entrypoints:scripts,application_roots,ini,classic_fpm_socket,locked_ini:raw.php.locked_ini,required_extensions:raw.php.required_extensions,extensions:raw.php.extensions,forward_authorization:raw.php.forward_authorization,persistent_bootstrap:raw.php.persistent_bootstrap,persistent:raw.php.persistent,persistent_auto:raw.php.persistent_auto,isekai:raw.php.isekai,persistent_watch_exclude:raw.php.persistent_watch_exclude,tls,reject_expired,static_policy:raw.static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy,private_delivery})
 }
 pub fn load(args:&[String])->Result<Config> {load_mode(args,false,false,false)}
 pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {

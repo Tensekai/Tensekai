@@ -1,0 +1,43 @@
+name: Experimental Classic Unix FastCGI / NTS
+on:
+  push:
+    branches: [experiment/classic-fpm-nts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  classic-fpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain and PHP-FPM interoperability test dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev libxml2-dev php8.3-fpm
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: php-embed-zts-ubuntu24-${{ hashFiles('scripts/build-php.sh') }}
+      - name: Build the default runtime and test FastCGI parser
+        run: |
+          set -euo pipefail
+          bash scripts/build-php.sh
+          export PHP_CONFIG="$PWD/.build/php/bin/php-config"
+          cargo test --release --bin phrunner classic_fpm
+          cargo build --release --bin phrunner
+      - name: Qualify actual PHP-FPM processes and embedded Classic regressions
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 tests/classic_fpm_nts.py target/release/phrunner /usr/sbin/php-fpm8.3 | tee results/classic-fpm.log
+          python3 tests/classic_native_response.py target/release/phrunner results/native-classic.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classic-fpm-nts-evidence
+          path: results
