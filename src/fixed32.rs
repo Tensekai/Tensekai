@@ -36,6 +36,7 @@ struct Frame {
     native_wait:bool,
     ticket:u64,
     generation:u64,
+    armed_at:Option<Instant>,
 }
 impl Frame{
     fn new(job:Job)->Box<Self>{
@@ -44,7 +45,7 @@ impl Frame{
             request:NativeRequest{method:std::ptr::null(),uri:std::ptr::null(),query:std::ptr::null(),script:std::ptr::null(),
             content_type:std::ptr::null(),cookie:std::ptr::null(),authorization:std::ptr::null(),body:std::ptr::null(),body_len:0,
             vars:std::ptr::null(),vars_len:0,profile:0,proto_num:0,stream:std::ptr::null_mut(),diagnostic_mode:0},
-            response:NativeResponse::default(),timer:None,native_wait:false,ticket:0,generation:0});
+            response:NativeResponse::default(),timer:None,native_wait:false,ticket:0,generation:0,armed_at:None});
         let j=f.job.as_ref().unwrap();let scratch=&mut f.scratch;
         let fields=[&j.method,&j.uri,&j.query,&j.content_type,&j.cookie,&j.authorization];
         let size=fields.iter().map(|s|s.len()+1).sum::<usize>()+j.vars.iter().map(|(k,v)|k.len()+v.len()+2).sum::<usize>();
@@ -216,6 +217,11 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     if adaptive{println!("ISEKAI_ADAPTIVE_READY owner={owner} max_isekai={capacity}");}
     let(mut admitted,mut completed,mut abandoned,mut peak)=(0u64,0u64,0u64,0usize);
     let mut native_waits=0u64;
+    let diagnostic=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    // Experiment only. Preserve admission/ticket/cancellation/cleanup contracts.
+    let ready_batch=std::env::var("SAKER_ISEKAI_READY_BATCH").as_deref()==Ok("1");
+    if ready_batch { println!("ISEKAI_READY_BATCH owner={owner} admissions=4 completions=8"); }
+    let(mut queue_ns,mut queue_count,mut fd_wait_ns,mut ready_resume_ns,mut fd_count)=(0u128,0u64,0u128,0u128,0u64);
     loop{
         for id in 0..capacity{
             if slots[id].as_ref().is_some_and(|f|f.closed()){
@@ -231,7 +237,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             // Prefer lowest already-hot world. New worlds are opened only
             // while previous worlds have suspended; still bound admission
             // so a continuous stream of synchronous jobs cannot starve I/O.
-            if quantum>=capacity&&slots.iter().any(Option::is_some){break}
+            if quantum>=(if ready_batch{4.min(capacity)}else{capacity}) && slots.iter().any(Option::is_some){break}
             let start=if adaptive{0}else{next};
             let Some(id)=(0..capacity).map(|i|(i+start)%capacity).find(|&i|slots[i].is_none()) else{break};
             let active=slots.iter().any(Option::is_some);
@@ -254,17 +260,23 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             }else{0};
             if warm&&!adaptive{next=(id+1)%capacity;}
             quantum+=1;
+            if diagnostic {
+                if let Some(queued)=job.queued_at{queue_ns+=queued.elapsed().as_nanos();queue_count+=1;}
+            }
             let mut f=Frame::new(job);admitted+=1;
             let wait=unsafe{if let Some(p)=persistent.as_ref(){
                 pr_fixed32_warm_begin(id as i32,&f.request,&mut f.response,p.bootstrap.as_ptr(),boot_generation)
             }else{pr_fixed32_begin(id as i32,&f.request,&mut f.response)}};
             if wait==0{f.complete(id,false,warm);completed+=1}
-            else{f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);peak=peak.max(slots.iter().filter(|x|x.is_some()).count());}
+            else{f.armed_at=diagnostic.then(Instant::now);f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);peak=peak.max(slots.iter().filter(|x|x.is_some()).count());}
         }
         if slots.iter().all(Option::is_none){if closed{break}continue}
+        // Bound both sides: up to eight ready resumptions, then revisit
+        // cancellations and new admissions. Never wait on subsequent polls.
+        for resume_index in 0..(if ready_batch {8.min(capacity)} else {1}) {
         let(mut id,mut generation,mut ticket,mut status)=(0,0,0,-1);
-        match unsafe{broker::isekai_ready_take(2,&mut id,&mut generation,&mut ticket,&mut status)}{
-            0=>{},1=>{
+        match unsafe{broker::isekai_ready_take(if resume_index==0{2}else{0},&mut id,&mut generation,&mut ticket,&mut status)}{
+            0=>break,1=>{
                 let id=id as usize;assert!(id<capacity);
                 let mut f=slots[id].take().expect("completion without live slot");
                 assert_eq!((generation,ticket),(f.generation,f.ticket));
@@ -280,15 +292,23 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
                 }
                 let cancel=f.closed();
                 let resume=if cancel{1}else if native&&status!=1{2}else{0};
+                if diagnostic && native {
+                    if let (Some(armed),Some(age))=(f.armed_at.take(),broker::isekai_ready_age_ns()){
+                        fd_wait_ns+=armed.elapsed().as_nanos().saturating_sub(age);
+                        ready_resume_ns+=age;fd_count+=1;
+                    }
+                }
                 let wait=unsafe{if warm{pr_fixed32_warm_resume(id as i32,resume)}else{pr_fixed32_resume(id as i32,resume)}};
                 if wait==0{f.complete(id,cancel,warm);if cancel{abandoned+=1}else{completed+=1}}
-                else{assert!(!cancel);f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);}
+                else{assert!(!cancel);f.armed_at=diagnostic.then(Instant::now);f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);}
             },_=>panic!("invalid broker result")
+        }
         }
     }
     assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1);
     unsafe{if warm{pr_fixed32_warm_shutdown()}else{pr_fixed32_root_shutdown()}};
     assert_eq!(admitted,completed+abandoned);
+    if diagnostic{println!("ISEKAI_SCHEDULER_PHASE owner={owner} queue_count={queue_count} queue_ns={queue_ns} fd_count={fd_count} fd_submit_to_ready_ns={fd_wait_ns} ready_to_resume_ns={ready_resume_ns}");}
     if warm{println!("ISEKAI_NATIVE_FD_WAITS owner={owner} count={native_waits}");}
     if warm{println!("ISEKAI_WARM_FIXED32_DRAINED admitted={admitted} completed={completed} abandoned={abandoned} peak={peak} owner={owner}");}
     else{println!("SAKER_FIXED32_MAIN_DRAINED admitted={admitted} completed={completed} abandoned={abandoned} peak={peak} owner={owner}");}

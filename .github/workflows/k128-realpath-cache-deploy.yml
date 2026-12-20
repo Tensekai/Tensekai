@@ -1,7 +1,7 @@
 name: K128 realpath cache and generation freshness
 on:
   push:
-    branches: [test/k128-realpath-cache-deploy-20261220]
+    branches: [test/k128-realpath-cache-deploy-20261220, experiment/core-cache-ready-consolidation-20261220, main]
 permissions:
   contents: read
   actions: read

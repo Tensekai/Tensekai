@@ -1,10 +1,12 @@
 name: ISEKAI core native FD and K128 qualification
 on:
   push:
-    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, main]
+    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, fix/isekai-bootstrap-unit-enum, experiment/runtime-phase-attribution-20261220, experiment/runtime-phase-enum-profile-20261220, experiment/isekai-ready-batch-20261220, experiment/core-cache-ready-consolidation-20261220, fix/isekai-canonical-backed-enum, main]
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  SAKER_ISEKAI_READY_BATCH: ${{ (github.ref_name == 'experiment/isekai-ready-batch-20261220' || github.ref_name == 'experiment/core-cache-ready-consolidation-20261220') && '1' || '0' }}
 jobs:
   native-fd:
     runs-on: ubuntu-24.04

@@ -18,6 +18,7 @@
 #include <Zend/zend_gc.h>
 #include <Zend/zend_closures.h>
 #include <Zend/zend_fibers.h>
+#include <Zend/zend_enum.h>
 #ifdef SAKER_FIXED32
 #include <Zend/zend_interfaces.h>
 #endif
@@ -962,7 +963,7 @@ typedef enum {
     PR_PHASE_CLEANUP, PR_PHASE_RUNTIME, PR_PHASE_GLOBALS, PR_PHASE_RESTORE,
     PR_PHASE_OBJECT_CHECK, PR_PHASE_STATIC_CHECK, PR_PHASE_FUNCTION_CHECK,
     PR_PHASE_OBJECT_APPLY, PR_PHASE_STATIC_APPLY, PR_PHASE_FUNCTION_APPLY,
-    PR_PHASE_SURVIVORS, PR_PHASE_WEAKMAP, PR_PHASE_FINALIZE, PR_PHASE_ROOT,
+    PR_PHASE_SURVIVORS, PR_PHASE_WEAKMAP, PR_PHASE_FINALIZE, PR_PHASE_ROOT, PR_PHASE_EPOCH,
     PR_PHASE_COUNT
 } pr_phase;
 static __thread int pr_phase_enabled;
@@ -970,15 +971,25 @@ static __thread int pr_phase_enabled;
 // Read once per owning OS thread, never from request-mutated PHP state.
 static __thread bool pr_opt_cache,pr_opt_sync,pr_opt_restore_plan,pr_opt_deferred_cleanup;
 #endif
-static __thread uint64_t pr_phase_ns[PR_PHASE_COUNT],pr_phase_calls[PR_PHASE_COUNT];
-static inline uint64_t pr_phase_begin(void){
-    return pr_phase_enabled?pr_now_ns():0;
+static __thread uint64_t pr_phase_ns[PR_PHASE_COUNT],pr_phase_cpu_ns[PR_PHASE_COUNT],pr_phase_calls[PR_PHASE_COUNT];
+typedef struct { uint64_t wall,cpu; } pr_phase_stamp;
+static inline uint64_t pr_thread_cpu_ns(void){
+    struct timespec ts;
+    if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)!=0) return 0;
+    return (uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
 }
-static inline void pr_phase_end(pr_phase phase,uint64_t start){
-    if(start){pr_phase_ns[phase]+=pr_elapsed(start,pr_now_ns());pr_phase_calls[phase]++;}
+static inline pr_phase_stamp pr_phase_begin(void){
+    return pr_phase_enabled?(pr_phase_stamp){pr_now_ns(),pr_thread_cpu_ns()}:(pr_phase_stamp){0,0};
+}
+static inline void pr_phase_end(pr_phase phase,pr_phase_stamp start){
+    if(start.wall){
+        pr_phase_ns[phase]+=pr_elapsed(start.wall,pr_now_ns());
+        pr_phase_cpu_ns[phase]+=pr_elapsed(start.cpu,pr_thread_cpu_ns());
+        pr_phase_calls[phase]++;
+    }
 }
 static inline int pr_phase_call(pr_phase phase,int (*fn)(void)){
-    uint64_t start=pr_phase_begin();
+    pr_phase_stamp start=pr_phase_begin();
     int result=fn();
     pr_phase_end(phase,start);
     return result;
@@ -988,12 +999,12 @@ static void pr_phase_dump(void){
     static const char *const names[PR_PHASE_COUNT]={
         "select","bootstrap","prepare","dispatch","cleanup","runtime","globals","restore",
         "object_check","static_check","function_check","object_apply","static_apply",
-        "function_apply","survivors","weakmap_recheck","finalize","root"
+        "function_apply","survivors","weakmap_recheck","finalize","root","zend_epoch_restore"
     };
     if(!pr_phase_enabled)return;
     for(unsigned i=0;i<PR_PHASE_COUNT;i++)
-        if(pr_phase_calls[i])fprintf(stderr,"ISEKAI_PHASE_PROFILE phase=%s calls=%llu ns=%llu\n",names[i],
-            (unsigned long long)pr_phase_calls[i],(unsigned long long)pr_phase_ns[i]);
+        if(pr_phase_calls[i])fprintf(stderr,"ISEKAI_PHASE_PROFILE phase=%s calls=%llu ns=%llu cpu_ns=%llu\n",names[i],
+            (unsigned long long)pr_phase_calls[i],(unsigned long long)pr_phase_ns[i],(unsigned long long)pr_phase_cpu_ns[i]);
     pr_phase_enabled=0;
 }
 #endif
@@ -1710,7 +1721,7 @@ static int pr_global_matches(void){
 // slots are eligible for the bounded, non-callback restore below.
 #define PR_BOOT_OBJECT_MAX 8192
 #define PR_BOOT_PROPERTY_MAX 65536
-typedef struct {zend_object *obj;uint32_t slots;zval *values;bool *direct;bool lazy;bool dynamic_aliased;bool dirty;HashTable *dynamic;const void *reflection_scope,*reflection_property;HashTable *weakmap_entries;} pr_boot_object;
+typedef struct {zend_object *obj;uint32_t slots;zval *values;bool *direct;bool lazy;bool dynamic_aliased;bool dirty;HashTable *dynamic;const void *reflection_scope,*reflection_property;HashTable *weakmap_entries;zend_string *enum_case_name;zval enum_case_value;} pr_boot_object;
 #ifdef SAKER_FIXED32
 extern bool saker_reflection_property_metadata(zend_object *,const void **,const void **);
 #endif
@@ -1785,6 +1796,35 @@ static bool pr_plain_object_layout(zend_object *obj){
         (obj->ce->type==ZEND_USER_CLASS||obj->ce==zend_standard_class_def)&&
         !zend_object_is_lazy(obj);
 }
+// Only a materialized canonical singleton in its own class constant table
+// is eligible. Never resolve constants or invoke user code during validation.
+static zend_string *pr_boot_enum_case(zend_object *obj){
+    zend_class_entry *ce=obj->ce;
+    uint8_t backing=ce->enum_backing_type;
+    if(!(ce->ce_flags&ZEND_ACC_ENUM)||
+       (backing!=IS_UNDEF&&backing!=IS_LONG&&backing!=IS_STRING)||
+       obj->handlers!=&zend_enum_object_handlers||
+       ce->default_properties_count!=(backing==IS_UNDEF?1:2)||
+       obj->properties||ce->destructor||zend_object_is_lazy(obj)||
+       !(GC_FLAGS(obj)&GC_NOT_COLLECTABLE)||(GC_FLAGS(obj)&IS_OBJ_WEAKLY_REFERENCED))return NULL;
+    zval *name=zend_enum_fetch_case_name(obj);
+    if(Z_TYPE_P(name)!=IS_STRING||Z_PROP_FLAG_P(name)!=0)return NULL;
+    if(backing!=IS_UNDEF){
+        zval *value=zend_enum_fetch_case_value(obj);
+        if(Z_TYPE_P(value)!=backing||Z_PROP_FLAG_P(value)!=0)return NULL;
+    }
+    zend_class_constant *entry=zend_hash_find_ptr(CE_CONSTANTS_TABLE(ce),Z_STR_P(name));
+    if(!entry||entry->ce!=ce||!(ZEND_CLASS_CONST_FLAGS(entry)&ZEND_CLASS_CONST_IS_CASE)||
+       Z_TYPE(entry->value)!=IS_OBJECT||Z_OBJ(entry->value)!=obj)return NULL;
+    return Z_STR_P(name);
+}
+static bool pr_boot_enum_value_matches(zend_object *obj,const zval *before){
+    if(obj->ce->enum_backing_type!=Z_TYPE_P(before))return false;
+    if(Z_TYPE_P(before)==IS_UNDEF)return true;
+    zval *value=zend_enum_fetch_case_value(obj);
+    if(Z_TYPE_P(before)==IS_LONG)return Z_LVAL_P(before)==Z_LVAL_P(value);
+    return zend_string_equals(Z_STR_P(before),Z_STR_P(value));
+}
 static void pr_object_release(void){
     persistent_opaque_bootstrap=false;
     if(persistent_object_ids){
@@ -1798,6 +1838,10 @@ static void pr_object_release(void){
         if(p->direct)efree(p->direct);
         if(p->dynamic){zend_hash_destroy(p->dynamic);FREE_HASHTABLE(p->dynamic);}
         if(p->weakmap_entries)zend_release_properties(p->weakmap_entries);
+        if(p->enum_case_name){
+            zend_string_release(p->enum_case_name);
+            zval_ptr_dtor(&p->enum_case_value);
+        }
         OBJ_RELEASE(p->obj);
     }
     if(persistent_objects)efree(persistent_objects);
@@ -1808,7 +1852,7 @@ static int pr_object_snapshot(void){
     uint32_t count=0,properties=0;
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
-        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)))continue;
+        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_enum_case(obj)))continue;
         uint32_t slots=obj->ce->default_properties_count;
         uint32_t dynamic=obj->properties?zend_hash_num_elements(obj->properties):0;
         if(++count>PR_BOOT_OBJECT_MAX||slots>PR_BOOT_PROPERTY_MAX-properties)return 0;
@@ -1822,10 +1866,21 @@ static int pr_object_snapshot(void){
     zend_hash_init(persistent_object_ids,count,NULL,NULL,0);
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
-        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)))continue;
+        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_enum_case(obj)))continue;
         pr_boot_object *p=&persistent_objects[persistent_objects_count++];
         p->obj=obj;GC_ADDREF(obj);
         zend_hash_index_add_ptr(persistent_object_ids,(zend_ulong)(uintptr_t)obj,obj);
+        zend_string *enum_case=pr_boot_enum_case(obj);
+        if(enum_case){
+            p->enum_case_name=zend_string_copy(enum_case);
+            ZVAL_UNDEF(&p->enum_case_value);
+            if(obj->ce->enum_backing_type!=IS_UNDEF){
+                zval *value=zend_enum_fetch_case_value(obj);
+                if(Z_TYPE_P(value)==IS_LONG)ZVAL_LONG(&p->enum_case_value,Z_LVAL_P(value));
+                else ZVAL_STR(&p->enum_case_value,zend_string_init(Z_STRVAL_P(value),Z_STRLEN_P(value),0));
+            }
+            continue;
+        }
         if(pr_reflection_metadata(obj,&p->reflection_scope,&p->reflection_property))continue;
         if(pr_weakmap_type(obj)){
             p->weakmap_entries=pr_weakmap_view(obj);
@@ -1972,6 +2027,13 @@ static int pr_object_preflight(size_t *budget){
     for(uint32_t i=0;i<persistent_objects_count;i++){
         pr_boot_object *p=&persistent_objects[i];zend_object *obj=p->obj;
         p->dirty=false;
+        if(p->enum_case_name){
+            zend_string *name=pr_boot_enum_case(obj);
+            if(!name||!zend_string_equals(name,p->enum_case_name)||!pr_boot_enum_value_matches(obj,&p->enum_case_value)){
+                fprintf(stderr,"SAKER_NATIVE_ENUM_BASELINE_CHANGED\n");ok=0;
+            }
+            continue;
+        }
         if(p->weakmap_entries){
             if(!pr_weakmap_compare(p)){ok=0;}
             continue;
@@ -2055,7 +2117,7 @@ static void pr_object_apply(void){
     // objects cannot reach zero references during this operation.
     for(uint32_t i=0;i<persistent_objects_count;i++){
         pr_boot_object *p=&persistent_objects[i];
-        if(p->reflection_property||p->weakmap_entries)continue;
+        if(p->reflection_property||p->weakmap_entries||p->enum_case_name)continue;
 #ifdef SAKER_FIXED32
         // Preflight still checks every property. Apply may skip a fully
         // unchanged object; no user callbacks run between the two phases.
@@ -2568,7 +2630,7 @@ static void pr_opaque_bootstrap_check(void){
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
         if(!obj||!IS_OBJ_VALID(obj))continue;
-        if(pr_tracked_object(obj)&&(obj->ce==zend_ce_closure||pr_reflection_metadata_valid(obj)||pr_weakmap_type(obj)))continue;
+        if(pr_tracked_object(obj)&&(obj->ce==zend_ce_closure||pr_reflection_metadata_valid(obj)||pr_weakmap_type(obj)||pr_boot_enum_case(obj)))continue;
         if(!pr_plain_object_layout(obj)||!pr_tracked_object(obj)){
             persistent_opaque_bootstrap=true;
             // List distinct blockers in one CI run, not just the first.
@@ -2667,7 +2729,7 @@ static int pr_boot_state_restore(void){
     pr_static_write_plan *selected=pr_restore_plan_enabled()?&writes:NULL;
     // All phases are read-only before apply. Report independent failures
     // even when another phase already requires recycling this world.
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     int objects_ok=pr_object_preflight(&budget);
     pr_phase_end(PR_PHASE_OBJECT_CHECK,phase);
     phase=pr_phase_begin();
@@ -3617,7 +3679,7 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
             zval_ptr_dtor(&s->warm_fiber);ZVAL_UNDEF(&s->warm_fiber);
         }
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
-        uint64_t phase=pr_phase_begin();
+        pr_phase_stamp phase=pr_phase_begin();
         if(good)good=pr_native_http_cleanup(res,s->warm_resource_floor,&recycle,&stage,pr_opt_deferred_cleanup);
         pr_phase_end(PR_PHASE_CLEANUP,phase);
         phase=pr_phase_begin();
@@ -3632,7 +3694,9 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
     }
     if(s->epoch&&good&&!recycle){
         F32_CHECK(!s->epoch_retired&&persistent_http_idle&&!pr_opt_deferred_cleanup,"epoch idle cleanup");
+        pr_phase_stamp epoch_phase=pr_phase_begin();
         F32_CHECK(pr_zend_epoch_restore(s->epoch),"epoch restore preflight");
+        pr_phase_end(PR_PHASE_EPOCH,epoch_phase);
     }
     s->warm_rc=pr_native_http_result(res,good,recycle,(const char *)stage);
     F32_CHECK(!SG(server_context),"warm logical SAPI detached");
@@ -3650,7 +3714,7 @@ static int pr_fixed32_warm_step(pr_fixed32_slot *s,int start,int cancel){
     zval result,arg,ignored;
     ZVAL_UNDEF(&result);ZVAL_UNDEF(&arg);ZVAL_UNDEF(&ignored);
     volatile int wait=0,good=0;
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     F32_CHECK(!zend_fiber_switch_blocked()&&!EG(current_execute_data),"warm owner fiber boundary");
     zend_first_try {
         zend_execute_data *frame=pr_http_enter_boundary();
@@ -3720,7 +3784,7 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
         if(pr_opt_cache||pr_opt_sync)fprintf(stderr,"ISEKAI_OPTIMIZATION cache=%d sync_only=%d\n",(int)pr_opt_cache,(int)pr_opt_sync);
         profile_initialized=1;
     }
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     pr_fixed32_warm_select(id);
     pr_phase_end(PR_PHASE_SELECT,phase);
     pr_fixed32_slot *s=&pr_fixed32_slots[id];
@@ -3778,7 +3842,7 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
     pr_phase_end(PR_PHASE_ROOT,phase);return wait;
 }
 int pr_fixed32_warm_resume(int id,int cancel){
-    uint64_t phase=pr_phase_begin();
+    pr_phase_stamp phase=pr_phase_begin();
     pr_fixed32_warm_select(id);
     pr_phase_end(PR_PHASE_SELECT,phase);
     pr_fixed32_slot *s=&pr_fixed32_slots[id];
