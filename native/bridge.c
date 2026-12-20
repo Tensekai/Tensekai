@@ -2394,12 +2394,12 @@ typedef struct {
 } pr_immutable_method_plan;
 static __thread HashTable *pr_immutable_method_plans[PR_WARM_WORLD_COUNT];
 #define pr_method_plans (pr_immutable_method_plans[pr_warm_owner])
-static void pr_method_plan_dtor(zval *v){efree(Z_PTR_P(v));}
+static void pr_method_plan_dtor(zval *v){pefree(Z_PTR_P(v),1);}
 #endif
 static void pr_function_static_release(void){
 #ifdef SAKER_FIXED32
     if(pr_method_plans){
-        zend_hash_destroy(pr_method_plans);FREE_HASHTABLE(pr_method_plans);
+        zend_hash_destroy(pr_method_plans);pefree(pr_method_plans,1);
         pr_method_plans=NULL;
     }
 #endif
@@ -2547,8 +2547,12 @@ static pr_immutable_method_plan *pr_method_candidates(zend_class_entry *ce){
        !(ce->ce_flags&ZEND_ACC_IMMUTABLE)||!(ce->ce_flags&ZEND_ACC_LINKED))return NULL;
     HashTable *table=&ce->function_table;
     if(!pr_method_plans){
-        ALLOC_HASHTABLE(pr_method_plans);
-        zend_hash_init(pr_method_plans,32,NULL,pr_method_plan_dtor,0);
+        /* TLS survives the differential Zend heap rollback. Allocate the
+         * immutable metadata index outside that rollback domain; no request
+         * values or mutable class pointers are retained. Generation teardown
+         * owns and destroys the entire index. */
+        pr_method_plans=pemalloc(sizeof(HashTable),1);
+        zend_hash_init(pr_method_plans,32,NULL,pr_method_plan_dtor,1);
     }
     zend_ulong id=(zend_ulong)(uintptr_t)ce;
     pr_immutable_method_plan *p=zend_hash_index_find_ptr(pr_method_plans,id);
@@ -2559,7 +2563,8 @@ static pr_immutable_method_plan *pr_method_candidates(zend_class_entry *ce){
     ZEND_HASH_FOREACH_PTR(table,fn){
         if(fn->type==ZEND_USER_FUNCTION&&fn->op_array.static_variables)n++;
     }ZEND_HASH_FOREACH_END();
-    p=safe_emalloc(n,sizeof(zend_function *),sizeof(*p));
+    /* n is bounded by the already-checked immutable method table size. */
+    p=pemalloc(sizeof(*p)+(size_t)n*sizeof(zend_function *),1);
     p->data=table->arData;p->used=table->nNumUsed;p->count=table->nNumOfElements;p->n=0;
     ZEND_HASH_FOREACH_PTR(table,fn){
         if(fn->type==ZEND_USER_FUNCTION&&fn->op_array.static_variables)p->functions[p->n++]=fn;
