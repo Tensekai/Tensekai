@@ -44,6 +44,12 @@ with tempfile.TemporaryDirectory() as td:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     cfg=root/"server.toml"
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight={capacity}\n[application]\nroot="app"\n[php]\nini="php.ini"\npersistent=true\n')
+    if transport=="handoff-tls" and epoch_gate:
+        # The master clears inherited worker environment variables. Configure
+        # only the all-worlds coverage pass via the satellite's supported TOML.
+        # Keep the hot-world pass on the unmodified packaged defaults.
+        with cfg.open("a") as config:
+            config.write("[php.isekai]\ncount=32\nprewarm=0\nadaptive=false\n")
     command=[binary,"--config",str(cfg)]
     context=None
     if transport!="http":
