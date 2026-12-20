@@ -138,6 +138,39 @@ with tempfile.TemporaryDirectory() as td:
                 assert not a.done() and not b.done(),'leases already released'
                 assert {a.result()['pid'],b.result()['pid']}==ids
             assert all(call('clean',i)['pid'] in ids for i in range(40,72))
+            # Paired performance windows; the preceding correctness checks and
+            # subsequent cancellation/drain checks are unchanged.
+            if os.environ.get('ISEKAI_OWNER_RESET_BENCH')=='1':
+                import statistics
+                def cpu_seconds():
+                    fields=Path(f'/proc/{p.pid}/stat').read_text().rsplit(')',1)[1].split()
+                    return (int(fields[11])+int(fields[12]))/os.sysconf('SC_CLK_TCK')
+                def sample(action, clients, seconds):
+                    def worker(deadline):
+                        conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+                        times=[]
+                        try:
+                            while time.monotonic()<deadline:
+                                t=time.perf_counter_ns()
+                                conn.request('GET',f'/api?action={action}&token=999')
+                                response=conn.getresponse()
+                                value=json.loads(response.read())
+                                assert response.status==200 and value['token']==999 and value['ok'] is True,value
+                                times.append((time.perf_counter_ns()-t)/1e6)
+                        finally:conn.close()
+                        return times
+                    start=time.monotonic();cpu=cpu_seconds()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as ex:
+                        futures=[ex.submit(worker,start+seconds) for _ in range(clients)]
+                        values=sorted(t for f in futures for t in f.result())
+                    elapsed=time.monotonic()-start
+                    assert values
+                    def pct(q):return values[min(len(values)-1,int(len(values)*q))]
+                    return dict(action=action,clients=clients,n=len(values),rps=len(values)/elapsed,cpu_us_per_response=(cpu_seconds()-cpu)*1e6/len(values),p50_ms=pct(.5),p95_ms=pct(.95),p99_ms=pct(.99),errors=0)
+                for action in ('bench-zero','bench-pdo','bench-select'):
+                    for clients in (1,2):
+                        sample(action,clients,1)
+                        print('MYSQL_OWNER_RESET_BENCH',json.dumps(sample(action,clients,5)),flush=True)
             # Drop an actual HTTP connection while its PDO transaction is live.
             with socket.create_connection(('127.0.0.1',port),timeout=3) as s:
                 s.sendall(b'GET /api?action=hold&token=201 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')

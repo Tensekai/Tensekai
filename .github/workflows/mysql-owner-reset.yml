@@ -1,14 +1,14 @@
-name: MySQL owner-thread acknowledged reset qualification
+name: MySQL owner-thread reset - paired throughput and CPU
 on:
   push:
-    branches: [experiment/mysql-owner-reset-20261220]
+    branches: [benchmark/mysql-owner-reset-ab-20261220]
 permissions:
   contents: read
   actions: read
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     services:
       mysql:
         image: mysql:8.4.13
@@ -54,8 +54,22 @@ jobs:
           grep -Eq 'MYSQL_NATIVE_OWNER_RESETS count=[1-9][0-9]*' results/owner-1.log
           SAKER_MYSQL_OWNER_RESET_EXPERIMENT=1 ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee results/cancel.log
           grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/cancel.log
+      - name: Paired unprofiled performance; same binary and service
+        env:
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          TENSEKAI_TEST_CORE_DEFAULT: '1'
+          ISEKAI_HOT_DEFAULT_GATE: '1'
+        run: |
+          set -euo pipefail
+          lscpu > results/host.txt
+          for round in 0 1 2 3; do
+            arm=$(( (round+1)/2 % 2 ))
+            SAKER_MYSQL_OWNER_RESET_EXPERIMENT="$arm" ISEKAI_OWNER_RESET_BENCH=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee "results/paired-$round-$arm.log"
+            grep -q ISEKAI_SYNC_MYSQL_GATE_OK "results/paired-$round-$arm.log"
+            test "$(grep -c '^MYSQL_OWNER_RESET_BENCH ' "results/paired-$round-$arm.log")" = 6
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mysql-owner-reset-evidence
+          name: mysql-owner-reset-paired-evidence
           path: results

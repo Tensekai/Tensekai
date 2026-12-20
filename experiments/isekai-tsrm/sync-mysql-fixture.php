@@ -23,6 +23,15 @@ saker_on_request(static function()use($boot):void{
         }
         throw new LogicException('unexpected lease');
     }
+    if(in_array($action,['bench-zero','bench-pdo','bench-select'],true)){
+        if($action!=='bench-zero'){
+            $pdo=isekai_mysql_db();
+            try{
+                if($action==='bench-select')isekai_mysql_check((int)$pdo->query('SELECT 1')->fetchColumn()===1,'select one');
+            }finally{unset($pdo);}
+        }
+        echo json_encode(['token'=>$token,'ok'=>true],JSON_THROW_ON_ERROR);return;
+    }
     $p=isekai_mysql_db();
     $accel=null;
     try{
