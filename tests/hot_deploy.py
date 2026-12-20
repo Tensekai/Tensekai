@@ -37,7 +37,7 @@ try:
                 ))
                 revision_ini=base/(name+'.ini')
                 revision_ini.write_text(ini.read_text().replace('opcache.validate_timestamps=1','opcache.validate_timestamps=0')
-                                        +'\nopcache.preload='+str(preload)+'\nrealpath_cache_size=4M\n')
+                                        +'\nopcache.preload='+str(preload)+'\nrealpath_cache_size=8M\n')
                 revision_ini.chmod(0o644)
             cfg=base/(name+'.toml')
             cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app if not invalid else base/"missing-app"))}\n[php]\nini={json.dumps(str(revision_ini))}\n')
@@ -66,7 +66,7 @@ try:
                 assert r.status==200,(host,r.status)
                 value=json.loads(r.read())
                 if CLASSIC_CACHE:
-                    assert value['zts'] and value['preloaded'] and value['realpath'].lower()=='4m', value
+                    assert value['zts'] and value['preloaded'] and value['realpath'].lower()=='8m', value
                 return value
             finally:conn.close()
         def wait_for(fn,seconds=15):

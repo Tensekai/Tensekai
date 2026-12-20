@@ -1,6 +1,6 @@
 # PHP performance defaults and freshness
 
-The shipped PHP policy explicitly enables PHP's default 4 MiB realpath cache
+The experimental 8 MiB profile doubles PHP's default 4 MiB realpath cache
 with a 120-second TTL. This holds path metadata, not application data or HTTP
 responses. Never remove an administrator's open_basedir to gain speed: PHP
 disables the realpath cache when that policy is active.

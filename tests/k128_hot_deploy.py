@@ -29,7 +29,7 @@ try:
                        "opcache.validate_timestamps=0\nopcache.file_update_protection=0\n"
                        "opcache.force_restart_timeout=0\nopcache.memory_consumption=128\n"
                        "opcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n"
-                       "realpath_cache_size=4M\nrealpath_cache_ttl=120\n")
+                       "realpath_cache_size=8M\nrealpath_cache_ttl=120\n")
         ini.chmod(0o644)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -58,7 +58,7 @@ saker_on_request(static function() use ($boot) {
     if (isset(realpath_cache_get()[$probe])) throw new LogicException('stale realpath entry across epoch');
     if (realpath($probe) !== $probe || !isset(realpath_cache_get()[$probe]))
         throw new LogicException('realpath cache not active');
-    if (ini_get('realpath_cache_size') !== '4M' || realpath_cache_size() === 0)
+    if (ini_get('realpath_cache_size') !== '8M' || realpath_cache_size() === 0)
         throw new LogicException('realpath cache profile missing');
     if (isset($_GET['slow'])) {
         file_put_contents(%s.'/started', '1');

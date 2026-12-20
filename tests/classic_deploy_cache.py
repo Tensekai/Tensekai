@@ -71,7 +71,7 @@ echo json_encode([
 """)
         ini = top / "php.ini"
         stock = (Path(__file__).resolve().parents[1] / "php.ini").read_text()
-        assert "realpath_cache_size=4M" in stock and "realpath_cache_ttl=120" in stock
+        assert "realpath_cache_size=8M" in stock and "realpath_cache_ttl=120" in stock
         assert "opcache.validate_timestamps=1" in stock
         ini.write_text(stock.replace("opcache.validate_timestamps=1",
                                      f"opcache.validate_timestamps={int(timestamps)}"))
@@ -110,7 +110,7 @@ ini="php.ini"
                 assert (sample["version"], sample["vendor"], sample["pid"]) == (version, vendor, pid), sample
                 assert sample["zts"] and sample["hits"] == 1 and sample["opcache"] and sample["realpath_bytes"] > 0, sample
                 assert sample["realpath_vendor"] == vendor, sample
-                assert sample["cache_limit"] == "4M" and sample["cache_ttl"] == "120", sample
+                assert sample["cache_limit"] == "8M" and sample["cache_ttl"] == "120", sample
             assert any(s["cached"] for s in samples), samples[:3]
         def check_asset(expected):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
