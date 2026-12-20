@@ -130,6 +130,7 @@ jobs:
           grep -q '^POSTGRES_PGBOUNCER_PDO_OK' benchmark-results/postgres/pgbouncer.log
           python3 -u tests/postgres_native_pdo.py | tee benchmark-results/postgres/native-pdo.log
           grep -q '^POSTGRES_LIBPQ_NATIVE_PDO_OK' benchmark-results/postgres/native-pdo.log
+          grep -q '^POSTGRES_CLASSIC_PERF_FLOOR_OK' benchmark-results/postgres/native-pdo.log
       - name: Matched MySQL and PostgreSQL direct/native benchmark
         run: |
           set -o pipefail
