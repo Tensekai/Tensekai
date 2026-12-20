@@ -178,7 +178,14 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     let warm=persistent.is_some();
     let capacity=settings.map_or(CAP,|v|v.count);
     let prewarm=settings.map_or(0,|v|v.prewarm_count());
-    let adaptive=warm&&settings.map_or_else(||std::env::var("SAKER_ISEKAI_ADAPTIVE").as_deref()==Ok("1"),|v|v.adaptive);
+    // The historical tracked-verified HTTP path kept one hot Zend world
+    // per owner. K128 can preserve this locality without serializing I/O:
+    // the first free world is reused, and all other worlds remain available
+    // when a request suspends. Explicit operator policies still win.
+    let adaptive=warm&&settings.map_or_else(||match std::env::var("SAKER_ISEKAI_ADAPTIVE").as_deref(){
+        Ok("1")=>true, Ok("0")=>false,
+        _=>std::env::var("TENSEKAI_HTTP_K128").as_deref()==Ok("1"),
+    },|v|v.adaptive);
     assert!((1..=CAP).contains(&capacity)&&prewarm<=capacity&&(!settings.is_some()||warm));
     assert!(persistent.as_ref().is_none_or(|p|!p.auto));
     // Any unexpected native or Rust failure must not leave live detached

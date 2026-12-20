@@ -207,8 +207,12 @@ jobs:
           set -euo pipefail
           ulimit -c 0
           python3 -m py_compile experiments/isekai-tsrm/accelerator-client.py
-          timeout 600s python3 -u experiments/isekai-tsrm/accelerator-client.py target/release/phrunner 1 tracing 2>&1 | tee results/epoch-http.log
+          # Explicit round-robin stress still verifies every one of 32 worlds.
+          SAKER_ISEKAI_ADAPTIVE=0 timeout 600s python3 -u experiments/isekai-tsrm/accelerator-client.py target/release/phrunner 1 tracing 2>&1 | tee results/epoch-http.log
           grep -q 'TENSEKAI_HTTP_K128_GATE_OK worlds=32' results/epoch-http.log
+          # Independent production-default admission test, no adaptive override.
+          env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HTTP_EPOCH_GATE=0 ISEKAI_HOT_WORLD_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/accelerator-client.py target/release/phrunner 1 tracing 2>&1 | tee results/hot-world.log
+          grep -q 'TENSEKAI_HOT_WORLD_GATE_OK retained=32 serial=256 concurrent=32' results/hot-world.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

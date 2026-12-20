@@ -88,7 +88,13 @@ with tempfile.TemporaryDirectory() as td:
             # Reuse the same physical session across distinct resident worlds.
             rows=[call('clean',i) for i in range(1,33)]
             assert all(r['pid']==first for r in rows),rows
-            assert len({r['boot'] for r in rows})>=8,rows
+            hot_default=os.environ.get('ISEKAI_HOT_DEFAULT_GATE')=='1'
+            if hot_default:
+                assert default and owners==1
+                assert len({r['boot'] for r in rows})==1,rows
+                assert "ISEKAI_ADAPTIVE_READY" in log.read_text()
+            else:
+                assert len({r['boot'] for r in rows})>=8,rows
             if jit!='off':
                 assert max(r['accel']['hits'] for r in rows)>0,rows
                 if jit!='disable':

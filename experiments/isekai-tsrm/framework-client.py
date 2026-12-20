@@ -133,7 +133,9 @@ echo json_encode($ids,JSON_THROW_ON_ERROR);$k->shutdown();"""
                 rows=[call(cases[i%len(cases)]) for i in range(96)]
                 boots={r['boot'] for r in rows}
                 autos={r['autoload'] for r in rows}
-                expected=96 if mode=='classic' else 32 if deferred else 1 if mode=='warm' or adaptive else 32
+                hot_default=default and os.environ.get('ISEKAI_HOT_DEFAULT_GATE')=='1'
+                if hot_default:assert 'ISEKAI_ADAPTIVE_READY' in log.read_text()
+                expected=96 if mode=='classic' else 32 if deferred else 1 if mode=='warm' or adaptive or hot_default else 32
                 valid=(1<=len(boots)==len(autos)<=owners*expected) if benchmark else len(boots)==len(autos)==expected
                 if not valid:
                     diagnostics=list(dict.fromkeys(line for line in log.read_text().splitlines() if line.startswith('SAKER_NATIVE_')))

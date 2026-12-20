@@ -20,6 +20,9 @@ owners=int(sys.argv[2]);jit=sys.argv[3]
 assert owners in (1,4) and jit in ("disable","function","tracing")
 capacity=owners*32
 epoch_gate=os.environ.get("ISEKAI_HTTP_EPOCH_GATE")=="1"
+hot_gate=os.environ.get("ISEKAI_HOT_WORLD_GATE")=="1"
+assert not (hot_gate and epoch_gate)
+assert not hot_gate or owners==1
 transport=os.environ.get("TENSEKAI_TEST_TRANSPORT","http")
 assert transport in ("http","tls","handoff-tls")
 assert transport=="http" or os.environ.get("TENSEKAI_TEST_CORE_DEFAULT")=="1"
@@ -123,6 +126,14 @@ with tempfile.TemporaryDirectory() as td:
                 for t in range(10000,10000+128*capacity):
                     assert call(t)["boot"] in ids
                     extra+=1
+            if hot_gate:
+                # All 32 independent worlds have been exercised concurrently.
+                # Now reuse exactly one verified world for two K128 blocks.
+                # Identity, request bodies, cookies and headers remain checked
+                # by call(); the following wave proves capacity is unchanged.
+                hot_ids={call(t)["boot"] for t in range(10000,10256)}
+                assert len(hot_ids)==1 and hot_ids<=ids,hot_ids
+                extra+=256
             old=wave(3000,deploy=True)
             assert {v["boot"] for v in old}==ids
             b=call(9999,expected=503)
@@ -138,6 +149,11 @@ with tempfile.TemporaryDirectory() as td:
             assert sum(int(r[0]) for r in rows)==capacity*3+extra,rows
             assert "SAKER_NATIVE_RECYCLE" not in out and "SAKER_NATIVE_REQUEST_REJECTED" not in out,out
             assert out.count("ISEKAI_WARM_SLOT_BOOT slot=")==capacity,out
+            if hot_gate:
+                assert "ISEKAI_ADAPTIVE_READY" in out,out
+                epochs=re.findall(r"TENSEKAI_HTTP_EPOCH_REARM slot=(\d+) restores=(\d+) rearms=(\d+)",out)
+                assert any(int(r)>=256 and int(k)>=2 for slot,r,k in epochs),epochs
+                print("TENSEKAI_HOT_WORLD_GATE_OK retained=32 serial=256 concurrent=32",flush=True)
             if epoch_gate:
                 epochs=re.findall(r"TENSEKAI_HTTP_EPOCH_REARM slot=(\d+) restores=(\d+) rearms=(\d+)",out)
                 assert {int(slot) for slot,r,k in epochs if int(r)>=128 and int(k)>=1}==set(range(32)),epochs

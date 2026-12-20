@@ -130,19 +130,21 @@ jobs:
               done
               ;;
             mysql)
-              ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
+              SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
               grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/mysql.log
               grep -q "ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled=1 fast_first=True" results/mysql.log
               if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
-                ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
+                ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
                 grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
+                env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_DEFAULT_GATE=1 ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-hot.log
+                grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-hot.log
               fi
               ;;
             postgres|dual)
               kind=pg
               [[ "$GATE" != dual ]] || kind=dual
               for owners in 1 4; do
-                env "${isekai_env[@]}" timeout 120s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 120s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
                 grep -q "ISEKAI_SYNC_${kind^^}_GATE_OK owners=$owners jit=tracing" "results/$kind-$owners.log"
               done
               ;;
@@ -158,8 +160,12 @@ jobs:
               cp "$RUNNER_TEMP/framework-vendor/composer.lock" results/composer.lock
               python3 "tests/${GATE}_native_lifecycle.py" --vendor "$RUNNER_TEMP/framework-vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output results/fixture
               python3 benchmarks/competitive_suite.py "$GATE" "$RUNNER_TEMP/framework-suite.json"
-              env "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/holdout --tracing | tee results/framework.log
+              SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/holdout --tracing | tee results/framework.log
               grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=32" results/framework.log
+              if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
+                env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_DEFAULT_GATE=1 "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/hot-holdout --tracing | tee results/framework-hot.log
+                grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=1" results/framework-hot.log
+              fi
               ;;
           esac
       - uses: actions/upload-artifact@v4
