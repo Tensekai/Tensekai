@@ -39,14 +39,17 @@ require dirname(__DIR__).'/Runtime.php';
 """)
     ini=root/"php.ini"
     ini.write_text("max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.protect_memory=0\nopcache.memory_consumption=128\nopcache.jit=disable\nopcache.jit_buffer_size=0\n")
-    for persistent in (False,True):
+    for persistent,hot in ((False,False),(True,False),(True,True)):
+        case_env=dict(env)
+        case_env.pop("SAKER_ISEKAI_ADAPTIVE",None)
+        if persistent and not hot:case_env["SAKER_ISEKAI_ADAPTIVE"]="0"
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         cfg=root/"site.toml"
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\n[application]\nroot="app"\n[php]\nini="php.ini"\npersistent={str(persistent).lower()}\n')
-        log=root/f"server-{persistent}.log"
+        log=root/f"server-{persistent}-{hot}.log"
         with log.open("w") as output:
-            p=subprocess.Popen([str(binary),"--config",str(cfg)],env=env,stdout=output,stderr=subprocess.STDOUT)
+            p=subprocess.Popen([str(binary),"--config",str(cfg)],env=case_env,stdout=output,stderr=subprocess.STDOUT)
             try:
                 deadline=time.monotonic()+30
                 while "PHrunner listening on" not in log.read_text():
@@ -63,7 +66,9 @@ require dirname(__DIR__).'/Runtime.php';
                         assert row["uri"]==f"/api?n={i}" and row["body"]==str(i),row
                         ids.append(row["id"])
                     finally:conn.close()
-                if persistent:
+                if persistent and hot:
+                    assert len(set(ids))==1,ids
+                elif persistent:
                     assert len(set(ids))==32 and ids[:32]==ids[32:64]==ids[64:],ids
                 else:
                     assert len(set(ids))==96,ids
@@ -79,4 +84,4 @@ require dirname(__DIR__).'/Runtime.php';
             assert "ISEKAI_WARM_FIXED32_DRAINED admitted=96 completed=96 abandoned=0" in text,text
         else:
             assert "TENSEKAI_CORE_DEFAULT_ACTIVE" not in text,text
-        print(f"TENSEKAI_PUBLIC_ADAPTER_REGISTRATION_OK native={persistent} boots={len(set(ids))}",flush=True)
+        print(f"TENSEKAI_PUBLIC_ADAPTER_REGISTRATION_OK native={persistent} hot={hot} boots={len(set(ids))}",flush=True)

@@ -96,7 +96,8 @@ with tempfile.TemporaryDirectory() as td:
             else:
                 assert len({r['boot'] for r in rows})>=8,rows
             if jit!='off':
-                assert max(r['accel']['hits'] for r in rows)>0,rows
+                if not hot_default:
+                    assert max(r['accel']['hits'] for r in rows)>0,rows
                 if jit!='disable':
                     assert any(r['accel']['jit']['buffer_free']<r['accel']['jit']['buffer_size'] for r in rows),rows
             assert call('bad')=={'rejected':True}
@@ -115,6 +116,11 @@ with tempfile.TemporaryDirectory() as td:
                     assert slow.result()['pid']==slow_id
                     if wait_probe=='1':
                         assert fast_first and fast['pid']!=slow_id and elapsed<0.65,(fast,slow_id,elapsed)
+                        if hot_default and jit!='off':
+                            # A resident world does not re-include bootstrap files.
+                            # The concurrently admitted second world must hit shared OPcache.
+                            assert fast['boot']!=rows[0]['boot'],fast
+                            assert fast['accel']['hits']>0,fast
                     else:
                         assert not fast_first and elapsed>=0.60,(fast,slow_id,elapsed)
                     print(f'ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled={wait_probe} fast_first={fast_first} fast_ms={elapsed*1000:.1f}',flush=True)
