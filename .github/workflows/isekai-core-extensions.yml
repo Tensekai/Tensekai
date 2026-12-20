@@ -1,7 +1,7 @@
 name: ISEKAI core native FD and K128 qualification
 on:
   push:
-    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, experiment/isekai-historical-hot-world-20261220, experiment/isekai-qualified-enum-phase-20261220, experiment/isekai-metadata-ownership-20261220, main]
+    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, experiment/isekai-historical-hot-world-20261220, experiment/isekai-qualified-enum-phase-20261220, experiment/isekai-metadata-ownership-20261220, integration/isekai-buffered-probe-dispatch-20261220, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -198,6 +198,14 @@ jobs:
           PHP_CONFIG="$PWD/.build-core-epoch/php/bin/php-config" cargo build --release --features experimental-fixed32 --bin phrunner 2>&1 | tee results/build.log
           git rev-parse HEAD > results/core-sha.txt
           sha256sum target/release/phrunner > results/sha256.txt
+      - name: Qualify generic buffered callback on real production HTTP path
+        env:
+          TENSEKAI_CORE_PROFILE: isekai-v1
+          TENSEKAI_HTTP_K128: '1'
+        run: |
+          set -euo pipefail
+          timeout 180s python3 -u tests/native_buffered_dispatch.py target/release/phrunner 2>&1 | tee results/buffered-dispatch.log
+          grep -q TENSEKAI_NATIVE_BUFFERED_DISPATCH_OK results/buffered-dispatch.log
       - name: Qualify real Fixed32 HTTP path across K128
         env:
           TENSEKAI_CORE_PROFILE: isekai-v1
