@@ -50,6 +50,9 @@ def test(timestamps):
         (public / "index.php").write_text("""<?php
 static $hits = 0;
 $hits++;
+// OPcache can avoid filesystem lookups entirely on warm includes. Force a
+// lookup of the same private symlink so this test actually exercises its cache.
+$realVendorPath = realpath(dirname(__DIR__) . '/vendor-current');
 $include = require dirname(__DIR__) . '/data.php';
 $vendor = require dirname(__DIR__) . '/vendor-current/version.php';
 $status = opcache_get_status(false);
@@ -57,6 +60,7 @@ echo json_encode([
     'version' => $include, 'vendor' => $vendor, 'pid' => getmypid(),
     'zts' => (bool)PHP_ZTS, 'hits' => $hits,
     'realpath_bytes' => realpath_cache_size(),
+    'realpath_vendor' => $realVendorPath === false ? null : basename($realVendorPath),
     'opcache' => (bool)($status['opcache_enabled'] ?? false),
     'cached' => opcache_is_script_cached(dirname(__DIR__) . '/data.php'),
 ]);
@@ -108,6 +112,7 @@ ini="php.ini"
             for sample in samples:
                 assert (sample["version"], sample["vendor"], sample["pid"]) == (version, vendor, pid), sample
                 assert sample["zts"] and sample["hits"] == 1 and sample["opcache"] and sample["realpath_bytes"] > 0, sample
+                assert sample["realpath_vendor"] == vendor, sample
             assert any(s["cached"] for s in samples), samples[:3]
         def refresh(directory):
             return subprocess.run([binary, "deploy", "refresh", "--root", directory, "--socket", sock],
