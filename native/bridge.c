@@ -3780,7 +3780,11 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
     if(!profile_initialized){
         const char *value=getenv("SAKER_ISEKAI_PHASE_PROFILE");
         pr_phase_enabled=value&&strcmp(value,"1")==0;
-        value=getenv("SAKER_ISEKAI_CACHE");pr_opt_cache=value&&strcmp(value,"1")==0;
+        /* Qualified immutable metadata plan: default only for the K128
+         * production world. A diagnostic override can retain the control. */
+        value=getenv("SAKER_ISEKAI_CACHE");
+        const char *k128=getenv("TENSEKAI_HTTP_K128");
+        pr_opt_cache=value?strcmp(value,"1")==0:(k128&&strcmp(k128,"1")==0);
         value=getenv("SAKER_ISEKAI_SYNC_ONLY");pr_opt_sync=value&&strcmp(value,"1")==0;
         value=getenv("ISEKAI_RESTORE_PLAN");pr_opt_restore_plan=value&&strcmp(value,"1")==0;
         value=getenv("ISEKAI_DEFERRED_CLEANUP");pr_opt_deferred_cleanup=value&&strcmp(value,"1")==0;
