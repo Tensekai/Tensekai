@@ -89,7 +89,7 @@ python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" holdou
 # Held-out topology, different JIT mode, and independent lifecycle fixture.
 env "${isekai_env[@]}" python3 -u experiments/isekai-tsrm/accelerator-client.py "$CARGO_TARGET_DIR/release/phrunner" 4 function | tee "$results/isekai-holdout.log"
 if [[ "${ISEKAI_QUALIFY_K128:-0}" == 1 ]]; then
-  ISEKAI_HTTP_EPOCH_GATE=1 env "${isekai_env[@]}" python3 -u experiments/isekai-tsrm/accelerator-client.py "$CARGO_TARGET_DIR/release/phrunner" 1 tracing | tee "$results/isekai-k128-holdout.log"
+  SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_HTTP_EPOCH_GATE=1 env "${isekai_env[@]}" python3 -u experiments/isekai-tsrm/accelerator-client.py "$CARGO_TARGET_DIR/release/phrunner" 1 tracing | tee "$results/isekai-k128-holdout.log"
   grep -q 'TENSEKAI_HTTP_K128_GATE_OK worlds=32' "$results/isekai-k128-holdout.log"
 fi
 mkdir -p "$results/runtime"
