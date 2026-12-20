@@ -206,6 +206,7 @@ jobs:
           python3 tests/classic_pgo_gate.py dist/phrunner-linux-x86_64/phrunner holdout /tmp/packaged-classic.log
           timeout 180s python3 tests/classic_native_response.py dist/phrunner-linux-x86_64/phrunner /tmp/packaged-classic-ownership.log
           timeout 120s python3 tests/core_adapter_registration.py dist/phrunner-linux-x86_64/phrunner
+          timeout 180s python3 tests/classic_deploy_cache.py dist/phrunner-linux-x86_64/phrunner /tmp/packaged-classic-cache
       - uses: actions/upload-artifact@v4
         with:
           name: consolidated-release-package

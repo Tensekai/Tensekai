@@ -11,9 +11,12 @@ a promise of immediate symlink freshness: use authenticated deploy refresh
 for a symlink swap or unchanged-mtime replacement; managed immutable revisions
 use the Observer's publication and drain protocol.
 
-JIT, larger OPcache tables, preload and longer realpath TTL are not universal
-wins. Measure with matched settings and realistic memory constraints before
-adopting additional defaults. Preloading requires generation replacement.
+The shipped profile enables tracing JIT with a 64 MiB code buffer. Matched
+Classic Laravel trials favored 4 MiB + tracing; 8 MiB did not improve ISEKAI
+throughput (adapter runs 50567768627 and 50567723690). Operators can disable
+JIT or enlarge the cache for their own workload. JIT consumes additional memory;
+larger OPcache tables, preload and longer TTL are not universal wins.
+Preloading requires generation replacement.
 Never enable an HTTP response cache as a benchmark optimization.
 
 ISEKAI K128 clears realpath cache allocations before sealing/restoring TSRM.

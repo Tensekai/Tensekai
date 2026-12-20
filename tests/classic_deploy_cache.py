@@ -66,6 +66,7 @@ echo json_encode([
     'cache_ttl' => ini_get('realpath_cache_ttl'),
     'realpath_vendor' => $realVendorPath === false ? null : basename($realVendorPath),
     'opcache' => (bool)($status['opcache_enabled'] ?? false),
+    'jit' => $status['jit'] ?? [],
     'cached' => opcache_is_script_cached(dirname(__DIR__) . '/data.php'),
 ]);
 """)
@@ -73,6 +74,7 @@ echo json_encode([
         stock = (Path(__file__).resolve().parents[1] / "php.ini").read_text()
         assert "realpath_cache_size=4M" in stock and "realpath_cache_ttl=120" in stock
         assert "opcache.validate_timestamps=1" in stock
+        assert "opcache.jit=tracing" in stock and "opcache.jit_buffer_size=64M" in stock
         ini.write_text(stock.replace("opcache.validate_timestamps=1",
                                      f"opcache.validate_timestamps={int(timestamps)}"))
         with socket.socket() as listener:
@@ -110,6 +112,7 @@ ini="php.ini"
                 assert (sample["version"], sample["vendor"], sample["pid"]) == (version, vendor, pid), sample
                 assert sample["zts"] and sample["hits"] == 1 and sample["opcache"] and sample["realpath_bytes"] > 0, sample
                 assert sample["realpath_vendor"] == vendor, sample
+                assert sample["jit"]["enabled"] and sample["jit"]["on"] and sample["jit"]["kind"] == 5, sample
                 assert sample["cache_limit"] == "4M" and sample["cache_ttl"] == "120", sample
             assert any(s["cached"] for s in samples), samples[:3]
         def check_asset(expected):
