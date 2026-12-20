@@ -240,7 +240,6 @@ jobs:
         env:
           TENSEKAI_TEST_CORE_DEFAULT: '1'
           TENSEKAI_TEST_TRANSPORT: ${{ matrix.transport }}
-          ISEKAI_HTTP_EPOCH_GATE: '1'
         run: |
           (cd release && sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
           tar -C release -xzf release/phrunner-linux-x86_64.tar.gz
@@ -252,12 +251,20 @@ jobs:
             grep -q TENSEKAI_K128_SOURCE_HOT_DEPLOY_OK deployment.log
             grep -q TENSEKAI_K128_NESTED_RESET_OK deployment.log
           else
-            timeout 300s python3 -u experiments/isekai-tsrm/accelerator-client.py release/phrunner-linux-x86_64/phrunner 1 tracing | tee deployment.log
+            runtime=release/phrunner-linux-x86_64/phrunner
+            client=experiments/isekai-tsrm/accelerator-client.py
+            # Visit all 32 worlds across K128, then test the actual packaged default.
+            SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_HTTP_EPOCH_GATE=1 timeout 300s python3 -u "$client" "$runtime" 1 tracing | tee deployment.log
             grep -q TENSEKAI_HTTP_K128_GATE_OK deployment.log
             grep -q "TENSEKAI_NATIVE_TRANSPORT_GATE_OK transport=$TENSEKAI_TEST_TRANSPORT" deployment.log
+            if [[ "${{ github.ref_name }}" == experiment/isekai-historical-hot-world-20261220 ]]; then
+              env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_WORLD_GATE=1 timeout 300s python3 -u "$client" "$runtime" 1 tracing | tee deployment-hot.log
+              grep -q TENSEKAI_HOT_WORLD_GATE_OK deployment-hot.log
+              grep -q "TENSEKAI_NATIVE_TRANSPORT_GATE_OK transport=$TENSEKAI_TEST_TRANSPORT" deployment-hot.log
+            fi
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: consolidated-deployment-${{ matrix.transport }}
-          path: deployment.log
+          path: deployment*.log
