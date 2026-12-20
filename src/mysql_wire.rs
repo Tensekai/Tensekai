@@ -256,12 +256,12 @@ impl Profile{
 }
 fn mark(p:Option<&Meter>)->Option<Instant>{p.map(|_|Instant::now())}
 fn finish(p:Option<&Meter>,start:Option<Instant>){if let (Some(m),Some(t))=(p,start){m.add(t.elapsed())}}
-struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool}
+struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64}
 impl Pool{
     fn new(settings:Arc<Settings>)->Self{Self::with_batch(settings,false)}
     fn with_batch(settings:Arc<Settings>,batch:bool)->Self{
         let batch_frames=batch.then(||maintenance_frames(&settings.db));
-        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false}
+        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into()}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
         let mut idle=self.idle.lock().map_err(|_|invalid())?;
@@ -375,12 +375,16 @@ impl Pool{
             if !s.io.buffer().is_empty(){return Err(invalid())}
             Ok::<(),io::Error>(())
         }).await;
-        if matches!(result,Ok(Ok(()))){
-            if let Ok(mut idle)=self.idle.lock(){
-                s.last_probe=None;idle.push((s,Instant::now()));
-                if self.batch_frames.is_some(){self.batch_resets.fetch_add(1,Ordering::Relaxed);}
-                self.reset.fetch_add(1,Ordering::Relaxed);return
-            }
+        if matches!(result,Ok(Ok(()))){self.return_reset(s);return}
+        self.discarded.fetch_add(1,Ordering::Relaxed);
+    }
+    // Publish exclusively after a complete acknowledged reset. Both reset
+    // implementations share the same return, accounting and failure policy.
+    fn return_reset(&self,mut s:Backend){
+        if let Ok(mut idle)=self.idle.lock(){
+            s.last_probe=None;idle.push((s,Instant::now()));
+            if self.batch_frames.is_some(){self.batch_resets.fetch_add(1,Ordering::Relaxed);}
+            self.reset.fetch_add(1,Ordering::Relaxed);return
         }
         self.discarded.fetch_add(1,Ordering::Relaxed);
     }
@@ -555,6 +559,8 @@ pub fn start_native_from_env()->Result<()> {
     };
     let poll_read=cfg::number("PHRUNNER_NATIVE_MYSQL_POLL_READ",0,1,Some(0))?==1;
     let sync_reset=cfg::number("PHRUNNER_NATIVE_MYSQL_SYNC_RESET",0,1,Some(0))?==1;
+    let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(0))?==1;
+    if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}
     if physical&&!direct_handshake{return Err(config_error())}
@@ -563,7 +569,7 @@ pub fn start_native_from_env()->Result<()> {
     let mut pools=Vec::new();
     let mut keepalive_tasks=Vec::new();
     for (settings,ttl,keepalive) in configs{
-        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;let pool=Arc::new(pool);
+        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;let pool=Arc::new(pool);
         if !multi{runtime.block_on(async{
         let mut initial=Vec::new();
         for _ in 0..settings.max {
@@ -576,6 +582,7 @@ pub fn start_native_from_env()->Result<()> {
         println!("MYSQL_NATIVE_READY pool={} batch_reset={} physical={}",settings.max,batch,physical);
         println!("MYSQL_NATIVE_READ_PATH poll={}",poll_read);
         println!("MYSQL_NATIVE_RESET_PATH sync={}",sync_reset);
+        println!("MYSQL_NATIVE_OWNER_RESET enabled={}",owner_reset);
         if let Some(policy)=keepalive{keepalive_tasks.push(runtime.spawn(pool.clone().keepalive_loop(policy)));}
         pools.push((scheme,pool));
     }
@@ -600,6 +607,7 @@ pub fn stop_native(){
         pool.profile.report();
         println!("MYSQL_NATIVE_DIRECT_AUTH authenticated={}",pool.direct_auth.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_PHYSICAL leases={}",pool.physical_leases.load(Ordering::Relaxed));
+        println!("MYSQL_NATIVE_OWNER_RESETS count={}",pool.owner_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_ACQUISITION ready={} slow={} batch_resets={}",pool.ready_leases.load(Ordering::Relaxed),pool.slow_leases.load(Ordering::Relaxed),pool.batch_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_STATS created={} reused={} reset={} discarded={} drained={}",
             pool.created.load(Ordering::Relaxed),pool.reused.load(Ordering::Relaxed),
