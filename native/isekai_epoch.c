@@ -163,8 +163,15 @@ pr_epoch *pr_epoch_create(void *base,size_t baseline,size_t capacity,uint64_t se
 fail:
     {int save=errno;pr_epoch_destroy(e);errno=save?save:EIO;return NULL;}
 }
-int pr_epoch_restore(pr_epoch *e,size_t used){
+int pr_epoch_next_verification(const pr_epoch *e){
     if(!owned(e)||e->poisoned){errno=EPERM;return -1;}
+    uint64_t index=e->stats.restores;
+    return index==0||index%K==K-1||index%1024==mix(e->seed^(index/1024))%1024;
+}
+int pr_epoch_restore_checked(pr_epoch *e,size_t used,int exhaustive){
+    if(!owned(e)||e->poisoned){errno=EPERM;return -1;}
+    int due=pr_epoch_next_verification(e);
+    if(due<0||(exhaustive!=0&&exhaustive!=1))return bad();
     e->poisoned=1; /* clear only after complete successful verification */
     if(used>e->capacity)return bad();
     size_t len=(used+PAGE-1)&~(size_t)(PAGE-1);
@@ -181,12 +188,11 @@ int pr_epoch_restore(pr_epoch *e,size_t used){
     bool boundary=e->stats.restores%K==0;
     /* Independent complete comparison once per 1024-request block plus
      * every K128 boundary and first restore. */
-    uint64_t index=e->stats.restores-1;
-    bool sample=(index%1024)==(mix(e->seed^(index/1024))%1024);
-    if((boundary||sample||index==0)&&verify(e)<0)return -1;
+    if((due||exhaustive)&&verify(e)<0)return -1;
     if(boundary&&rearm(e)<0)return -1;
     e->poisoned=0;return 0;
 }
+int pr_epoch_restore(pr_epoch *e,size_t used){return pr_epoch_restore_checked(e,used,0);}
 int pr_epoch_verify_idle(pr_epoch *e){
     if(!owned(e)||e->poisoned){errno=EPERM;return -1;}
     e->poisoned=1;
