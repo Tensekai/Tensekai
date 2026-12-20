@@ -218,6 +218,9 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     let(mut admitted,mut completed,mut abandoned,mut peak)=(0u64,0u64,0u64,0usize);
     let mut native_waits=0u64;
     let diagnostic=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    // Experiment only. Preserve admission/ticket/cancellation/cleanup contracts.
+    let ready_batch=std::env::var("SAKER_ISEKAI_READY_BATCH").as_deref()==Ok("1");
+    if ready_batch { println!("ISEKAI_READY_BATCH owner={owner} admissions=4 completions=8"); }
     let(mut queue_ns,mut queue_count,mut fd_wait_ns,mut ready_resume_ns,mut fd_count)=(0u128,0u64,0u128,0u128,0u64);
     loop{
         for id in 0..capacity{
@@ -234,7 +237,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             // Prefer lowest already-hot world. New worlds are opened only
             // while previous worlds have suspended; still bound admission
             // so a continuous stream of synchronous jobs cannot starve I/O.
-            if quantum>=capacity&&slots.iter().any(Option::is_some){break}
+            if quantum>=(if ready_batch{4.min(capacity)}else{capacity}) && slots.iter().any(Option::is_some){break}
             let start=if adaptive{0}else{next};
             let Some(id)=(0..capacity).map(|i|(i+start)%capacity).find(|&i|slots[i].is_none()) else{break};
             let active=slots.iter().any(Option::is_some);
@@ -268,9 +271,12 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             else{f.armed_at=diagnostic.then(Instant::now);f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);peak=peak.max(slots.iter().filter(|x|x.is_some()).count());}
         }
         if slots.iter().all(Option::is_none){if closed{break}continue}
+        // Bound both sides: up to eight ready resumptions, then revisit
+        // cancellations and new admissions. Never wait on subsequent polls.
+        for resume_index in 0..(if ready_batch {8.min(capacity)} else {1}) {
         let(mut id,mut generation,mut ticket,mut status)=(0,0,0,-1);
-        match unsafe{broker::isekai_ready_take(2,&mut id,&mut generation,&mut ticket,&mut status)}{
-            0=>{},1=>{
+        match unsafe{broker::isekai_ready_take(if resume_index==0{2}else{0},&mut id,&mut generation,&mut ticket,&mut status)}{
+            0=>break,1=>{
                 let id=id as usize;assert!(id<capacity);
                 let mut f=slots[id].take().expect("completion without live slot");
                 assert_eq!((generation,ticket),(f.generation,f.ticket));
@@ -296,6 +302,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
                 if wait==0{f.complete(id,cancel,warm);if cancel{abandoned+=1}else{completed+=1}}
                 else{assert!(!cancel);f.armed_at=diagnostic.then(Instant::now);f.arm(id,&mut generations,wait);native_waits+=u64::from(f.native_wait);slots[id]=Some(f);}
             },_=>panic!("invalid broker result")
+        }
         }
     }
     assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1);

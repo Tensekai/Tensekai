@@ -73,10 +73,13 @@ impl Broker {
         for c in live { let _ = self.tx.send(c); }
     }
     fn take(&mut self, ms: u64) -> Option<Completion> {
-        if self.active.is_empty() || ms == 0 || ms > 10_000 { return None; }
+        if self.active.is_empty() || ms > 10_000 { return None; }
         let deadline = std::time::Instant::now() + Duration::from_millis(ms);
         loop {
-            let c = self.rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).ok()?;
+            // Zero timeout is a true non-blocking poll; never drop a live ticket.
+            let c = if ms == 0 { self.rx.try_recv().ok()? } else {
+                self.rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).ok()?
+            };
             if !self.active.get(&c.slot).is_some_and(|p| p.generation == c.generation && p.ticket == c.ticket) { continue; }
             let p = self.active.remove(&c.slot).unwrap();
             self.last_ready = c.ready_at;
@@ -142,6 +145,8 @@ mod tests {
         assert_eq!(isekai_ready_init(),1);
         let first = isekai_ready_submit(0,1,fd,1000);
         assert_ne!(first,0);
+        assert!(BROKER.with(|b| b.borrow_mut().as_mut().unwrap().take(0)).is_none());
+        assert_eq!(isekai_ready_pending(),1);
         assert_eq!(isekai_ready_submit(0,2,fd,100),0);
         assert_eq!(isekai_ready_submit(32,1,fd,100),0);
         assert_eq!(isekai_ready_cancel(1,1,first),0);
