@@ -31,12 +31,17 @@ static void *owner(void *arg){
         if(r%128==0){for(int k=0;k<129;k++)b[k*2*P]^=0x5a;}
         else b[((r+i)%260)*P+9]^=0x7b;
         b[BASE+P]=0xee;
-        assert(!pr_epoch_restore(w[i].tracker,CAP));
+        int due=pr_epoch_next_verification(w[i].tracker);
+        assert(due>=0);
+        if(r==0||r%128==127)assert(due==1);
+        assert(!pr_epoch_restore_checked(w[i].tracker,CAP,i==0));
         assert(!memcmp(b,reference,BASE)&&b[BASE+P]==0);
     }
     for(int i=0;i<WORLDS;i++){
         pr_epoch_stats stats;assert(!pr_epoch_read_stats(w[i].tracker,&stats));
         assert(stats.restores==257&&stats.rearms==2&&stats.verified>=3&&stats.scan_retries>=1);
+        if(i==0)assert(stats.verified==257);
+        else assert(stats.verified<10);
         assert(!pr_epoch_verify_idle(w[i].tracker));
         pr_epoch_destroy(w[i].tracker);assert(!munmap(w[i].base,CAP));
     }

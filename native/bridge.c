@@ -761,6 +761,63 @@ static const zend_function_entry pr_classic_functions[] = {
     PHP_FE(server_revoke_download,arginfo_server_revoke_download)
     PHP_FE_END
 };
+/* Historical probe's four-argument buffered callback, hosted inside the
+ * real SAPI/Fiber request. The normal server still owns admission, body
+ * parsing, shutdown callbacks, session/DB/resource cleanup, K128 restore
+ * and response publication. Only marshal/dispatch moves into the native
+ * path, and no request is replayed. */
+PHP_FUNCTION(tensekai_buffered_dispatch){
+    zval *handler;
+    ZEND_PARSE_PARAMETERS_START(1,1)
+        Z_PARAM_ZVAL(handler)
+    ZEND_PARSE_PARAMETERS_END();
+    pr_context *context=ctx();
+    if(!context||!context->request||!context->response){
+        zend_throw_error(NULL,"Buffered dispatch requires an active HTTP request");
+        RETURN_THROWS();
+    }
+    zend_is_auto_global_str("_SERVER",sizeof("_SERVER")-1);
+    zval *server=zend_hash_str_find(&EG(symbol_table),"_SERVER",sizeof("_SERVER")-1);
+    if(server)ZVAL_DEREF(server);
+    if(!server||Z_TYPE_P(server)!=IS_ARRAY){
+        zend_throw_error(NULL,"Missing request server variables");
+        RETURN_THROWS();
+    }
+    /* Keep PHP's normal php://input semantics, including multipart and
+     * request size handling. Never expose an alternate raw-body path. */
+    php_stream *stream=php_stream_open_wrapper("php://input","rb",0,NULL);
+    if(!stream){zend_throw_error(NULL,"Cannot open request input");RETURN_THROWS();}
+    zend_string *body=php_stream_copy_to_mem(stream,PHP_STREAM_COPY_ALL,0);
+    php_stream_close(stream);
+    zval args[4];
+    ZVAL_STRING(&args[0],context->request->method);
+    ZVAL_STRING(&args[1],context->request->uri);
+    if(body)ZVAL_STR(&args[2],body);else ZVAL_EMPTY_STRING(&args[2]);
+    array_init(&args[3]);
+    zend_string *key;zval *value;
+    ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(server),key,value){
+        if(!key||Z_TYPE_P(value)!=IS_STRING)continue;
+        const char *name=ZSTR_VAL(key);size_t n=ZSTR_LEN(key);
+        if(n>=5&&!memcmp(name,"HTTP_",5)){name+=5;n-=5;}
+        else if(!zend_string_equals_literal(key,"CONTENT_TYPE")&&
+                !zend_string_equals_literal(key,"CONTENT_LENGTH"))continue;
+        zend_string *header=zend_string_alloc(n,0);
+        for(size_t i=0;i<n;i++)ZSTR_VAL(header)[i]=name[i]=='_'?'-':name[i];
+        ZSTR_VAL(header)[n]=0;
+        zval pair,k,v;
+        array_init_size(&pair,2);
+        ZVAL_STR(&k,header);ZVAL_COPY(&v,value);
+        add_next_index_zval(&pair,&k);add_next_index_zval(&pair,&v);
+        add_next_index_zval(&args[3],&pair);
+    }ZEND_HASH_FOREACH_END();
+    /* A real dispatch can suspend on a native FD within its existing Fiber.
+     * The reply remains a PHP value until the adapter validates and emits it. */
+    zend_result ok=call_user_function(EG(function_table),NULL,handler,return_value,4,args);
+    for(unsigned i=0;i<4;i++)zval_ptr_dtor(&args[i]);
+    if(ok!=SUCCESS&&!EG(exception))zend_throw_error(NULL,"Buffered callback failed");
+    if(EG(exception))RETURN_THROWS();
+}
+
 static const zend_function_entry pr_inline_functions[] = {
     PHP_FE(saker_experimental_context_run,arginfo_isekai_context_run)
     PHP_FE(saker_experimental_context_read,arginfo_isekai_context_read)
@@ -777,6 +834,7 @@ static const zend_function_entry pr_inline_functions[] = {
     PHP_FE(server_create_download_from_data,arginfo_server_create_download_from_data)
     PHP_FE(server_revoke_download,arginfo_server_revoke_download)
     PHP_FE(tensekai_classic_discovery,arginfo_tensekai_classic_discovery)
+    PHP_FE(tensekai_buffered_dispatch,arginfo_phrunner_callback)
     PHP_FE(tensekai_native_registration,arginfo_tensekai_classic_discovery)
     PHP_FE(phrunner_run_once,arginfo_phrunner_callback)
     PHP_FE(phrunner_on_request,arginfo_phrunner_on_request)
@@ -3780,7 +3838,11 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
     if(!profile_initialized){
         const char *value=getenv("SAKER_ISEKAI_PHASE_PROFILE");
         pr_phase_enabled=value&&strcmp(value,"1")==0;
-        value=getenv("SAKER_ISEKAI_CACHE");pr_opt_cache=value&&strcmp(value,"1")==0;
+        /* Qualified immutable metadata plan: default only for the K128
+         * production world. A diagnostic override can retain the control. */
+        value=getenv("SAKER_ISEKAI_CACHE");
+        const char *k128=getenv("TENSEKAI_HTTP_K128");
+        pr_opt_cache=value?strcmp(value,"1")==0:(k128&&strcmp(k128,"1")==0);
         value=getenv("SAKER_ISEKAI_SYNC_ONLY");pr_opt_sync=value&&strcmp(value,"1")==0;
         value=getenv("ISEKAI_RESTORE_PLAN");pr_opt_restore_plan=value&&strcmp(value,"1")==0;
         value=getenv("ISEKAI_DEFERRED_CLEANUP");pr_opt_deferred_cleanup=value&&strcmp(value,"1")==0;

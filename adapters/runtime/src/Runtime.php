@@ -107,7 +107,9 @@ final class Runtime
     {
         if (self::mode($mode) === 'isekai') {
             [,$request] = self::requireNativeApi();
-            $request(static fn()=>self::emit($handler), true);
+            $native = function_exists('tensekai_buffered_dispatch')
+                && (new \ReflectionFunction('tensekai_buffered_dispatch'))->isInternal();
+            $request(static fn()=>self::emit($handler, $native), true);
             return;
         }
         self::emit($handler);
@@ -121,8 +123,11 @@ final class Runtime
         self::request(static fn($method,$uri,$body,$headers)=>$handler($app,$method,$uri,$body,$headers), $mode);
     }
 
-    private static function emit(callable $handler): void
+    private static function emit(callable $handler, bool $native = false): void
     {
+        if ($native) {
+            $response = \tensekai_buffered_dispatch($handler);
+        } else {
         $headers = [];
         foreach ($_SERVER as $key=>$value) {
             if (is_string($value) && str_starts_with($key,'HTTP_')) {
@@ -131,11 +136,13 @@ final class Runtime
                 $headers[] = [str_replace('_','-',$key),$value];
             }
         }
-        [$status,$headers,$body] = self::validate($handler(
+        $response = $handler(
             (string)($_SERVER['REQUEST_METHOD'] ?? 'GET'),
             (string)($_SERVER['REQUEST_URI'] ?? '/'),
             (string)file_get_contents('php://input'), $headers
-        ));
+        );
+        }
+        [$status,$headers,$body] = self::validate($response);
         if (headers_sent()) throw new \RuntimeException('Headers already sent');
         http_response_code($status);
         foreach ($headers as [$name,$value]) header($name.': '.$value,false);

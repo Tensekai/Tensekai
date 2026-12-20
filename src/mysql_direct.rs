@@ -81,6 +81,37 @@ impl PollReader{
     }
 }
 
+// Same maintenance frames as the existing batched reset, but on the sole
+// owning thread (like libpq). No Tokio handoff, no application commands,
+// no unconfirmed release. The same absolute timeout covers all three replies.
+fn owner_reset_batch(fd:std::os::fd::RawFd,frames:&[u8],reader:&mut PollReader,reply:&mut Packet,deadline:Instant)->Result<u16>{
+    if !reader.empty(){return Err(invalid())}
+    let mut rest=frames;
+    while !rest.is_empty(){
+        if Instant::now()>=deadline{return Err(timed_out())}
+        let n=unsafe{libc::send(fd,rest.as_ptr().cast(),rest.len(),libc::MSG_DONTWAIT|libc::MSG_NOSIGNAL)};
+        if n>0{rest=&rest[n as usize..];continue}
+        if n==0{return Err(invalid())}
+        let err=io::Error::last_os_error();
+        if err.kind()==io::ErrorKind::Interrupted{continue}
+        if err.kind()!=io::ErrorKind::WouldBlock{return Err(err)}
+        let left=deadline.checked_duration_since(Instant::now()).filter(|d|!d.is_zero()).ok_or_else(timed_out)?;
+        let mut p=libc::pollfd{fd,events:libc::POLLOUT,revents:0};
+        let rc=unsafe{libc::poll(&mut p,1,left.as_millis().saturating_add(1).min(i32::MAX as u128) as i32)};
+        if rc==0{return Err(timed_out())}
+        if rc<0{let e=io::Error::last_os_error();if e.kind()==io::ErrorKind::Interrupted{continue}return Err(e)}
+    }
+    let mut status=0;
+    for _ in 0..3{
+        let mut seq=1;
+        reader.frame(fd,deadline,&mut seq,reply)?;
+        status=ok_status(reply.body())?;
+        if status&MORE!=0{return Err(invalid())}
+    }
+    if !reader.empty()||status&1!=0{return Err(invalid())}
+    Ok(status)
+}
+
 pub(super) struct Lease{
     back:Option<Backend>,
     pool:Arc<Pool>,
@@ -246,7 +277,7 @@ impl Lease{
         // and reused. Do not attempt to recover an uncertain protocol stream.
         if failed||self.poisoned||self.phase!=Phase::Quit||!self.command.is_empty()||self.offset!=self.reply.0.len(){return}
         if self.back.as_ref().is_some_and(|b|!b.io.buffer().is_empty())||self.poll_reader.as_ref().is_some_and(|r|!r.empty()){return}
-        let Some(back)=self.back.take() else{return};
+        let Some(mut back)=self.back.take() else{return};
         let Some(slot)=self.slot.take() else{return};
         let Some(admission)=self.admission.take() else{return};
         let pool=self.pool.clone();let sampled=self.sampled;
@@ -262,7 +293,25 @@ impl Lease{
             };
             let wall=sampled.then(Instant::now);
             let cpu=if sampled{cpu_time()}else{None};
-            rt.block_on(pool.recycle(back,if sampled{Some(&pool.profile)}else{None}));
+            if pool.owner_reset{
+                let result=(||{
+                    let frames=pool.batch_frames.as_ref().ok_or_else(invalid)?;
+                    let reader=self.poll_reader.as_mut().ok_or_else(invalid)?;
+                    let status=owner_reset_batch(back.io.get_ref().as_raw_fd(),frames,reader,&mut self.reply,Instant::now()+Duration::from_secs(5))?;
+                    if !back.idle_healthy(){return Err(invalid())}
+                    back.meta.status=status;
+                    Ok::<(),io::Error>(())
+                })();
+                if result.is_ok(){
+                    pool.owner_resets.fetch_add(1,Ordering::Relaxed);
+                    pool.return_reset(back);
+                }else{
+                    drop(back);
+                    pool.discarded.fetch_add(1,Ordering::Relaxed);
+                }
+            }else{
+                rt.block_on(pool.recycle(back,if sampled{Some(&pool.profile)}else{None}));
+            }
             if let (Some(wall),Some(cpu),Some(end))=(wall,cpu,if sampled{cpu_time()}else{None}){
                 eprintln!("MYSQL_NATIVE_RESET_OWNER_SAMPLE wall_ns={} cpu_ns={}",wall.elapsed().as_nanos(),end.saturating_sub(cpu));
             }
@@ -289,6 +338,31 @@ impl Drop for Lease{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn owner_batch_requires_every_ack_and_no_extra_bytes(){
+        use std::io::{Read,Write};
+        use std::os::unix::net::UnixStream;
+        for bad in 0..=5{
+            let (client,mut peer)=UnixStream::pair().unwrap();
+            let frames=maintenance_frames(b"test_db");
+            let expected=frames.clone();
+            let actor=std::thread::spawn(move||{
+                let mut incoming=vec![0;expected.len()];
+                peer.read_exact(&mut incoming).unwrap();assert_eq!(incoming,expected);
+                let mut replies=Vec::new();
+                for i in 1..=3{
+                    if bad==4&&i==3{break}
+                    let body=if bad==i{error_packet()}else{generic_ok()};
+                    replies.extend([body.len() as u8,0,0,1]);replies.extend_from_slice(body);
+                }
+                if bad==5{replies.extend([1,0,0,1,0]);}
+                peer.write_all(&replies).unwrap();
+            });
+            let mut reader=PollReader::new();let mut reply=Packet(Vec::with_capacity(256));
+            let result=owner_reset_batch(client.as_raw_fd(),&frames,&mut reader,&mut reply,Instant::now()+Duration::from_secs(1));
+            assert_eq!(result.is_ok(),bad==0,"case {bad}");
+            actor.join().unwrap();
+        }
+    }
     #[test]fn direct_response_states(){
         assert_eq!(command_phase(&[1]).unwrap(),Phase::Quit);
         assert!(command_phase(&[1,0]).is_err());

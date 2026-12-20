@@ -53,6 +53,8 @@ struct pr_zend_epoch {
     prefix tables[3];
     ini_ref *ini;
     size_t ini_count;
+    unsigned verification; /* 0 historic, 1 legacy, 2 exhaustive */
+    uint64_t external_verified;
 };
 static int local(pr_zend_epoch *w){return w&&pthread_equal(w->owner,pthread_self());}
 static void die(const char *reason){fprintf(stderr,"TENSEKAI_HTTP_EPOCH_FAIL %s\n",reason);fflush(stderr);abort();}
@@ -81,6 +83,11 @@ pr_zend_epoch *pr_zend_epoch_arm(int id){
     if(!pr_zend_epoch_available()||id<0||id>=32)return NULL;
     pr_zend_epoch *w=calloc(1,sizeof(*w));if(!w)return NULL;
     w->owner=pthread_self();w->id=id;
+    const char *policy=getenv("TENSEKAI_ZEND_VERIFY");
+    if(!policy||!strcmp(policy,"historical"))w->verification=0;
+    else if(!strcmp(policy,"legacy"))w->verification=1;
+    else if(!strcmp(policy,"exhaustive"))w->verification=2;
+    else {free(w);return NULL;}
     void *raw=mmap(NULL,CAPACITY+2*ALIGN,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(raw==MAP_FAILED){free(w);return NULL;}
     uintptr_t b=(uintptr_t)raw,aligned=(b+2*ALIGN-1)&~(uintptr_t)(ALIGN-1);
@@ -168,6 +175,8 @@ int pr_zend_epoch_capture(pr_zend_epoch *w){
         ((uintptr_t)w>>12)^((uint64_t)w->id<<32));
     if(!w->epoch)return 0;
     fprintf(stderr,"TENSEKAI_HTTP_EPOCH_READY slot=%d heap=%zu prefix=%zu K=128\n",w->id,w->baseline,w->prefix_bytes);
+    fprintf(stderr,"TENSEKAI_HTTP_EPOCH_POLICY slot=%d mode=%s\n",w->id,
+        w->verification==0?"historical":w->verification==1?"legacy":"exhaustive");
     return 1;
 }
 int pr_zend_epoch_restore(pr_zend_epoch *w){
@@ -201,16 +210,35 @@ int pr_zend_epoch_restore(pr_zend_epoch *w){
             memcpy((char*)real+off,(char*)w->map+off,bytes);
     }
     if(last>w->map_last)memset((void** )real+entries,0,(last-w->map_last)*sizeof(void*));
-    if(pr_epoch_restore(w->epoch,w->prefix_bytes+w->used))die("differential heap restore");
+    /* The historical engine always restores all tracked pages and external
+     * state. Only redundant read-back comparisons follow its sample schedule.
+     * Preserve full per-request ownership, logical cleanup and restore checks. */
+    int due=pr_epoch_next_verification(w->epoch);
+    if(due<0)die("epoch verification schedule");
+    bool external_check=due||w->verification!=0;
+    if(pr_epoch_restore_checked(w->epoch,w->prefix_bytes+w->used,w->verification==2))die("differential heap restore");
     w->used=w->baseline;
-    if(!isekai_tsrm_restore(w->id,w->tsrm)||!isekai_tsrm_verify(w->id,w->tsrm))die("TSRM restore");
+    if(!isekai_tsrm_restore(w->id,w->tsrm))die("TSRM restore");
+    if(external_check&&!isekai_tsrm_verify(w->id,w->tsrm))die("TSRM readback");
     tensei_pcre_restore_cache(&cache);
     CG(map_ptr_real_base)=real;CG(map_ptr_base)=base;CG(map_ptr_size)=size;CG(map_ptr_last)=last;
-    if(!idle()||zend_mm_get_heap()!=w->heap||!isekai_gc_verify(w->gc))die("neutral Zend boundary");
+    if(!idle()||zend_mm_get_heap()!=w->heap)die("neutral Zend boundary");
+    if(external_check){
+        if(!isekai_gc_verify(w->gc))die("GC readback");
+        ++w->external_verified;
+    }
     pr_epoch_stats st;
     if(pr_epoch_read_stats(w->epoch,&st))die("epoch accounting");
+    /* The probe also verifies external tables and the map high-water tail
+     * after restoration. Keep these checks at each sample and K128 boundary. */
+    if(due||w->verification==2){
+        if(!ini_verify(w)||pr_epoch_verify_idle(w->epoch))die("post-TSRM epoch verification");
+        if(entries&&memcmp(real,w->map,entries*sizeof(void*)))die("map image readback");
+        for(size_t i=entries;i<w->map_static+last;i++)if(((void**)real)[i])die("map tail readback");
+    }
     if(st.restores%128==0){
-        if(pr_epoch_verify_idle(w->epoch))die("post-TSRM epoch verification");
+        fprintf(stderr,"TENSEKAI_HTTP_EPOCH_READBACK slot=%d restores=%llu external=%llu\n",w->id,
+            (unsigned long long)st.restores,(unsigned long long)w->external_verified);
         fprintf(stderr,"TENSEKAI_HTTP_EPOCH_REARM slot=%d restores=%llu rearms=%llu\n",w->id,
             (unsigned long long)st.restores,(unsigned long long)st.rearms);
     }
