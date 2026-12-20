@@ -3,12 +3,12 @@
 //! FFI entry points are restricted to the owning C driver thread.
 use std::{
     cell::RefCell, collections::HashMap, os::fd::{FromRawFd, OwnedFd},
-    sync::mpsc, time::Duration,
+    sync::mpsc, time::{Duration,Instant},
 };
 use tokio::{io::{unix::AsyncFd,Interest}, runtime::Runtime, task::JoinHandle};
 const CAP: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Completion { slot: usize, generation: u64, ticket: u64, status: i32 }
+struct Completion { slot: usize, generation: u64, ticket: u64, status: i32, ready_at: Option<Instant> }
 struct Pending { generation: u64, ticket: u64, task: JoinHandle<()> }
 struct Broker {
     rt: Runtime,
@@ -17,12 +17,14 @@ struct Broker {
     active: HashMap<usize, Pending>,
     generation: [u64; CAP],
     next: u64,
+    profile: bool,
+    last_ready: Option<Instant>,
 }
 impl Broker {
     fn new() -> Option<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().ok()?;
         let (tx, rx) = mpsc::channel();
-        Some(Self { rt, tx, rx, active: HashMap::new(), generation: [0; CAP], next: 1 })
+        Some(Self { rt, tx, rx, active: HashMap::new(), generation: [0; CAP], next: 1, profile: std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"), last_ready:None })
     }
     fn submit(&mut self, slot: usize, generation: u64, fd: i32, ms: u64, interest: i32) -> Option<u64> {
         if slot >= CAP || generation <= self.generation[slot] || self.active.contains_key(&slot)
@@ -38,6 +40,7 @@ impl Broker {
         self.next = self.next.checked_add(1)?;
         self.generation[slot] = generation;
         let tx = self.tx.clone();
+        let profile = self.profile;
         let task = self.rt.spawn(async move {
             let status = match AsyncFd::with_interest(fd,if interest==1{Interest::READABLE}else{Interest::WRITABLE}) {
                 Ok(watch) => match tokio::time::timeout(Duration::from_millis(ms), async {
@@ -47,7 +50,7 @@ impl Broker {
                 },
                 Err(_) => -1,
             };
-            let _ = tx.send(Completion { slot, generation, ticket, status });
+            let _ = tx.send(Completion { slot, generation, ticket, status, ready_at:profile.then(Instant::now) });
         });
         self.active.insert(slot, Pending { generation, ticket, task });
         Some(ticket)
@@ -76,6 +79,7 @@ impl Broker {
             let c = self.rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).ok()?;
             if !self.active.get(&c.slot).is_some_and(|p| p.generation == c.generation && p.ticket == c.ticket) { continue; }
             let p = self.active.remove(&c.slot).unwrap();
+            self.last_ready = c.ready_at;
             return Some(if self.rt.block_on(p.task).is_err() { Completion { status: -1, ..c } } else { c });
         }
     }
@@ -112,6 +116,10 @@ pub unsafe extern "C" fn isekai_ready_take(ms: u64, slot: *mut u32, generation: 
     if let Some(c) = c {
         *slot = c.slot as u32; *generation = c.generation; *ticket = c.ticket; *status = c.status; 1
     } else { 0 }
+}
+/// Diagnostic only; age since the broker observed readiness, not kernel readiness.
+pub fn isekai_ready_age_ns() -> Option<u128> {
+    BROKER.with(|b| b.borrow().as_ref().and_then(|b| b.last_ready).map(|t|t.elapsed().as_nanos()))
 }
 #[no_mangle]
 pub extern "C" fn isekai_ready_pending() -> i32 {

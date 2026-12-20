@@ -1,7 +1,7 @@
 name: ISEKAI core native FD and K128 qualification
 on:
   push:
-    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, experiment/isekai-historical-hot-world-20261220, main]
+    branches: [experiment/isekai-core-extensions, fix/isekai-realpath-cache-ownership, experiment/classic-acceleration, feature/postgres-fiber-wait, feature/madosho-observer-scope, feature/k128-hot-deploy, experiment/isekai-historical-hot-world-20261220, experiment/isekai-qualified-enum-phase-20261220, main]
   workflow_dispatch:
 permissions:
   contents: read

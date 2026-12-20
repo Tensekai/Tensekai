@@ -16,7 +16,17 @@
 #include <time.h>
 #include <errno.h>
 
-static int enabled;
+static int enabled,phase_enabled;
+static atomic_ullong pg_reset_wall,pg_reset_cpu,pg_reset_count;
+static uint64_t phase_clock(clockid_t clock){
+    struct timespec ts;
+    if(clock_gettime(clock,&ts)!=0)return 0;
+    return (uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
+}
+static void phase_summary(void){
+    fprintf(stderr,"POSTGRES_RESET_PHASE calls=%llu wall_ns=%llu cpu_ns=%llu\n",
+        atomic_load(&pg_reset_count),atomic_load(&pg_reset_wall),atomic_load(&pg_reset_cpu));
+}
 static atomic_ulong sync_calls, params_calls, start_calls, start_params_calls;
 static atomic_ulong finish_calls, reset_calls, notice_processor_calls, notice_receiver_calls;
 static void summary(void) {
@@ -30,6 +40,9 @@ __attribute__((constructor)) static void init_trace(void) {
     const char *flag=getenv("PHRUNNER_LIBPQ_TRACE");
     enabled=flag && strcmp(flag,"1")==0;
     if(enabled) atexit(summary);
+    flag=getenv("SAKER_ISEKAI_PHASE_PROFILE");
+    phase_enabled=flag&&strcmp(flag,"1")==0;
+    if(phase_enabled) atexit(phase_summary);
 }
 #define COUNT(x) do { if(enabled) atomic_fetch_add_explicit(&(x),1,memory_order_relaxed); } while(0)
 
@@ -303,7 +316,18 @@ void __wrap_PQfinish(PGconn *conn) {
     int owned=pr_pg_begin_release((uintptr_t)conn);
     if(!owned){__real_PQfinish(conn);return;}
     size_t id=(size_t)(owned<0?-owned:owned);
-    if(owned>0&&reset_session(conn)){pr_pg_return(id,(uintptr_t)conn);return;}
+    if(owned>0){
+        uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
+        uint64_t cpu=phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
+        int clean=reset_session(conn);
+        if(phase_enabled){
+            uint64_t wall_end=phase_clock(CLOCK_MONOTONIC),cpu_end=phase_clock(CLOCK_THREAD_CPUTIME_ID);
+            if(wall&&wall_end>=wall)atomic_fetch_add_explicit(&pg_reset_wall,wall_end-wall,memory_order_relaxed);
+            if(cpu&&cpu_end>=cpu)atomic_fetch_add_explicit(&pg_reset_cpu,cpu_end-cpu,memory_order_relaxed);
+            atomic_fetch_add_explicit(&pg_reset_count,1,memory_order_relaxed);
+        }
+        if(clean){pr_pg_return(id,(uintptr_t)conn);return;}
+    }
     __real_PQfinish(conn);pr_pg_return(id,0);
 }
 void __real_PQreset(PGconn *);
