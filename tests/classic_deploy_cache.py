@@ -39,6 +39,8 @@ def test(timestamps):
         public = app / "public"
         public.mkdir(parents=True)
         (app / "Madosho").write_text("isekai=false\n")
+        asset = public / "asset.txt"
+        asset.write_text("asset-original")
         include = app / "data.php"
         include.write_text("<?php return 'original';")
         for name in ("vendor-a", "vendor-b"):
@@ -60,24 +62,19 @@ echo json_encode([
     'version' => $include, 'vendor' => $vendor, 'pid' => getmypid(),
     'zts' => (bool)PHP_ZTS, 'hits' => $hits,
     'realpath_bytes' => realpath_cache_size(),
+    'cache_limit' => ini_get('realpath_cache_size'),
+    'cache_ttl' => ini_get('realpath_cache_ttl'),
     'realpath_vendor' => $realVendorPath === false ? null : basename($realVendorPath),
     'opcache' => (bool)($status['opcache_enabled'] ?? false),
     'cached' => opcache_is_script_cached(dirname(__DIR__) . '/data.php'),
 ]);
 """)
         ini = top / "php.ini"
-        ini.write_text(f"""[PHP]
-display_errors=0
-log_errors=1
-realpath_cache_size=4M
-realpath_cache_ttl=120
-[opcache]
-opcache.enable=1
-opcache.enable_cli=1
-opcache.validate_timestamps={int(timestamps)}
-opcache.revalidate_freq=0
-opcache.file_update_protection=0
-""")
+        stock = (Path(__file__).resolve().parents[1] / "php.ini").read_text()
+        assert "realpath_cache_size=4M" in stock and "realpath_cache_ttl=120" in stock
+        assert "opcache.validate_timestamps=1" in stock
+        ini.write_text(stock.replace("opcache.validate_timestamps=1",
+                                     f"opcache.validate_timestamps={int(timestamps)}"))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -113,7 +110,16 @@ ini="php.ini"
                 assert (sample["version"], sample["vendor"], sample["pid"]) == (version, vendor, pid), sample
                 assert sample["zts"] and sample["hits"] == 1 and sample["opcache"] and sample["realpath_bytes"] > 0, sample
                 assert sample["realpath_vendor"] == vendor, sample
+                assert sample["cache_limit"] == "4M" and sample["cache_ttl"] == "120", sample
             assert any(s["cached"] for s in samples), samples[:3]
+        def check_asset(expected):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+            try:
+                conn.request("GET", "/asset.txt")
+                response = conn.getresponse()
+                assert response.status == 200 and response.read() == expected.encode()
+            finally:
+                conn.close()
         def refresh(directory):
             return subprocess.run([binary, "deploy", "refresh", "--root", directory, "--socket", sock],
                                   capture_output=True, text=True, timeout=8)
@@ -134,6 +140,9 @@ ini="php.ini"
                         assert proc.poll() is None and time.monotonic() < until, log.read_text()
                         time.sleep(.03)
                 check("original", "vendor-a", proc.pid, 32)
+                check_asset("asset-original")
+                atomic(asset, "asset-updated", True)
+                check_asset("asset-updated")
                 atomic(include, "<?php return 'updated';", not timestamps)
                 if timestamps:
                     check("updated", "vendor-a", proc.pid, 48)
@@ -148,6 +157,7 @@ ini="php.ini"
                     assert result.returncode == 0, result
                     assert json.loads(result.stdout)["status"] == "accepted", result.stdout
                     check("updated", "vendor-b", proc.pid, 48)
+                    check_asset("asset-updated")
                     switch(alias, "vendor-a")
                     result = refresh(app)
                     assert result.returncode == 0, result

@@ -1,7 +1,7 @@
 name: Classic hot deploy with PHP caches
 on:
   push:
-    branches: [test/classic-hot-deploy-cache]
+    branches: [experiment/default-php-cache-20261220]
   workflow_dispatch:
 permissions:
   contents: read
