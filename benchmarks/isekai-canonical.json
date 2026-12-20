@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "repository": "Tensekai/adapter-laravel",
+  "run_id": 50618077523,
+  "artifact_id": 17362779280,
+  "artifact_sha256": "f9d581f2d733ae8e4ce795b5dde906408cb1a74ae38e51638d2e6ec02dc7125e",
+  "core_source": "b16aaffb23763a8e4a4f1a7e43b51a9831d6b49c",
+  "adapter_source": "1787d3faa2fd636c868ea18f8fa23d645261af3d",
+  "executable": "tensei-http-probe",
+  "php": "php",
+  "platform": "linux-x86_64",
+  "realpath_cache_size": "4M",
+  "realpath_cache_ttl": 120,
+  "rebuild_workflow": ".github/workflows/benchmark.yml",
+  "flags": "flags.json",
+  "qualification": "K1/K128 tracked-verified, one/four owners; combined PHP and Rust PGO + ThinLTO",
+  "scope": "canonical isolated HTTP benchmark reference; not an interchangeable production web-server binary"
+}
