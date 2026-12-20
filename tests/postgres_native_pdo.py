@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real PDO/pgsql pooling, exclusive leases, reset and failure tests."""
-import concurrent.futures,http.client,json,os,pathlib,re,signal,subprocess,tempfile,time
+import concurrent.futures,http.client,json,os,pathlib,re,signal,subprocess,tempfile,time,statistics
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/postgres';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
@@ -13,6 +13,12 @@ function db($extra='', $password='phrunner-ci-test-only'){
 }
 function pid($db){return (int)$db->query('SELECT pg_backend_pid()')->fetchColumn();}
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
+if($path==='/perf-pooled'||$path==='/perf-direct'){
+    // Same native PDO operation; one exact profile versus one nonmatching DSN.
+    $p=db($path==='/perf-direct'?';application_name=independent':'');
+    $row=$p->query('SELECT pg_backend_pid(), 42')->fetch(PDO::FETCH_NUM);
+    echo json_encode(['pid'=>(int)$row[0],'value'=>(int)$row[1]]);return;
+}
 if($path==='/bad'){
     try{db('', 'incorrect');echo '{"rejected":false}';}
     catch(PDOException){echo '{"rejected":true}';}return;
@@ -103,6 +109,22 @@ $row['pid']=(int)$row['pid'];echo json_encode($row);
             old=clean();assert request('/kill?pid='+str(old))=={'ok':True}
             assert clean()!=old,'dead backend was reused'
             print('POSTGRES_LIBPQ_IDLE_RECOVERY_OK',flush=True)
+            # Same runner, alternating order, explicitly verify physical reuse.
+            # Relative floor, not an absolute RPS target dependent on CI hardware.
+            timing={'pooled':[],'direct':[]}
+            current=clean()
+            for _ in range(8):
+                assert request('/perf-pooled')['pid']==current
+                assert request('/perf-direct')['pid']!=current
+            for i in range(48):
+                for arm in (('pooled','direct') if i%2==0 else ('direct','pooled')):
+                    start=time.perf_counter_ns()
+                    row=request('/perf-'+arm)
+                    timing[arm].append(time.perf_counter_ns()-start)
+                    assert row['value']==42 and (row['pid']==current)==(arm=='pooled'),row
+            med={arm:statistics.median(values)/1e6 for arm,values in timing.items()}
+            assert med['pooled'] <= 0.95*med['direct'],med
+            print('POSTGRES_CLASSIC_PERF_FLOOR_OK '+json.dumps(med),flush=True)
         finally:
             if p.poll() is None:p.send_signal(signal.SIGINT)
             try:p.wait(timeout=25)
