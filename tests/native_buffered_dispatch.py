@@ -20,13 +20,14 @@ if (!function_exists('tensekai_buffered_dispatch')) throw new RuntimeException('
             json_encode([$method,$uri,$body,$header,$previous],JSON_THROW_ON_ERROR)];
     },'isekai');
 """)
-    (root/"php.ini").write_text("max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=4M\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n")
+    (root/"php.ini").write_text("max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=4M\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n")
     with socket.socket() as s:
         s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     cfg=root/"server.toml"
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot="app"\n[php]\nini="php.ini"\npersistent=true\n')
     log=root/"server.log"
-    env=dict(os.environ,USE_ZEND_ALLOC="1")
+    # Match the existing Fixed32 tracing fixture: this app is immutable during the gate.
+    env=dict(os.environ,SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR="1",USE_ZEND_ALLOC="1")
     with log.open("w+") as output:
         proc=subprocess.Popen([binary,"--config",str(cfg)],env=env,stdout=output,stderr=subprocess.STDOUT)
         try:
