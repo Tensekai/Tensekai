@@ -248,7 +248,7 @@ impl Meter{
 }
 struct Profile{enabled:bool,phases:[Meter;11],commands:[Meter;32],ffi:[Meter;4],ffi_bytes:[AtomicU64;2]}
 impl Profile{
-    fn new()->Self{Self{enabled:std::env::var("PHRUNNER_PROXY_PROFILE").as_deref()==Ok("1"),phases:std::array::from_fn(|_|Meter::new()),commands:std::array::from_fn(|_|Meter::new()),ffi:std::array::from_fn(|_|Meter::new()),ffi_bytes:std::array::from_fn(|_|0.into())}}
+    fn new()->Self{Self{enabled:std::env::var("PHRUNNER_PROXY_PROFILE").as_deref()==Ok("1")||std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"),phases:std::array::from_fn(|_|Meter::new()),commands:std::array::from_fn(|_|Meter::new()),ffi:std::array::from_fn(|_|Meter::new()),ffi_bytes:std::array::from_fn(|_|0.into())}}
     fn report(&self){if self.enabled{for (i,n) in PHASES.iter().enumerate(){self.phases[i].report(n)}for (i,m) in self.commands.iter().enumerate(){m.report(&format!("cmd_{i:02x}"));}
         for (i,n) in ["ffi_read_ready","ffi_read_wait","ffi_write_ready","ffi_write_wait"].iter().enumerate(){self.ffi[i].report(n)}
         println!("MYSQL_NATIVE_PROFILE_BYTES read={} written={}",self.ffi_bytes[0].load(Ordering::Relaxed),self.ffi_bytes[1].load(Ordering::Relaxed));

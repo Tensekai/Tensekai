@@ -1721,7 +1721,7 @@ static int pr_global_matches(void){
 // slots are eligible for the bounded, non-callback restore below.
 #define PR_BOOT_OBJECT_MAX 8192
 #define PR_BOOT_PROPERTY_MAX 65536
-typedef struct {zend_object *obj;uint32_t slots;zval *values;bool *direct;bool lazy;bool dynamic_aliased;bool dirty;HashTable *dynamic;const void *reflection_scope,*reflection_property;HashTable *weakmap_entries;zend_string *unit_case_name;} pr_boot_object;
+typedef struct {zend_object *obj;uint32_t slots;zval *values;bool *direct;bool lazy;bool dynamic_aliased;bool dirty;HashTable *dynamic;const void *reflection_scope,*reflection_property;HashTable *weakmap_entries;zend_string *enum_case_name;zval enum_case_value;} pr_boot_object;
 #ifdef SAKER_FIXED32
 extern bool saker_reflection_property_metadata(zend_object *,const void **,const void **);
 #endif
@@ -1796,21 +1796,34 @@ static bool pr_plain_object_layout(zend_object *obj){
         (obj->ce->type==ZEND_USER_CLASS||obj->ce==zend_standard_class_def)&&
         !zend_object_is_lazy(obj);
 }
-// Accept only a canonical, already-materialized unit-enum case from the
-// neutral bootstrap. This neither resolves a class constant nor admits a
-// request-created object. Verify the exact Zend type, handler and owner.
-static zend_string *pr_boot_unit_case(zend_object *obj){
+// Only a materialized canonical singleton in its own class constant table
+// is eligible. Never resolve constants or invoke user code during validation.
+static zend_string *pr_boot_enum_case(zend_object *obj){
     zend_class_entry *ce=obj->ce;
-    if(!(ce->ce_flags&ZEND_ACC_ENUM)||ce->enum_backing_type!=IS_UNDEF||
-       obj->handlers!=&zend_enum_object_handlers||ce->default_properties_count!=1||
+    uint8_t backing=ce->enum_backing_type;
+    if(!(ce->ce_flags&ZEND_ACC_ENUM)||
+       (backing!=IS_UNDEF&&backing!=IS_LONG&&backing!=IS_STRING)||
+       obj->handlers!=&zend_enum_object_handlers||
+       ce->default_properties_count!=(backing==IS_UNDEF?1:2)||
        obj->properties||ce->destructor||zend_object_is_lazy(obj)||
        !(GC_FLAGS(obj)&GC_NOT_COLLECTABLE)||(GC_FLAGS(obj)&IS_OBJ_WEAKLY_REFERENCED))return NULL;
     zval *name=zend_enum_fetch_case_name(obj);
     if(Z_TYPE_P(name)!=IS_STRING||Z_PROP_FLAG_P(name)!=0)return NULL;
+    if(backing!=IS_UNDEF){
+        zval *value=zend_enum_fetch_case_value(obj);
+        if(Z_TYPE_P(value)!=backing||Z_PROP_FLAG_P(value)!=0)return NULL;
+    }
     zend_class_constant *entry=zend_hash_find_ptr(CE_CONSTANTS_TABLE(ce),Z_STR_P(name));
     if(!entry||entry->ce!=ce||!(ZEND_CLASS_CONST_FLAGS(entry)&ZEND_CLASS_CONST_IS_CASE)||
        Z_TYPE(entry->value)!=IS_OBJECT||Z_OBJ(entry->value)!=obj)return NULL;
     return Z_STR_P(name);
+}
+static bool pr_boot_enum_value_matches(zend_object *obj,const zval *before){
+    if(obj->ce->enum_backing_type!=Z_TYPE_P(before))return false;
+    if(Z_TYPE_P(before)==IS_UNDEF)return true;
+    zval *value=zend_enum_fetch_case_value(obj);
+    if(Z_TYPE_P(before)==IS_LONG)return Z_LVAL_P(before)==Z_LVAL_P(value);
+    return zend_string_equals(Z_STR_P(before),Z_STR_P(value));
 }
 static void pr_object_release(void){
     persistent_opaque_bootstrap=false;
@@ -1825,7 +1838,10 @@ static void pr_object_release(void){
         if(p->direct)efree(p->direct);
         if(p->dynamic){zend_hash_destroy(p->dynamic);FREE_HASHTABLE(p->dynamic);}
         if(p->weakmap_entries)zend_release_properties(p->weakmap_entries);
-        if(p->unit_case_name)zend_string_release(p->unit_case_name);
+        if(p->enum_case_name){
+            zend_string_release(p->enum_case_name);
+            zval_ptr_dtor(&p->enum_case_value);
+        }
         OBJ_RELEASE(p->obj);
     }
     if(persistent_objects)efree(persistent_objects);
@@ -1836,7 +1852,7 @@ static int pr_object_snapshot(void){
     uint32_t count=0,properties=0;
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
-        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_unit_case(obj)))continue;
+        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_enum_case(obj)))continue;
         uint32_t slots=obj->ce->default_properties_count;
         uint32_t dynamic=obj->properties?zend_hash_num_elements(obj->properties):0;
         if(++count>PR_BOOT_OBJECT_MAX||slots>PR_BOOT_PROPERTY_MAX-properties)return 0;
@@ -1850,12 +1866,21 @@ static int pr_object_snapshot(void){
     zend_hash_init(persistent_object_ids,count,NULL,NULL,0);
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
-        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_unit_case(obj)))continue;
+        if(!obj||!IS_OBJ_VALID(obj)||(obj->handlers!=zend_get_std_object_handlers()&&!pr_reflection_metadata_valid(obj)&&!pr_weakmap_type(obj)&&!pr_boot_enum_case(obj)))continue;
         pr_boot_object *p=&persistent_objects[persistent_objects_count++];
         p->obj=obj;GC_ADDREF(obj);
         zend_hash_index_add_ptr(persistent_object_ids,(zend_ulong)(uintptr_t)obj,obj);
-        zend_string *unit_case=pr_boot_unit_case(obj);
-        if(unit_case){p->unit_case_name=zend_string_copy(unit_case);continue;}
+        zend_string *enum_case=pr_boot_enum_case(obj);
+        if(enum_case){
+            p->enum_case_name=zend_string_copy(enum_case);
+            ZVAL_UNDEF(&p->enum_case_value);
+            if(obj->ce->enum_backing_type!=IS_UNDEF){
+                zval *value=zend_enum_fetch_case_value(obj);
+                if(Z_TYPE_P(value)==IS_LONG)ZVAL_LONG(&p->enum_case_value,Z_LVAL_P(value));
+                else ZVAL_STR(&p->enum_case_value,zend_string_init(Z_STRVAL_P(value),Z_STRLEN_P(value),0));
+            }
+            continue;
+        }
         if(pr_reflection_metadata(obj,&p->reflection_scope,&p->reflection_property))continue;
         if(pr_weakmap_type(obj)){
             p->weakmap_entries=pr_weakmap_view(obj);
@@ -2002,10 +2027,10 @@ static int pr_object_preflight(size_t *budget){
     for(uint32_t i=0;i<persistent_objects_count;i++){
         pr_boot_object *p=&persistent_objects[i];zend_object *obj=p->obj;
         p->dirty=false;
-        if(p->unit_case_name){
-            zend_string *name=pr_boot_unit_case(obj);
-            if(!name||!zend_string_equals(name,p->unit_case_name)){
-                fprintf(stderr,"SAKER_NATIVE_UNIT_ENUM_BASELINE_CHANGED\n");ok=0;
+        if(p->enum_case_name){
+            zend_string *name=pr_boot_enum_case(obj);
+            if(!name||!zend_string_equals(name,p->enum_case_name)||!pr_boot_enum_value_matches(obj,&p->enum_case_value)){
+                fprintf(stderr,"SAKER_NATIVE_ENUM_BASELINE_CHANGED\n");ok=0;
             }
             continue;
         }
@@ -2092,7 +2117,7 @@ static void pr_object_apply(void){
     // objects cannot reach zero references during this operation.
     for(uint32_t i=0;i<persistent_objects_count;i++){
         pr_boot_object *p=&persistent_objects[i];
-        if(p->reflection_property||p->weakmap_entries||p->unit_case_name)continue;
+        if(p->reflection_property||p->weakmap_entries||p->enum_case_name)continue;
 #ifdef SAKER_FIXED32
         // Preflight still checks every property. Apply may skip a fully
         // unchanged object; no user callbacks run between the two phases.
@@ -2605,7 +2630,7 @@ static void pr_opaque_bootstrap_check(void){
     for(uint32_t i=1;i<store->top;i++){
         zend_object *obj=store->object_buckets[i];
         if(!obj||!IS_OBJ_VALID(obj))continue;
-        if(pr_tracked_object(obj)&&(obj->ce==zend_ce_closure||pr_reflection_metadata_valid(obj)||pr_weakmap_type(obj)||pr_boot_unit_case(obj)))continue;
+        if(pr_tracked_object(obj)&&(obj->ce==zend_ce_closure||pr_reflection_metadata_valid(obj)||pr_weakmap_type(obj)||pr_boot_enum_case(obj)))continue;
         if(!pr_plain_object_layout(obj)||!pr_tracked_object(obj)){
             persistent_opaque_bootstrap=true;
             // List distinct blockers in one CI run, not just the first.
