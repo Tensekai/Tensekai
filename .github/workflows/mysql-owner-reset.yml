@@ -43,6 +43,7 @@ jobs:
         env:
           ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
           TENSEKAI_TEST_CORE_DEFAULT: '1'
+          ISEKAI_HOT_DEFAULT_GATE: '1'
         run: |
           set -euo pipefail
           ulimit -c 0
