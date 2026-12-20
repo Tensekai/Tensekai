@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Paired original probe / complete HTTP gateway with the SAME native owner."""
+import concurrent.futures, http.client, json, os, pathlib, signal, socket, statistics, subprocess, sys, tempfile, time, re
+from collections import defaultdict
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'experiments/isekai-memory'))
+from service_metrics import snapshot,delta
+product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:])
+out.mkdir(parents=True,exist_ok=True)
+suite=json.loads(suite.read_text())
+cpus=sorted(os.sched_getaffinity(0))
+server=','.join(map(str,cpus[:4]));driver=','.join(map(str,cpus[4:8] or cpus[:4]))
+print('CPU_AFFINITY',server,driver,flush=True)
+env=dict(os.environ,**suite['environment']);env.update(suite['warm_env'])
+env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'experiments/isekai-memory/laravel.php'),
+           TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',PHP_INI_SCAN_DIR='',
+           USE_ZEND_ALLOC='1',TENSEI_PHASE_TELEMETRY='0',TENSEI_NATIVE_PREFIX='all',
+           TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256')
+# Gate and performance measurements are separate process lifetimes.
+rows=[]
+with tempfile.TemporaryDirectory() as td:
+    td=pathlib.Path(td)
+    ini=td/'php.ini'
+    ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.protect_memory=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\n')
+    for repeat in range(-1,3):
+        for arm in (('probe','product') if repeat%2==0 else ('product','probe')):
+            with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+            conf=td/'server.toml'
+            conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+            child=env.copy()
+            child.update(TENSEI_RESET_MODE='tracked-verified' if repeat<0 else 'tracked',
+                         TENSEI_PHASE_TELEMETRY='1' if repeat<0 else '0')
+            if arm=='product':
+                child['TENSEKAI_CI_PROBE_OWNER']='1'
+                args=[str(product),'--config',str(conf)]
+            else:args=[str(probe),str(port),str(ini),'4']
+            log=out/f'{repeat}-{arm}.log'
+            with log.open('w') as stream:
+                p=subprocess.Popen(['taskset','-c',server,*args],cwd=app,env=child,stdout=stream,stderr=subprocess.STDOUT)
+                def call(case):
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
+                    try:
+                        c.request(case.get('method','GET'),case['path'],case.get('body'),case.get('headers',{}))
+                        r=c.getresponse();raw=r.read()
+                        assert r.status==case.get('status',200),(arm,case['path'],r.status,raw[:200])
+                        data=json.loads(raw)
+                        for k,v in case.get('expected_json',{}).items():assert k in data and data[k]==v,(arm,k,data)
+                        return r.getheader('x-tensei-owner'),data
+                    finally:c.close()
+                try:
+                    until=time.monotonic()+100
+                    marker='PHrunner listening on' if arm=='product' else 'TENSEI_HTTP_READY'
+                    while marker not in log.read_text():
+                        assert p.poll() is None and time.monotonic()<until, log.read_text()[-8000:]
+                        time.sleep(.1)
+                    cases=suite['probes']
+                    identities=defaultdict(set)
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+                        results=list(pool.map(call,[cases[i%len(cases)] for i in range(2048)]))
+                    for owner,data in results:
+                        assert owner in ('0','1','2','3')
+                        identities[owner].add((data['boot'],data['autoload']))
+                    assert len(identities)==4 and all(len(v)==1 for v in identities.values()),identities
+                    # Mutable bindings/config must not leak across requests.
+                    for i in range(32):
+                        token=f'identity-{i}' if i%2==0 else None
+                        call(dict(path='/__sandbox/cold',headers={'X-Fixture-Identity':token} if token else {},
+                                  expected_json=dict(previous_config=None,previous_binding=None,config=token,binding=token,scope=token,identity=token)))
+                    work=suite['workloads'][0]
+                    for c in (() if repeat<0 else (1,64) if repeat%2==0 else (64,1)):
+                        def load(seconds):
+                            raw=subprocess.check_output(['taskset','-c',driver,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(ROOT/'benchmark-preflight/scripts/wrk.lua'),f'http://127.0.0.1:{port}'+work['path'],'--','GET',work['expected']],text=True,timeout=seconds+35)
+                            m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
+                            assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
+                            n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0
+                            return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
+                        load(3);before=snapshot(p.pid);row=load(8);row.update(delta(before,snapshot(p.pid),row['requests']))
+                        row.update(arm=arm,c=c,repeat=repeat);rows.append(row);print('PRODUCT_PROBE_PAIRED',json.dumps(row),flush=True)
+                    for i in range(32):call(cases[i%len(cases)])
+                finally:
+                    if p.poll() is None:p.send_signal(signal.SIGTERM)
+                    try:p.wait(timeout=60)
+                    except subprocess.TimeoutExpired:p.kill();p.wait();raise
+                    print(log.read_text()[-6000:],flush=True)
+                assert p.returncode==0
+                assert log.read_text().count('TENSEI_HTTP_OWNER_DRAINED')==4
+                if arm=='product':assert 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=4' in log.read_text()
+summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')} for c in (1,64)} for arm in ('probe','product')}
+(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary),indent=2))
+print('PRODUCT_PROBE_SUMMARY',json.dumps(summary),flush=True)

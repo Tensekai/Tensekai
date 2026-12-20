@@ -1,0 +1,59 @@
+name: Original Tensei owner inside complete HTTP server
+on:
+  push:
+    branches: [integration/probe-owner-product-20261221]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - name: Build one patched PHP SDK for both executables
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 https://www.php.net/distributions/php-8.5.13.tar.xz -o php.tar.xz
+          echo '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f  php.tar.xz' | sha256sum -c -
+          tar -xf php.tar.xz
+          cd php-8.5.13
+          python3 "$GITHUB_WORKSPACE/experiments/isekai-tsrm/patch.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/experiments/isekai-memory/patch.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/scripts/patch-mysqlnd-handle.py" "$PWD"
+          CFLAGS=-O2 ./configure --prefix="$RUNNER_TEMP/sdk" --enable-zts --enable-embed=static --disable-cgi --without-pear --with-openssl --with-curl --with-zlib --enable-mbstring --enable-bcmath --enable-intl --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --with-pdo-pgsql --with-pgsql --with-zip --enable-gd --with-jpeg --with-freetype --with-sodium --enable-exif --enable-sockets
+          make -j"$(nproc)" > "$RUNNER_TEMP/php-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/php-build.log"; exit 1; }
+          make install
+      - name: Link original owner into the actual server and build paired control
+        run: |
+          set -euo pipefail
+          export PHP_CONFIG="$RUNNER_TEMP/sdk/bin/php-config"
+          export CFLAGS="-O2 -fno-lto"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/product" cargo build --release --bin phrunner --features probe-owner-integration
+          CARGO_TARGET_DIR="$RUNNER_TEMP/probe" CARGO_PROFILE_RELEASE_LTO=thin cargo build --release --manifest-path experiments/isekai-memory/http/Cargo.toml
+          mkdir -p results
+          sha256sum "$RUNNER_TEMP/product/release/phrunner" "$RUNNER_TEMP/probe/release/tensei-http-probe" "$RUNNER_TEMP/sdk/lib/libphp.a" > results/digests.txt
+          git rev-parse HEAD > results/core-sha.txt
+      - name: Prepare the identical Laravel fixture and strict paired HTTP workload
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor"
+          printf '{"name":"tensekai/core-fixture","require":{"laravel/framework":"13.46.0"},"config":{"platform":{"php":"8.5.13"}}}\n' > "$RUNNER_TEMP/vendor/composer.json"
+          "$RUNNER_TEMP/sdk/bin/php" -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+          cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
+          python3 tests/laravel_native_lifecycle.py --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
+          python3 benchmarks/competitive_suite.py laravel "$RUNNER_TEMP/suite.json"
+          python3 -u tests/probe_owner_integration.py "$RUNNER_TEMP/product/release/phrunner" "$RUNNER_TEMP/probe/release/tensei-http-probe" "$RUNNER_TEMP/sdk/bin/php" "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-original-owner
+          path: results

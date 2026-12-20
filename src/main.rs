@@ -1,4 +1,6 @@
 mod shutdown;
+#[cfg(feature="probe-owner-integration")]
+mod probe_owner;
 mod handoff;
 mod handoff_tls;
 mod tls_expiry;
@@ -1185,7 +1187,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
         &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
-    let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport;
+    let probe_owner=match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&local.ip().is_loopback()&&handoff_sock.is_none()&&tls.is_none()
+            &&!public_http&&!public_tls&&!pending_tls&&http3.is_none()
+            &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
+            &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
+            &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
+            &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
+            &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
+            &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
+                k.starts_with("PHRUNNER_MYSQL_POOL")||k.starts_with("PHRUNNER_PG_POOL")||
+                k.starts_with("PHRUNNER_DB_POOL")||k.starts_with("PHRUNNER_NATIVE_")||
+                k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||
+                k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("TENSEI_CI_")||
+                k.starts_with("TENSEI_FIXTURE_")||k=="TENSEI_REQUIRE_VERIFIED_FIXTURE"||
+                k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
+        Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
+    let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){
         None=>false,
         Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
@@ -1440,7 +1463,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     // Native MySQL transport owns only Rust sockets/tasks. Initialize it before
     // installing mysqlnd hooks; PHP worker threads are still created later.
-    if let Some(ini_c)=ini_c.as_ref(){
+    #[cfg(feature="probe-owner-integration")]
+    if probe_owner {
+        let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
+        if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
+            return Err("probe owner fixture path mismatch".into())
+        }
+        probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;
+    }
+    if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
         phrunner::mysql_wire::start_native_from_env()?;
         // PHP module startup must precede PHP worker creation.
         if unsafe{pr_init(ini_c.as_ptr(),binary_c.as_ptr(),if persistent_auto{2}else{i32::from(inline_persistent)},if managed.is_empty(){std::ptr::null()}else{extra_ini.as_ptr()})}!=0{return Err("PHP module startup failed".into())}
@@ -1482,6 +1513,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         #[cfg(feature="experimental-fixed32")]
         let (fixed_ready_tx,fixed_ready_rx)=std::sync::mpsc::sync_channel::<()>(1);
         workers.push(std::thread::Builder::new().name(format!("php-{i}")).spawn(move||{
+            #[cfg(feature="probe-owner-integration")]
+            if probe_owner {
+                probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i);
+                return
+            }
             #[cfg(feature="experimental-fixed32")]
             if experimental_fixed32 {
                 fixed32::run(rx,fixed_ready_tx,persistent,i,fixed32_accelerator,isekai);
@@ -1507,7 +1543,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             if profile{stats.report(i,requests);}
         })?);
         #[cfg(feature="experimental-fixed32")]
-        if experimental_fixed32 {fixed_ready_rx.recv()?;}
+        if experimental_fixed32||probe_owner {fixed_ready_rx.recv()?;}
     }
     drop(rx);
     if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
@@ -1622,11 +1658,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         serve_worker!(listener,Router::new().fallback(handle).with_state(app),SocketAddr,|p|p)
     });
     drop(rules);drop(rt);drop(tx);
-    for w in workers { if w.join().is_err()&&experimental_fixed32{std::process::abort();} }
+    for w in workers { if w.join().is_err()&&(experimental_fixed32||probe_owner){std::process::abort();} }
     drop(admission_shadow);drop(deploy_control);drop(persistent_watcher);
     if let Some(log)=shutdown_log{log.runtime("worker_stopped",None);drop(log);}
     if let Some(writer)=log_writer{let _=writer.join();}
-    if php_enabled{unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
+    #[cfg(feature="probe-owner-integration")]
+    if probe_owner {probe_owner::shutdown(threads);}
+    if php_enabled{if !probe_owner{unsafe{pr_shutdown()};}phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
     result?;
     Ok(())
 }
