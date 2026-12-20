@@ -1,0 +1,45 @@
+name: K128 realpath cache and generation freshness
+on:
+  push:
+    branches: [test/k128-realpath-cache-deploy-20261220]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: consolidated-release-package
+          repository: Tensekai/Tensekai
+          run-id: 50482234964
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify qualified runtime artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api 'repos/Tensekai/Tensekai/actions/runs/50482234964' |
+            jq -e '.head_sha=="373bc0785cd42f2e2fafb8bd0416e7ad853347bd" and .conclusion=="success"'
+          (cd release && sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          tar -C release -xzf release/phrunner-linux-x86_64.tar.gz
+          (cd release/phrunner-linux-x86_64 && sha256sum -c release-manifest.sha256)
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y --no-install-recommends libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          python3 -m py_compile tests/k128_hot_deploy.py
+      - name: Verify active per-request cache, K128 restoration, static freshness and rollback
+        run: |
+          set -euo pipefail
+          sudo timeout 720s python3 -u tests/k128_hot_deploy.py release/phrunner-linux-x86_64/phrunner release/phrunner-linux-x86_64/phrunner-master | tee k128-cache.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k128-realpath-deploy-evidence
+          path: k128-cache.log

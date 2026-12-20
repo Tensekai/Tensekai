@@ -28,7 +28,8 @@ try:
                        "display_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\n"
                        "opcache.validate_timestamps=0\nopcache.file_update_protection=0\n"
                        "opcache.force_restart_timeout=0\nopcache.memory_consumption=128\n"
-                       "opcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n")
+                       "opcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n"
+                       "realpath_cache_size=4M\nrealpath_cache_ttl=120\n")
         ini.chmod(0o644)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -38,6 +39,8 @@ try:
             (app / "public").mkdir(parents=True)
             (app / "Madosho").write_text("isekai=true\n")
             (app / ".phrunner-generation").write_text("1\n")
+            (app / "cache-probe.php").write_text("<?php return true;")
+            (app / "public/asset.json").write_text(json.dumps({"asset":version}))
             (app / "version.php").write_text("<?php return " + json.dumps(version) + ";")
             (app / "public/index.php").write_text("""<?php
 final class DeployState { public static int $n = 0; }
@@ -48,6 +51,15 @@ $boot = saker_run_once(static function() {
 saker_on_request(static function() use ($boot) {
     if (DeployState::$n !== 0) throw new LogicException('dirty state');
     DeployState::$n = 1;
+    // Realpath uses libc-backed allocations, outside the Zend epoch.
+    // This path is never touched by bootstrap. Each logical request must
+    // start without the previous request's entry and may cache it locally.
+    $probe = dirname(__DIR__).'/cache-probe.php';
+    if (isset(realpath_cache_get()[$probe])) throw new LogicException('stale realpath entry across epoch');
+    if (realpath($probe) !== $probe || !isset(realpath_cache_get()[$probe]))
+        throw new LogicException('realpath cache not active');
+    if (ini_get('realpath_cache_size') !== '4M' || realpath_cache_size() === 0)
+        throw new LogicException('realpath cache profile missing');
     if (isset($_GET['slow'])) {
         file_put_contents(%s.'/started', '1');
         for ($i = 0; $i < 450; ++$i) {
@@ -127,6 +139,7 @@ saker_on_request(static function() use ($boot) {
                 wait_for(lambda: "PHRUNNER_HANDOFF_READY" in log.read_text())
                 old = get()
                 assert old["version"] == "one"
+                assert get("/asset.json")=={"asset":"one"}
                 assert "TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners=1 contexts=32" in log.read_text()
                 t = threading.Thread(target=slow)
                 t.start()
@@ -135,6 +148,7 @@ saker_on_request(static function() use ($boot) {
                 wait_for(lambda: log.read_text().count("PHRUNNER_DEPLOY_ACTIVATED") == 1)
                 new = get()
                 assert new["version"] == "two" and new["pid"] != old["pid"]
+                assert get("/asset.json")=={"asset":"two"}
                 assert new["boot"] != old["boot"]
                 # More than the old supervisor's 10s kill deadline, after
                 # activation. The old suspended request must still finish.
@@ -163,6 +177,7 @@ saker_on_request(static function() use ($boot) {
                 publish(a)
                 wait_for(lambda: log.read_text().count("PHRUNNER_DEPLOY_ACTIVATED") == 2)
                 restored = get()
+                assert get("/asset.json")=={"asset":"one"}
                 assert restored["version"] == "one" and restored["pid"] != new["pid"]
                 assert state.read_text().strip() == a.name
                 print("TENSEKAI_K128_HOT_DEPLOY_OK prewarm drain immutable candidate rejection rollback epoch", flush=True)
