@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Actual inotify publication, cgroup overlap, candidate rejection and independent site."""
-import http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time,threading
+import http.client,json,os,pathlib,shutil,signal,subprocess,sys,tempfile,time,threading
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=pathlib.Path(sys.argv[2]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/master/release/phrunner-master'
+RUNTIME=pathlib.Path(sys.argv[1]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/release/phrunner'
+CLASSIC_CACHE=os.environ.get('TENSEKAI_TEST_CLASSIC_CACHE')=='1'
 PORT=18153
 assert os.geteuid()==0
 parent=pathlib.Path('/sys/fs/cgroup')/f'saker-deploy-ci-{os.getpid()}'
@@ -11,15 +13,34 @@ try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
     with tempfile.TemporaryDirectory(prefix='saker-deploy-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copy2(RUNTIME,runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         def revision(name,host,uid,version,invalid=False):
             app=base/name;(app/'public').mkdir(parents=True)
             (app/'public/index.php').write_text('<?php if(isset($_GET["slow"])){file_put_contents("/tmp/saker-deploy-'+str(os.getpid())+'","started"); usleep(2000000);} echo json_encode(["version"=>'+json.dumps(version)+',"pid"=>getmypid()]);')
             for path in (app,app/'public',app/'public/index.php'):os.chown(path,uid,uid)
             app.chmod(0o700);(app/'public').chmod(0o700);(app/'public/index.php').chmod(0o600)
+            revision_ini=ini
+            if CLASSIC_CACHE:
+                # Each release preloads only its vendor declaration. No
+                # application container, DB handle, request or user data.
+                preload=app/'vendor-version.php'
+                preload.write_text('<?php final class VendorGeneration { const VERSION = '+json.dumps(version)+'; }')
+                os.chown(preload,uid,uid)
+                preload.chmod(0o600)
+                mode=app/'Madosho';mode.write_text('isekai=false\n')
+                os.chown(mode,uid,uid);mode.chmod(0o600)
+                entrypoint=app/'public/index.php'
+                entrypoint.write_text(entrypoint.read_text().replace(
+                    '"version"=>'+json.dumps(version),
+                    '"version"=>VendorGeneration::VERSION,"zts"=>(bool)PHP_ZTS,"preloaded"=>count(opcache_get_status(false)["preload_statistics"]["classes"]??[])>0,"realpath"=>ini_get("realpath_cache_size")'
+                ))
+                revision_ini=base/(name+'.ini')
+                revision_ini.write_text(ini.read_text().replace('opcache.validate_timestamps=1','opcache.validate_timestamps=0')
+                                        +'\nopcache.preload='+str(preload)+'\nrealpath_cache_size=4M\n')
+                revision_ini.chmod(0o644)
             cfg=base/(name+'.toml')
-            cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app if not invalid else base/"missing-app"))}\n[php]\nini={json.dumps(str(ini))}\n')
+            cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app if not invalid else base/"missing-app"))}\n[php]\nini={json.dumps(str(revision_ini))}\n')
             os.chown(cfg,0,uid);cfg.chmod(0o640)
             return cfg
         a=revision('a-v1','a.test',23301,'v1')
@@ -43,7 +64,10 @@ try:
             try:
                 conn.request('GET',path,headers={'Host':host});r=conn.getresponse()
                 assert r.status==200,(host,r.status)
-                return json.loads(r.read())
+                value=json.loads(r.read())
+                if CLASSIC_CACHE:
+                    assert value['zts'] and value['preloaded'] and value['realpath'].lower()=='4m', value
+                return value
             finally:conn.close()
         def wait_for(fn,seconds=15):
             end=time.monotonic()+seconds
@@ -112,6 +136,8 @@ try:
         assert rejected.returncode!=0,rejected.stdout
         assert not list(parent.glob('saker-site-*'))
         print('PHRUNNER_DEPLOY_RECOVERY_OK protected last-ready state survives master restart and corrupt state fails closed',flush=True)
+        if CLASSIC_CACHE:
+            print('TENSEKAI_CLASSIC_PRELOAD_HOT_DEPLOY_OK two PHP ZTS generations no stale class and rollback',flush=True)
         print('PHRUNNER_HOT_DEPLOY_OK inotify atomic revision swap drain active request candidate rejection rollback unchanged other site and aggregate cgroup',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):

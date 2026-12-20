@@ -1,0 +1,60 @@
+name: Classic hot deploy with PHP caches
+on:
+  push:
+    branches: [test/classic-hot-deploy-cache]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cache-freshness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: consolidated-release-package
+          repository: Tensekai/Tensekai
+          run-id: 50482234964
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify the exact packaged embedded ZTS runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api 'repos/Tensekai/Tensekai/actions/runs/50482234964' |
+            jq -e '.head_sha=="373bc0785cd42f2e2fafb8bd0416e7ad853347bd" and .conclusion=="success"' >/dev/null
+          (cd release && sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          tar -C release -xzf release/phrunner-linux-x86_64.tar.gz
+          (cd release/phrunner-linux-x86_64 && sha256sum -c release-manifest.sha256)
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y --no-install-recommends libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          python3 -m py_compile tests/classic_deploy_cache.py tests/hot_deploy.py
+      - name: Atomic PHP replacement, immediate refresh and private symlink
+        run: |
+          set -euo pipefail
+          mkdir -p cache-results
+          timeout 120s python3 -u tests/classic_deploy_cache.py release/phrunner-linux-x86_64/phrunner cache-results |
+            tee cache-results/standalone.log
+          grep -q 'CLASSIC_DEPLOY_CACHE_OK timestamps=1' cache-results/standalone.log
+          grep -q 'CLASSIC_DEPLOY_CACHE_OK timestamps=0' cache-results/standalone.log
+      - name: Preloaded vendor changes across managed Classic generations
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p cache-results
+          archive="$PWD/release/phrunner-linux-x86_64"
+          test -x "$archive/phrunner-master"
+          sudo env TENSEKAI_TEST_CLASSIC_CACHE=1 timeout 150s python3 -u tests/hot_deploy.py \
+            "$archive/phrunner" "$archive/phrunner-master" | tee cache-results/managed.log
+          grep -q 'TENSEKAI_CLASSIC_PRELOAD_HOT_DEPLOY_OK' cache-results/managed.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classic-deploy-cache-logs
+          path: cache-results
