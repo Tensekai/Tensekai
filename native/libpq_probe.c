@@ -59,6 +59,10 @@ extern int pr_pg_begin_release(uintptr_t);
 extern void pr_pg_return(size_t,uintptr_t);
 void pr_pg_close_physical(uintptr_t conn){__real_PQfinish((PGconn *)conn);}
 
+static int probe_tracking;
+static _Thread_local unsigned probe_leases;
+void pr_pg_probe_tracking_enable(void){probe_tracking=1;}
+unsigned pr_pg_probe_active_leases(void){return probe_leases;}
 static pthread_once_t pool_once=PTHREAD_ONCE_INIT;
 static PQconninfoOption *pool_options[16];
 static size_t pool_count;
@@ -286,12 +290,14 @@ PGconn *__wrap_PQconnectdb(const char *info) {
             }
             PQnoticeProcessor previous=__real_PQsetNoticeProcessor(conn,NULL,NULL),empty=NULL;
             atomic_compare_exchange_strong(&original_processor,&empty,previous);
+            if(probe_tracking)++probe_leases;
             pr_pg_new_done(id,(uintptr_t)conn);return conn;
         }
         PGconn *conn=(PGconn *)ptr;
         if(idle_healthy(conn)){
             PQnoticeProcessor original=atomic_load(&original_processor);
             if(original)__real_PQsetNoticeProcessor(conn,original,NULL);
+            if(probe_tracking)++probe_leases;
             pr_pg_reused(id);return conn;
         }
         pr_pg_begin_release(ptr);__real_PQfinish(conn);pr_pg_return(id,0);
@@ -315,6 +321,7 @@ void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
     int owned=pr_pg_begin_release((uintptr_t)conn);
     if(!owned){__real_PQfinish(conn);return;}
+    if(probe_tracking){if(!probe_leases)abort();--probe_leases;}
     size_t id=(size_t)(owned<0?-owned:owned);
     if(owned>0){
         uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;

@@ -34,6 +34,8 @@ static int direct_installed;
 static MYSQLND_CLASS_METHODS_TYPE(mysqlnd_vio) original;
 static int installed;
 static int scoped_mode;
+static int probe_tracking;
+void pr_mysqlnd_probe_tracking_enable(void){probe_tracking=1;}
 static _Thread_local unsigned active_leases;
 unsigned pr_mysqlnd_active_leases(void){return active_leases;}
 /* mysqli_init uses mysqlnd's persistent allocator even for noncached
@@ -92,7 +94,7 @@ static ssize_t native_read(php_stream *s,char *p,size_t n) {
 static int native_close(php_stream *s,int close_handle) {
     (void)close_handle;
     void *h=s->abstract;s->abstract=NULL;
-    if(scoped_mode){if(!active_leases)abort();--active_leases;}
+    if(scoped_mode||probe_tracking){if(!active_leases)abort();--active_leases;}
     pr_mysql_native_close(h);return 0;
 }
 static int native_flush(php_stream *s){(void)s;return 0;}
@@ -113,7 +115,7 @@ static php_stream *native_stream(void *h){
         efree(s->res);s->res=NULL;
     }
     s->flags|=PHP_STREAM_FLAG_NO_SEEK|PHP_STREAM_FLAG_NO_BUFFER|PHP_STREAM_FLAG_SUPPRESS_ERRORS;
-    if(scoped_mode)++active_leases;
+    if(scoped_mode||probe_tracking)++active_leases;
     return s;
 }
 static php_stream *native_open(MYSQLND_VIO * const vio,const MYSQLND_CSTRING scheme,

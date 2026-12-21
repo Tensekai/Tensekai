@@ -696,7 +696,18 @@ static void tracked_release(arena *a){
     close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);
     a->uffd=a->pagemap=-1;
 }
+#ifdef TENSEKAI_PRODUCT_PROBE
+extern unsigned pr_mysqlnd_active_leases(void);
+extern unsigned pr_pg_probe_active_leases(void);
+static void require_no_native_leases(void){
+    CHECK(pr_mysqlnd_active_leases()==0,"no MySQL lease at checkpoint");
+    CHECK(pr_pg_probe_active_leases()==0,"no PostgreSQL lease at checkpoint");
+}
+#endif
 static void seal(arena *a,int id){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    require_no_native_leases();
+#endif
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle capture");
     HashTable pcre_cache;
     CHECK(tensei_pcre_quiesce(&pcre_cache),"PCRE neutral snapshot");
@@ -833,6 +844,9 @@ static void detail_step(unsigned i,uint64_t *t,size_t bytes){
     uint64_t now=ns();step_ns[i]+=now-*t;step_bytes[i]+=bytes;++step_calls[i];*t=now;
 }
 static void restore_world(int id){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    require_no_native_leases();
+#endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
     a->verify_this=tracked_verify||a->restore_seq==0||block_pick(a->restore_seq,a->verify_seed,10);

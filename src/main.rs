@@ -1199,8 +1199,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
             &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
             &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
-                k.starts_with("PHRUNNER_MYSQL_POOL")||k.starts_with("PHRUNNER_PG_POOL")||
-                k.starts_with("PHRUNNER_DB_POOL")||k.starts_with("PHRUNNER_NATIVE_")||
+                k.starts_with("PHRUNNER_PROXY_")||k.starts_with("SAKER_MYSQL_HANDLE_")||
+                k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY"||k=="SAKER_MYSQL_OWNER_RESET_EXPERIMENT"||
+                (k.starts_with("PHRUNNER_NATIVE_")&&!matches!(k,
+                    "PHRUNNER_NATIVE_PHYSICAL"|"PHRUNNER_NATIVE_BATCH_RESET"|
+                    "PHRUNNER_NATIVE_MYSQL_SYNC_RESET"|"PHRUNNER_NATIVE_MYSQL_POLL_READ"))||
                 k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||
                 k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("TENSEI_CI_")||
                 k.starts_with("TENSEI_FIXTURE_")||k=="TENSEI_REQUIRE_VERIFIED_FIXTURE"||
@@ -1339,6 +1342,34 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             return Err("Fixed32 gate requires trusted loopback PHP, 1..4 owner threads, in-flight limit equal to Isekai count per owner, no auto/legacy persistent mode, managed extensions, proxy, private delivery, unapproved native DB or legacy I/O".into())
         }
     }
+    if probe_owner {
+        // The synchronous original owner must never wait for a lease held by
+        // another world on the same owner. This is not yet the Fiber scheduler.
+        for driver in ["MYSQL","PG"] {
+            let count=format!("PHRUNNER_{driver}_POOL_COUNT");
+            if std::env::var_os(&count).is_some() {
+                if std::env::var(&count).as_deref()!=Ok("1")||
+                    std::env::var(format!("PHRUNNER_{driver}_POOL_1_KEEPALIVE_SECONDS")).as_deref()!=Ok("0"){
+                    return Err("probe DB qualification requires one indexed pool with keepalive disabled".into())
+                }
+            }
+        }
+        if std::env::var_os("PHRUNNER_PG_POOL_DSN").is_some()||std::env::var_os("PHRUNNER_PG_POOL_SIZE").is_some(){
+            return Err("legacy PG profile not admitted by probe qualification".into())
+        }
+        if std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
+            if std::env::var_os("PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none(){
+                return Err("probe MySQL requires a pinned RSA key".into())
+            }
+            for key in ["PHRUNNER_NATIVE_PHYSICAL","PHRUNNER_NATIVE_BATCH_RESET","PHRUNNER_NATIVE_MYSQL_SYNC_RESET","PHRUNNER_NATIVE_MYSQL_POLL_READ"]{
+                if std::env::var_os(key).is_some_and(|v|v!="1"){return Err(format!("probe MySQL conflicting setting: {key}").into())}
+                std::env::set_var(key,"1");
+            }
+            std::env::set_var("SAKER_MYSQL_OWNER_RESET_EXPERIMENT","1");
+        }
+        libpq_pool::enable_fixed32_fail_fast();
+        phrunner::mysql_wire::enable_fixed32_fail_fast();
+    }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{phrunner::mysql_wire::enable_fixed32_fail_fast();}
     if php_enabled{phrunner::db_profiles::validate()?;}
@@ -1469,6 +1500,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
             return Err("probe owner fixture path mismatch".into())
         }
+        phrunner::mysql_wire::start_native_from_env()?;
         probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;
     }
     if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){

@@ -162,6 +162,12 @@ static const char literal_fixture_dispatch[]=
     "static $counter=0;$counter++;"
     "$old=$GLOBALS['tensekai_literal_seed'];$GLOBALS['tensekai_literal_seed']=['changed',$body];"
     "return [200,[['Content-Type','application/json']],json_encode([$body,$counter,$old],JSON_THROW_ON_ERROR)];}";
+#ifdef TENSEKAI_PRODUCT_PROBE
+extern void pr_mysqlnd_install(void);
+extern void pr_mysqlnd_uninstall(void);
+extern void pr_mysqlnd_probe_tracking_enable(void);
+extern void pr_pg_probe_tracking_enable(void);
+#endif
 static char *embed_argv[]={"tensei-http",NULL};
 int tensei_global_init(const char *ini){
     CHECK(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true"),"CI only");
@@ -170,6 +176,11 @@ int tensei_global_init(const char *ini){
     php_embed_module.php_ini_ignore_cwd=1;
     php_embed_module.php_ini_path_override=(char*)ini;
     if(php_embed_init(1,embed_argv)!=SUCCESS)return 0;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    pr_mysqlnd_probe_tracking_enable();
+    pr_pg_probe_tracking_enable();
+    pr_mysqlnd_install();
+#endif
     if(getenv("TENSEI_Z2_PRIME")&&!strcmp(getenv("TENSEI_Z2_PRIME"),"1")){
         /* Compile only, never execute application bootstrap in the root. */
         eval_ok("foreach (['vendor/symfony/http-foundation/Request.php','vendor/symfony/http-foundation/Response.php','vendor/symfony/http-kernel/HttpKernel.php','vendor/symfony/http-kernel/Controller/ArgumentResolver.php','vendor/symfony/http-kernel/EventListener/RouterListener.php'] as $p) { if (!opcache_compile_file(getenv('TENSEI_APP').'/'.$p)) throw new Exception('prime failed'); } unset($p);","Z2 root compile prime");
@@ -177,7 +188,12 @@ int tensei_global_init(const char *ini){
     }
     return 1;
 }
-void tensei_global_end(void){php_embed_shutdown();}
+void tensei_global_end(void){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    pr_mysqlnd_uninstall();
+#endif
+    php_embed_shutdown();
+}
 int tensei_owner_init(uint32_t owner){
     owner_rank=owner;
     f0_profile=getenv("TENSEI_F0")&&!strcmp(getenv("TENSEI_F0"),"1");
