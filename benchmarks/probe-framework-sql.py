@@ -107,7 +107,7 @@ def launch(arm,folder,profile=False):
     try:
         if product:
             e.update(pool,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(bootstrap),
-                TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',
+                TENSEI_RESET_MODE='tracked' if arm=='tensekai-worker-historical-tracked4' else 'tracked-verified',TENSEI_TRACKED_EPOCH='128',
                 TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_PHASE_TELEMETRY='0',TENSEI_NEUTRAL_BOOT='1',
                 TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0')
             # Only neutral bootstrap metadata may be created before observer admission.
@@ -208,6 +208,7 @@ def measure(method,path,expect,c,seconds):
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
 arms=['tensekai-worker-serial4','tensekai-worker-scheduler4x4','tensekai-worker-local4x4','franken-worker']
 if framework=='laravel':arms+=['cairo-world']
+if os.getenv('SQL_VERIFY_COST_ONLY')=='1':arms=['tensekai-worker-serial4','tensekai-worker-historical-tracked4']
 
 rows=[];failures={}
 for rep in range(3):
@@ -239,7 +240,7 @@ for rep in range(3):
             failures[arm]=str(exc);print('FRAMEWORK_SQL_ARM_FAILED',arm,repr(exc),flush=True)
 # Profile a fresh process per backend; never mix diagnostic samples into the medians.
 for arm in ('tensekai-worker-scheduler4x4','tensekai-worker-local4x4'):
-    if arm in failures:continue
+    if arm not in arms or arm in failures:continue
     folder=out/f'diagnostic-{arm}'
     try:
         with launch(arm,folder,profile=True) as (_,_,product,scheduler):
@@ -260,7 +261,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All three Tensekai arms use four owners, verified K128, identical settings and SQL pool. Only wait backend differs between the two scheduler arms. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
+report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All readiness benchmark Tensekai arms use four owners, verified K128, identical settings and SQL pool. Historical tracked mode is only a diagnostic control when SQL_VERIFY_COST_ONLY=1; it does not change the candidate or release defaults. Diagnostic phase samples are separate from timed runs.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
