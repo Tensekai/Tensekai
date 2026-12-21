@@ -10,6 +10,9 @@ pub struct DeployConfig{
     pub generation_pids_max:u64,
     #[serde(default)]
     pub require_k128:bool,
+    // Transitional qualification for the original, linked native owner.
+    #[serde(default)]
+    pub probe_owner_qualification:bool,
     #[serde(default)]
     pub source_root:Option<PathBuf>,
     #[serde(default)]

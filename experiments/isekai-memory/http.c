@@ -169,8 +169,9 @@ extern void pr_mysqlnd_probe_tracking_enable(void);
 extern void pr_pg_probe_tracking_enable(void);
 #endif
 static char *embed_argv[]={"tensei-http",NULL};
-int tensei_global_init(const char *ini){
-    CHECK(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true"),"CI only");
+static int global_init(const char *ini,bool managed){
+    CHECK(managed||(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true")),"CI only");
+    if(managed){CHECK(!getenv("TENSEI_CI_NEUTRAL_PLAN_FD")&&!getenv("TENSEI_Z2_PRIME"),"protected release cannot use fixture plans");}
     read_literal_plan();
     CHECK(!literal_plan_len||!getenv("TENSEI_Z2_PRIME"),"literal plan forbids root priming");
     php_embed_module.php_ini_ignore_cwd=1;
@@ -188,6 +189,11 @@ int tensei_global_init(const char *ini){
     }
     return 1;
 }
+int tensei_global_init(const char *ini){return global_init(ini,false);}
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* Separate path reached only after Rust authenticates the root supervisor. */
+int tensei_global_init_managed(const char *ini){return global_init(ini,true);}
+#endif
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
     pr_mysqlnd_uninstall();
@@ -454,7 +460,7 @@ void tensei_owner_end(void){
         (unsigned long long)fault_samples,fault_samples?(double)dispatch_minor/fault_samples:0,fault_samples?(double)dispatch_major/fault_samples:0,
         fault_samples?(double)reset_minor/fault_samples:0,fault_samples?(double)reset_major/fault_samples:0,(unsigned long long)resident_compared,(unsigned long long)resident_copied);
     if(tracked_reset){
-        CHECK(tracked_scans==http_requests&&tracked_pages>0&&tracked_checks>0,"tracked HTTP coverage");
+        CHECK(tracked_scans==http_requests&&(http_requests==0||(tracked_pages>0&&tracked_checks>0)),"tracked HTTP coverage");
         if(tracked_verify)CHECK(tracked_checks==tracked_scans,"tracked verified coverage");
         fprintf(stderr,"TENSEI_TRACKED_PROFILE mode=%s scans=%llu checks=%llu pages_mean=%.3f ranges_mean=%.3f scan_mean_us=%.3f copy_mean_us=%.3f arm_mean_us=%.3f\n",
             tracked_verify?"tracked-verified":"tracked",(unsigned long long)tracked_scans,(unsigned long long)tracked_checks,

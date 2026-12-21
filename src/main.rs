@@ -1187,7 +1187,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
         &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
-    let probe_owner=match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
+    // Reuse immutable generation replacement only over authenticated
+    // supervisor handoff. Old releases and their OPCache remain in the
+    // retiring process; no code is invalidated inside a running owner.
+    let managed_probe=match std::env::var_os("PHRUNNER_REQUIRE_PROBE_DEPLOY"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("PHRUNNER_REQUIRE_K128_DEPLOY").as_deref()==Ok("1")
+            &&core_transport&&handoff_sock.as_ref().is_some_and(handoff::protected_parent)
+            &&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()
+            &&tls.is_none()&&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
+            &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
+            &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
+            &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
+                k.starts_with("TENSEI_")||k.starts_with("SAKER_")||k.starts_with("TENSEKAI_CORE_")||
+                k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("PHRUNNER_PROXY_")||
+                k.starts_with("PHRUNNER_NATIVE_")||k.starts_with("PHRUNNER_MYSQL")||
+                k.starts_with("PHRUNNER_PG")||k.starts_with("PHRUNNER_DB")||
+                k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY"))=>true,
+        Some(_)=>return Err("managed probe deployment requires protected single-application K128 handoff".into())
+    };
+    std::env::remove_var("PHRUNNER_REQUIRE_PROBE_DEPLOY");
+    let probe_owner=managed_probe||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
         None=>false,
         Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1218,7 +1239,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
     };
     std::env::remove_var("PHRUNNER_REQUIRE_K128_DEPLOY");
-    if require_k128_deploy&&(!core_default||!isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
+    if require_k128_deploy&&!managed_probe&&(!core_default||!isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
         return Err("K128 deployment requires the official core and all 32 contexts prewarmed per owner".into())
     }
     if core_default{
@@ -1494,6 +1515,21 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     // Native MySQL transport owns only Rust sockets/tasks. Initialize it before
     // installing mysqlnd hooks; PHP worker threads are still created later.
+    if managed_probe {
+        // The front controller comes exclusively from the validated immutable
+        // release, never from a fixture environment or client header.
+        let bootstrap=default_script.as_ref().ok_or("missing protected front controller")?;
+        let file=Path::new(&bootstrap.filename);
+        if !file.starts_with(&public)||!file.starts_with(&root)||!file.is_file(){
+            return Err("invalid protected probe front controller".into())
+        }
+        for (key,value) in [("TENSEI_RESET_MODE","tracked-verified"),("TENSEI_TRACKED_EPOCH","128"),
+            ("TENSEI_NATIVE_PREFIX","all"),("TENSEI_SCAN_VEC","128"),("TENSEI_MAP_COPY","block256"),("TENSEI_REQUIRE_VERIFIED_FIXTURE","1")]{
+            std::env::set_var(key,value);
+        }
+        std::env::set_var("TENSEI_BOOTSTRAP",file);
+        std::env::set_var("TENSEI_APP",&root);
+    }
     #[cfg(feature="probe-owner-integration")]
     if probe_owner {
         let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
@@ -1501,7 +1537,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             return Err("probe owner fixture path mismatch".into())
         }
         phrunner::mysql_wire::start_native_from_env()?;
-        probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;
+        if managed_probe{probe_owner::init_managed(ini_c.as_ref().ok_or("missing probe ini")?)?;}
+        else{probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;}
     }
     if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
         phrunner::mysql_wire::start_native_from_env()?;
@@ -1578,7 +1615,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if experimental_fixed32||probe_owner {fixed_ready_rx.recv()?;}
     }
     drop(rx);
-    if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
+    if managed_probe{println!("TENSEKAI_PROBE_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={threads}");}
+    else if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
     let (logging,log_writer,metrics_endpoint)=match logging{Some(settings)=>{let (log,writer,endpoint)=telemetry::start(settings)?;(Some(log),writer,endpoint)},None=>(None,None,None)};
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}
     let shutdown_log=logging.clone();
@@ -1642,7 +1680,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 println!("PHRUNNER_HANDOFF_TLS_WORKER_READY {local}");
                 return serve_worker!(listener,http3_ingress::tcp_router(Router::new().fallback(handle_handoff).with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))),handoff::HandoffPeer,handoff::HandoffPeer)
             }
-            let listener=handoff::HandoffListener::new_public_mode(sock,local,false,public_http)?;
+            let listener=if managed_probe{handoff::HandoffListener::new_probe_deploy(sock,local)?}else{handoff::HandoffListener::new_public_mode(sock,local,false,public_http)?};
             let listener=connection_limit::LimitedListener::new(listener,connections.clone());
             println!("PHRUNNER_HANDOFF_WORKER_READY {local}");
             return serve_worker!(listener,Router::new().fallback(handle_handoff).with_state(app),handoff::HandoffPeer,handoff::HandoffPeer)

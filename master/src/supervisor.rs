@@ -618,9 +618,10 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         }
         if site.shared_downloads&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("shared downloads require isolated cgroups".into())}
         if site.persist_sakerfile&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected SakerFile persistence requires isolated cgroups".into())}
-        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
+        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_REQUIRE_PROBE_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
         site.hosts.sort();
         let watch=if let Some(d)=site.deploy.as_mut(){
+            if d.probe_owner_qualification&&!d.require_k128{return Err("probe owner deployment requires protected K128 admission".into())}
             if d.source_owner_uid.is_some_and(|u|u<1000||u==65534||u==u32::MAX)||d.source_owner_uid.is_some()&&d.source_root.is_none(){return Err("invalid authorized source owner".into())}
             if let Some(root)=d.source_root.as_ref(){if !source_roots.insert(std::fs::canonicalize(root)?){return Err("duplicate automatic source root".into())}}
             if d.source_observer_root.is_some()&&d.source_root.is_none(){return Err("source observer root requires automatic source deployment".into())}
@@ -667,7 +668,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
     let mut managed=Vec::new();
     for (site,watch) in sites{
         let source=if let Some((root,marker,scope,owner))=site.deploy.as_ref().and_then(|d|d.source_root.as_ref().map(|r|(r,d.marker.as_path(),d.source_observer_root.as_deref(),d.source_owner_uid))){
-            Some(crate::source_deploy::Source::new(root.clone(),scope,marker,owner.or(site.uid).ok_or("source site uid required")?,site.gid.ok_or("source site gid required")?)?)
+            Some(crate::source_deploy::Source::new(root.clone(),scope,marker,owner.or(site.uid).ok_or("source site uid required")?,site.gid.ok_or("source site gid required")?,site.deploy.as_ref().is_some_and(|d|d.probe_owner_qualification))?)
         }else{None};
         let slot=Arc::new(RwLock::new(None));
         let group=match (&cgroup_parent,&site.limits){
@@ -1046,7 +1047,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
     let pending_tls=site.initial_tls&&!worker_has_tls(config)?;
     if pending_tls&&(!site.public_tls||site.secondary_http.is_none()||site.acme_webroot.is_none()){return Err("invalid initial TLS worker mode".into())}
     let worker:toml::Value=toml::from_str(&read_toml(config)?)?;
-    if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker)?;}
+    if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker,site.deploy.as_ref().is_some_and(|d|d.probe_owner_qualification))?;}
     let h3_enabled=worker.get("server").and_then(|v|v.get("http3")).is_some();
     if h3_enabled&&(!site.public_tls||pending_tls||site.uid.is_none()||group.is_none()||site.quic_relay.is_none()){return Err("HTTP/3 requires enabled master UDP relay and isolated TLS worker".into())}
     let quic=if h3_enabled{Some(site.quic_relay.as_ref().unwrap().prepare(site.quic_site,&site.hosts)?)}else{None};
@@ -1098,6 +1099,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         cmd.arg("--handoff-fd").arg(fd.to_string()).arg("--config").arg(config)
             .env_clear().envs(&site.env).env("PHRUNNER_HANDOFF_READY_ACK","1");
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("PHRUNNER_REQUIRE_K128_DEPLOY","1");}
+        if site.deploy.as_ref().is_some_and(|d|d.probe_owner_qualification){cmd.env("PHRUNNER_REQUIRE_PROBE_DEPLOY","1");}
         if site.public_tls{cmd.env("PHRUNNER_PUBLIC_TLS_HANDOFF","1");}
         if pending_tls{cmd.env("PHRUNNER_INITIAL_TLS_PENDING","1");}
         if site.public_http{cmd.env("PHRUNNER_PUBLIC_HTTP_HANDOFF","1");}
@@ -1168,7 +1170,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
             if stop.load(Ordering::Acquire){return Err("shutdown requested".into())}
             if child.try_wait()?.is_some(){return Err("worker exited before ready".into())}
             match master.recv(&mut msg){
-                Ok(n) if &msg[..n]==(if pending_tls{&b"SAKER-HANDOFF/5 INITIAL TLS PENDING"[..]}else if site.secondary_http.is_some()&&site.acme_webroot.is_some(){&b"SAKER-HANDOFF/4 DUAL ACME READY"[..]}else if site.secondary_http.is_some(){&b"SAKER-HANDOFF/3 DUAL READY"[..]}else if site.public_tls{&b"SAKER-HANDOFF/2 PUBLIC TLS READY"[..]}else if site.public_http{&b"SAKER-HANDOFF/2 PUBLIC HTTP READY"[..]}else{&b"PHRUNNER-HANDOFF/1 READY"[..]})=>break,
+                Ok(n) if &msg[..n]==(if site.deploy.as_ref().is_some_and(|d|d.probe_owner_qualification){&b"TENSEKAI-PROBE-HANDOFF/1 READY"[..]}else if pending_tls{&b"SAKER-HANDOFF/5 INITIAL TLS PENDING"[..]}else if site.secondary_http.is_some()&&site.acme_webroot.is_some(){&b"SAKER-HANDOFF/4 DUAL ACME READY"[..]}else if site.secondary_http.is_some(){&b"SAKER-HANDOFF/3 DUAL READY"[..]}else if site.public_tls{&b"SAKER-HANDOFF/2 PUBLIC TLS READY"[..]}else if site.public_http{&b"SAKER-HANDOFF/2 PUBLIC HTTP READY"[..]}else{&b"PHRUNNER-HANDOFF/1 READY"[..]})=>break,
                 Ok(_)=>return Err("invalid worker readiness acknowledgment".into()),
                 Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut)=>{},
                 Err(e)=>return Err(e.into())
@@ -2275,7 +2277,7 @@ fn validate_worker(site:&Site,config:&Path,master_listen:SocketAddr,tls:bool)->R
         let worker:toml::Value=toml::from_str(&read_toml(config)?)?;
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){
             if site.uid.is_none()||site.gid.is_none()||!master_listen.ip().is_loopback()||site.public_tls||site.public_http{return Err("K128 managed deployment requires isolated acknowledged loopback handoff".into())}
-            crate::immutable_release::validate(config,&worker)?;
+            crate::immutable_release::validate(config,&worker,site.deploy.as_ref().is_some_and(|d|d.probe_owner_qualification))?;
         }
         if site.uid.is_some(){
             let ini=worker.get("php").and_then(|p|p.get("ini")).and_then(|v|v.as_str()).unwrap_or("php.ini");

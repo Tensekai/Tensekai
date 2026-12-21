@@ -12,6 +12,7 @@ struct Header { name:Span, value:Span }
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }
 extern "C" {
     fn tensei_global_init(ini:*const c_char)->i32;
+    fn tensei_global_init_managed(ini:*const c_char)->i32;
     fn tensei_global_end();
     fn tensei_owner_init(owner:u32)->i32;
     fn tensei_owner_end();
@@ -19,6 +20,11 @@ extern "C" {
 }
 pub fn init(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
     if unsafe{tensei_global_init(ini.as_ptr())}!=1{return Err("probe startup failed".into())}
+    Ok(())
+}
+// Only main's authenticated protected release admission uses this entrypoint.
+pub fn init_managed(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
+    if unsafe{tensei_global_init_managed(ini.as_ptr())}!=1{return Err("managed probe startup failed".into())}
     Ok(())
 }
 pub fn shutdown(owners:usize){
