@@ -170,7 +170,9 @@ extern void pr_mysqlnd_probe_tracking_enable(void);
 extern void pr_pg_probe_tracking_enable(void);
 #endif
 static char *embed_argv[]={"tensei-http",NULL};
+static bool protected_managed_init;
 static int global_init(const char *ini,bool managed){
+    protected_managed_init=managed;
     CHECK(managed||(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true")),"CI only");
     if(managed){CHECK(!getenv("TENSEI_CI_NEUTRAL_PLAN_FD")&&!getenv("TENSEI_Z2_PRIME"),"protected release cannot use fixture plans");}
     read_literal_plan();
@@ -223,7 +225,11 @@ int tensei_owner_init(uint32_t owner){
     /* Reject unsupported modes before any application bootstrap. This
      * integration gate is CI-only, not a user-facing activation flag. */
     if(verified_fixture_required)
-        CHECK(tracked_verify&&epoch_k,"verified fixture requires tracked-verified epoch");
+        CHECK(epoch_k&&(tracked_verify
+#ifdef TENSEKAI_PRODUCT_PROBE
+            ||(tracked_reset&&protected_managed_init&&epoch_k==128)
+#endif
+            ),"verified fixture requires qualified K128 epoch policy");
     if(phase_enabled&&epoch_k){phases=calloc(64*epoch_k,sizeof(*phases));CHECK(phases,"phase telemetry allocation");}
     resident_reset=tracked_reset||block_reset||bulk_reset||(mode&&!strcmp(mode,"resident"));
     warm_diagnostic=mode&&!strcmp(mode,"warm-diagnostic");

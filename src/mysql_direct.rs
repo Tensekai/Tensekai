@@ -128,12 +128,13 @@ pub(super) struct Lease{
     session_start:Option<Instant>,
     sampled:bool,
     poisoned:bool,
+    sent_command:bool,
     poll_reader:Option<PollReader>,
 }
 impl Lease{
     pub(super) fn new(back:Backend,pool:Arc<Pool>,slot:OwnedSemaphorePermit,admission:OwnedSemaphorePermit,sampled:bool)->Self{
         let poll_reader=pool.poll_read.then(PollReader::new);
-        Self{back:Some(back),pool,slot:Some(slot),admission:Some(admission),phase:Phase::Idle,command:Vec::with_capacity(512),reply:Packet(Vec::with_capacity(2048)),offset:0,seq:1,deadline:None,started:None,cmd:0,session_start:sampled.then(Instant::now),sampled,poisoned:false,poll_reader}
+        Self{back:Some(back),pool,slot:Some(slot),admission:Some(admission),phase:Phase::Idle,command:Vec::with_capacity(512),reply:Packet(Vec::with_capacity(2048)),offset:0,seq:1,deadline:None,started:None,cmd:0,session_start:sampled.then(Instant::now),sampled,poisoned:false,sent_command:false,poll_reader}
     }
     fn remaining(&self)->Result<Duration>{
         self.deadline.and_then(|d|d.checked_duration_since(Instant::now())).filter(|d|!d.is_zero()).ok_or_else(timed_out)
@@ -146,6 +147,8 @@ impl Lease{
         if self.phase!=Phase::Idle||self.offset!=self.reply.0.len()||frame[3]!=0||frame_len(frame)?!=frame.len(){return Err(invalid())}
         let next=command_phase(&frame[4..])?;
         if next==Phase::Quit{self.phase=next;return Ok(false)} // COM_QUIT is logical only.
+        // Every command except logical QUIT is potentially session-affecting.
+        self.sent_command=true;
         self.cmd=frame[4];self.seq=1;
         self.deadline=Some(Instant::now()+Duration::from_secs(30));
         self.started=self.sampled.then(Instant::now);
@@ -281,6 +284,14 @@ impl Lease{
         let Some(slot)=self.slot.take() else{return};
         let Some(admission)=self.admission.take() else{return};
         let pool=self.pool.clone();let sampled=self.sampled;
+        // A logical lease that sent no physical command is still in the
+        // authenticated/reset baseline. Reject readable/failed sockets and
+        // retain both permits until publication. Never classify SQL by prefix.
+        if !self.sent_command&&pool.skip_unused_reset&&back.meta.status&1==0&&back.idle_healthy(){
+            pool.return_unused(back);
+            drop(slot);drop(admission);
+            return
+        }
         // Compare owner-thread acknowledged reset with detached reset.
         // Keep the same timeout, commands, exclusive capacity and discard policy.
         if pool.sync_reset{
@@ -401,7 +412,7 @@ mod tests{
         });
         let mut pool=Pool::new(Arc::new(Settings{listen:addr,upstream:addr,user:b"test".to_vec(),db:b"test".to_vec(),
             password:b"test".to_vec(),upstream_password:b"test".to_vec(),max:1,rsa_key:None}));
-        pool.poll_read=poll_read;let pool=Arc::new(pool);
+        pool.poll_read=poll_read;pool.skip_unused_reset=true;let pool=Arc::new(pool);
         let admission=Arc::new(Semaphore::new(1));
         let slot=pool.slots.clone().try_acquire_owned().unwrap();
         let permit=admission.clone().try_acquire_owned().unwrap();
@@ -453,6 +464,18 @@ mod tests{
         }
     }
 
+    #[test]fn untouched_physical_lease_can_return_without_reset(){
+        let rt=tokio::runtime::Runtime::new().unwrap();
+        let (mut lease,pool,admission,actor)=fault_lease(&rt,vec![],false,false,true);
+        lease.write(rt.handle(),&[1,0,0,0,1]).unwrap(); // logical QUIT only
+        lease.close(rt.handle(),false);
+        assert_eq!(pool.unused_returns.load(Ordering::Relaxed),1);
+        assert_eq!(pool.reset.load(Ordering::Relaxed),0);
+        assert_eq!(pool.idle.lock().unwrap().len(),1);
+        assert_eq!(admission.available_permits(),1);
+        pool.idle.lock().unwrap().clear();
+        rt.block_on(actor).unwrap();
+    }
     #[test]fn physical_ready_and_fragmented_reply(){
         for poll_read in [false,true]{
         let rt=tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -463,7 +486,7 @@ mod tests{
             (socket,peer)
         });
         let mut pool=Pool::new(Arc::new(Settings{listen:socket.local_addr().unwrap(),upstream:socket.peer_addr().unwrap(),user:b"test".to_vec(),db:b"test".to_vec(),password:b"test".to_vec(),upstream_password:b"test".to_vec(),max:1,rsa_key:None}));
-        pool.poll_read=poll_read;let pool=Arc::new(pool);
+        pool.poll_read=poll_read;pool.skip_unused_reset=true;let pool=Arc::new(pool);
         let admission=Arc::new(Semaphore::new(1));
         let slot=pool.slots.clone().try_acquire_owned().unwrap();
         let permit=admission.clone().try_acquire_owned().unwrap();

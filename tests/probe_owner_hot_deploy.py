@@ -227,6 +227,7 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
                 assert "TENSEKAI_DEPLOY_DRAIN_FAILED" not in log.read_text()
                 epochs=re.findall(r"TENSEI_EPOCH_PROFILE K=128 requests=(\d+).*?rearms=(\d+)",log.read_text())
                 assert any(int(n)>=128 and int(rearms)>=1 for n,rearms in epochs),epochs
+                assert "TENSEI_TRACKED_PROFILE mode=tracked " in log.read_text(),log.read_text()[-8000:]
                 print("TENSEKAI_PROBE_HOT_DEPLOY_OK immutable source observer manual reset PHP+static+realpath replacement old generation drain rejected candidate last-good classic host",flush=True)
             finally:
                 if p.poll() is None:p.send_signal(signal.SIGTERM)

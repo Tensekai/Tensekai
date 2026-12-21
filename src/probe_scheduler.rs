@@ -26,6 +26,9 @@ impl Waits {
         // When all slots are waiting, retain the original cancellation cadence.
         Self::Local(w)=>w.take(if vacant{Duration::from_micros(100)}else{Duration::from_millis(2)})
     }}
+    fn ready_now(&mut self)->Option<(usize,u64,u64,i32)>{match self{
+        Self::Local(w)=>w.take(Duration::ZERO),Self::Tokio=>None
+    }}
     fn shutdown(self){match self{Self::Tokio=>{
         assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1)
     },Self::Local(w)=>assert_eq!(w.pending(),0)}}
@@ -114,6 +117,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         _=>panic!("invalid readiness backend")
     };
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let adaptive=mode=="local"&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
@@ -133,7 +137,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         }
         // Bound synchronous dispatch while another world waits; prefer slot
         // zero when idle to preserve a hot baseline.
+        let mut completion=if adaptive{broker.ready_now()}else{None};
+        // At most one new request before another readiness check when
+        // a world is suspended. Do not starve ready SQL behind PHP work.
         for _ in 0..width{
+            if completion.is_some(){break}
             if closed{break}
             let Some(id)=slots.iter().position(Option::is_none)else{break};
             let job=if slots.iter().any(Option::is_some){
@@ -160,10 +168,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                     peak=peak.max(slots.iter().filter(|v|v.is_some()).count());},
                 _=>panic!("bad scheduler start")
             }
+            if adaptive{completion=broker.ready_now();}
         }
         if slots.iter().all(Option::is_none){if closed{break}continue}
         let t=profile.then(Instant::now);
-        let completion=broker.take(slots.iter().any(Option::is_none));
+        let completion=completion.or_else(||broker.take(slots.iter().any(Option::is_none)));
         if let Some(t)=t{sample(&mut phases.take,t.elapsed().as_nanos());}
         if let Some((id,generation,ticket,status))=completion{
             let mut f=slots[id].take().expect("completion without suspended world");
