@@ -36,6 +36,30 @@ Development is AI-assisted under project-owner supervision. Published test and b
 
 These names describe the evolving architecture, not a promise that every component is available in the default-branch preview. The classic PHP lifecycle and the experimental persistent runtime remain distinct. Consult the documentation and revision-specific tests before deploying.
 
+## Isekai, explained
+
+These animations illustrate Tensekai’s runtime design. Feature availability depends on the build, adapter and database path; the diagrams are not performance or production-readiness claims.
+
+### 1. Isekai and Tensei: warm bootstrap, isolated requests
+
+<img src="docs/diagrams/isekai-tensei.gif" width="880" alt="An application bootstraps once. Request A runs in a Sekai, Tensei restores the baseline, and Request B starts in the clean context.">
+
+An **Isekai** groups execution worlds. Each **Sekai** is a PHP Fiber plus its execution context. The application bootstrap stays warm; the request runs with its own state. **Tensei** is the renewal step: it restores the clean baseline before a world is reused. Reusing the bootstrap is not the same as reusing the previous request’s state.
+
+### 2. Cooperative Fiber scheduler: keep working during I/O
+
+<img src="docs/diagrams/fiber-scheduler.gif" width="880" alt="Fiber A parks while waiting for database I/O. Fiber B runs on the same worker, then Fiber A resumes when its I/O is ready.">
+
+When a supported database operation has to wait, the scheduler suspends its Fiber so another ready Fiber can run on the same worker. It resumes the original Fiber when its I/O is ready. This overlaps waiting with useful work; it does not make the query itself cheaper or preempt CPU-bound PHP. The probe-derived candidate has a PostgreSQL suspension and cancellation test; native MySQL pooling is tested separately and does not by itself demonstrate cooperative suspension.
+
+**Naming proposal: Ma (間)**, meaning *pause* or *interval*. One world pauses, another keeps moving. **Tensei** still means state restoration, not scheduling.
+
+### 3. Native database pool: reuse the connection, reset the session
+
+<img src="docs/diagrams/rust-database-pool.gif" width="880" alt="PHP acquires a ready connection from the Rust pool, runs SQL, then returns the connection after session cleanup for the next request.">
+
+With a supported pool profile, PHP requests a connection through Tensekai’s native bridge. Rust owns and lends the physical MySQL or PostgreSQL connection. When an idle connection is available, the request avoids opening a fresh one. On release, the pool applies the driver’s cleanup policy, including rollback of unfinished transactions where needed, and returns only a clean connection for reuse. A connection that cannot be safely cleaned is discarded. The pool reuses connections, not query results or another request’s database session state.
+
 ## Core consolidation
 
 The [canonical core qualification policy](docs/CORE-CONSOLIDATION.md) tracks the transition to a single default branch and artifact. Candidate features are not production defaults until the combined lifecycle and isolation gates pass.
