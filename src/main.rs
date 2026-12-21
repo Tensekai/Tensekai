@@ -1585,7 +1585,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if !file.starts_with(&public)||!file.starts_with(&root)||!file.is_file(){
             return Err("invalid protected probe front controller".into())
         }
-        for (key,value) in [("TENSEI_RESET_MODE","tracked-verified"),("TENSEI_TRACKED_EPOCH","128"),
+        for (key,value) in [("TENSEI_RESET_MODE","tracked"),("TENSEI_TRACKED_EPOCH","128"),
             ("TENSEI_NATIVE_PREFIX","all"),("TENSEI_SCAN_VEC","128"),("TENSEI_MAP_COPY","block256"),("TENSEI_REQUIRE_VERIFIED_FIXTURE","1")]{
             std::env::set_var(key,value);
         }

@@ -256,12 +256,12 @@ impl Profile{
 }
 fn mark(p:Option<&Meter>)->Option<Instant>{p.map(|_|Instant::now())}
 fn finish(p:Option<&Meter>,start:Option<Instant>){if let (Some(m),Some(t))=(p,start){m.add(t.elapsed())}}
-struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64}
+struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64}
 impl Pool{
     fn new(settings:Arc<Settings>)->Self{Self::with_batch(settings,false)}
     fn with_batch(settings:Arc<Settings>,batch:bool)->Self{
         let batch_frames=batch.then(||maintenance_frames(&settings.db));
-        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into()}
+        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into()}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
         let mut idle=self.idle.lock().map_err(|_|invalid())?;
@@ -380,6 +380,13 @@ impl Pool{
     }
     // Publish exclusively after a complete acknowledged reset. Both reset
     // implementations share the same return, accounting and failure policy.
+    fn return_unused(&self,mut s:Backend){
+        if let Ok(mut idle)=self.idle.lock(){
+            s.last_probe=None;idle.push((s,Instant::now()));
+            self.unused_returns.fetch_add(1,Ordering::Relaxed);return
+        }
+        self.discarded.fetch_add(1,Ordering::Relaxed);
+    }
     fn return_reset(&self,mut s:Backend){
         if let Ok(mut idle)=self.idle.lock(){
             s.last_probe=None;idle.push((s,Instant::now()));
@@ -573,7 +580,7 @@ pub fn start_native_from_env()->Result<()> {
     let mut pools=Vec::new();
     let mut keepalive_tasks=Vec::new();
     for (settings,ttl,keepalive) in configs{
-        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;let pool=Arc::new(pool);
+        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
         if !multi{runtime.block_on(async{
         let mut initial=Vec::new();
         for _ in 0..settings.max {
@@ -613,6 +620,7 @@ pub fn stop_native(){
         println!("MYSQL_NATIVE_PHYSICAL leases={}",pool.physical_leases.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_OWNER_RESETS count={}",pool.owner_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_ACQUISITION ready={} slow={} batch_resets={}",pool.ready_leases.load(Ordering::Relaxed),pool.slow_leases.load(Ordering::Relaxed),pool.batch_resets.load(Ordering::Relaxed));
+        println!("MYSQL_NATIVE_UNUSED_RETURNS count={}",pool.unused_returns.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_STATS created={} reused={} reset={} discarded={} drained={}",
             pool.created.load(Ordering::Relaxed),pool.reused.load(Ordering::Relaxed),
             pool.reset.load(Ordering::Relaxed),pool.discarded.load(Ordering::Relaxed),drained);

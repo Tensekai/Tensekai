@@ -101,8 +101,11 @@ def launch(arm,folder,profile=False):
     e=base.copy();proc=None;stream=None
     docker=arm.startswith('franken') or arm=='nginx-fpm'
     product=arm.startswith('tensekai-worker')
-    historic=arm.endswith('-historic')
-    backend_arm=arm.removesuffix('-historic')
+    adaptive=arm.endswith('-adaptive')
+    unused=arm.endswith('-unused')
+    arm_base=arm.removesuffix('-adaptive').removesuffix('-unused')
+    historic=arm_base.endswith('-historic')
+    backend_arm=arm_base.removesuffix('-historic')
     sched=backend_arm in ('tensekai-worker-scheduler4x4','tensekai-worker-local4x4')
     workers=4
     log=folder/'server.log'; started=False
@@ -112,12 +115,14 @@ def launch(arm,folder,profile=False):
                 TENSEI_RESET_MODE='tracked' if historic else 'tracked-verified',TENSEI_TRACKED_EPOCH='128',
                 TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_PHASE_TELEMETRY='0',TENSEI_NEUTRAL_BOOT='1',
                 TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0')
+            if unused and driver=='mysql':e['TENSEKAI_CI_UNUSED_MYSQL_RESET']='1'
             # Only neutral bootstrap metadata may be created before observer admission.
             pre=dict(e)
             if sched:
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',TENSEKAI_PROBE_FIBER_SLOTS='4',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if backend_arm.endswith('local4x4') else 'tokio')
                 if historic:e['TENSEKAI_PROBE_HISTORIC_SCHEDULER']='1'
+                if adaptive:e['TENSEKAI_CI_ADAPTIVE_READY']='1'
                 if profile:e['SAKER_ISEKAI_PHASE_PROFILE']='1'
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if product or arm=='tensekai-classic':
@@ -212,6 +217,8 @@ def measure(method,path,expect,c,seconds):
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
 arms=['tensekai-worker-serial4','tensekai-worker-scheduler4x4','tensekai-worker-local4x4','franken-worker']
 arms += [arm+'-historic' for arm in arms if arm.startswith('tensekai-worker')]
+arms+=['tensekai-worker-local4x4-historic-adaptive']
+if driver=='mysql':arms+=['tensekai-worker-serial4-historic-unused']
 if framework=='laravel':arms+=['cairo-world']
 
 rows=[];failures={}

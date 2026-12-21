@@ -1,7 +1,7 @@
 name: Owner-local SQL readiness vs Tokio scheduler
 on:
   push:
-    branches: ['integration/probe-main-scheduler-tuning-20261221']
+    branches: ['integration/adaptive-sql-default-20261221']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +24,7 @@ jobs:
           rustup component add llvm-tools-preview
           bash -n scripts/probe-product-pgo.sh
           bash scripts/probe-product-pgo.sh
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::untouched_physical_lease_can_return_without_reset
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -44,7 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         driver: [mysql, pgsql]
-        backend: [tokio, local]
+        backend: [tokio, local, adaptive]
         historic: ["0", "1"]
     steps:
       - uses: actions/checkout@v4
@@ -70,14 +71,16 @@ jobs:
         run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
       - name: Native waits, dirty session isolation, K128 and disconnect discard
         env:
-          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend }}
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'adaptive' && 'local' || matrix.backend }}
         run: |
+          if [[ "${{ matrix.backend }}" == adaptive ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_UNUSED_MYSQL_RESET=1; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
       - name: Four independent owners and sixteen verified Fiber worlds
         env:
-          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend }}
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'adaptive' && 'local' || matrix.backend }}
         run: |
+          if [[ "${{ matrix.backend }}" == adaptive ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_UNUSED_MYSQL_RESET=1; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
       - uses: actions/upload-artifact@v4
