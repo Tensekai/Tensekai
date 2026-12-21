@@ -1257,6 +1257,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(_)=>return Err("multi-owner scheduler is qualification only".into())
     };
     std::env::remove_var("TENSEKAI_CI_MULTI_OWNER_SCHEDULER");
+    if let Some(backend)=std::env::var_os("TENSEKAI_PROBE_WAIT_BACKEND"){
+        if !probe_owner||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
+            ||!matches!(backend.to_str(),Some("tokio"|"local")){
+            return Err("probe readiness backend requires qualified scheduler".into());
+        }
+    }
+
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
         let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
