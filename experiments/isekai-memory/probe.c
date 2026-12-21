@@ -796,9 +796,14 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     // enabled as well as in release; the limit must remain functional.
     eval_ok("if(ini_set('memory_limit','32M')===false||ini_get('memory_limit')!=='32M')throw new Exception('memory limit');","custom heap memory limit");
     eval_ok("if(ini_set('precision','14')===false)throw new Exception('precision');","neutral precision");
+    ZVAL_UNDEF(&a->callable);
     if(seed)seed();
     eval_ok(bootstrap,"bootstrap");
-    ZVAL_STRING(&a->callable,function);
+    if(function){
+        CHECK(Z_ISUNDEF(a->callable),"unexpected bootstrap registration");
+        ZVAL_STRING(&a->callable,function);
+    }
+    CHECK(!Z_ISUNDEF(a->callable)&&zend_is_callable(&a->callable,0,NULL),"bootstrap HTTP callback");
     seal(a,id);
     if(mm_census||mm_split){a->mm_touched=calloc(CAPACITY/4096,1);a->mm_sealed=calloc(CAPACITY/4096,1);CHECK(a->mm_touched&&a->mm_sealed,"allocator census buffer");CHECK(tensei_mm_seal_pages(a->heap,a->base,CAPACITY,a->mm_sealed),"Z1 seal classifier");size_t counts[4]={0};for(size_t i=0;i<a->baseline/4096;i++)++counts[a->mm_sealed[i]];fprintf(stderr,"TENSEI_Z1_SEAL unknown=%zu metadata=%zu free=%zu allocated=%zu\n",counts[0],counts[1],counts[2],counts[3]);}
     if(prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){

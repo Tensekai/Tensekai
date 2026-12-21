@@ -28,6 +28,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_PROBE_OWNER_INTEGRATION").is_some() {
         println!("cargo:rerun-if-changed=experiments/isekai-memory/http.c");
         println!("cargo:rerun-if-changed=experiments/isekai-memory/probe.c");
+        println!("cargo:rerun-if-changed=experiments/isekai-memory/probe_buffered.inc");
         // Link the original owner/restore implementation, not another copy.
         builder.define("TENSEKAI_PRODUCT_PROBE",None).file("experiments/isekai-memory/http.c");
     }

@@ -163,6 +163,7 @@ static const char literal_fixture_dispatch[]=
     "$old=$GLOBALS['tensekai_literal_seed'];$GLOBALS['tensekai_literal_seed']=['changed',$body];"
     "return [200,[['Content-Type','application/json']],json_encode([$body,$counter,$old],JSON_THROW_ON_ERROR)];}";
 #ifdef TENSEKAI_PRODUCT_PROBE
+#include "probe_buffered.inc"
 extern void pr_mysqlnd_install(void);
 extern void pr_mysqlnd_uninstall(void);
 extern void pr_mysqlnd_probe_tracking_enable(void);
@@ -238,6 +239,17 @@ int tensei_owner_init(uint32_t owner){
             create_with_seed(0,literal_fixture_dispatch,"tensei_http_dispatch",seed_literal_state);
             fprintf(stderr,"TENSEI_LITERAL_STATE_SEEDED owner=%u\n",owner);
         }else{
+#ifdef TENSEKAI_PRODUCT_PROBE
+            const char *buffered=getenv("TENSEI_BUFFERED_ENTRYPOINT");
+            CHECK(!buffered||!strcmp(buffered,"1"),"invalid buffered entrypoint mode");
+            if(buffered){
+                create_with_seed(0,"require getenv('TENSEI_BOOTSTRAP');",NULL,buffered_seed);
+                CHECK(buffered_registered&&!buffered_open,"buffered registration missing");
+                CHECK(saker_tsrm_probe_select(0),"buffered bootstrap boundary");
+                CHECK(buffered_quiescent(),"buffered bootstrap retained unsupported state");
+                CHECK(saker_tsrm_probe_select(-1),"root after buffered bootstrap check");
+            }else
+#endif
             create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
     }
@@ -283,7 +295,13 @@ int tensei_owner_verified_fixture_ready(void){
     return verified_fixture_required&&verified_fixture_ready;
 }
 static void span_string(zval *z,span s){ZVAL_STRINGL(z,(const char*)s.ptr,s.len);}
-int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){
+static int tensei_http_request_impl(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server_vars,size_t vars_n,http_reply *out,uint32_t window){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    CHECK(buffered_registered==(server_vars!=NULL),"buffered request ABI mismatch");
+#else
+    CHECK(!server_vars&&!vars_n,"buffered request only available in the product owner");
+#endif
     CHECK(!verified_fixture_required||verified_fixture_ready,"verified fixture not admitted");
     CHECK(window<64,"window bounds");window_metrics *wm=&windows[window];
     arena *a=&worlds[0];
@@ -312,7 +330,8 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     if(sample)thread_usage(&before);
     uint64_t start=ns();
     mm_begin(a);
-    zval params[4],retval;
+    zval params[5],retval;
+    unsigned params_n=4;
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
@@ -321,11 +340,23 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(server_vars){
+        params_n=5;
+        array_init_size(&params[4],vars_n);
+        for(size_t i=0;i<vars_n;i++){
+            zval value;
+            span_string(&value,server_vars[i].value);
+            zend_hash_str_update(Z_ARRVAL(params[4]),(const char*)server_vars[i].name.ptr,server_vars[i].name.len,&value);
+        }
+        CHECK(buffered_quiescent(),"unclean buffered request boundary");
+    }
+#endif
     uint64_t execute_start=ns();
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
     zend_first_try{
-        ok=call_user_function(EG(function_table),NULL,callable,&retval,4,params)==SUCCESS&&!EG(exception)&&Z_TYPE(retval)==IS_ARRAY;
+        ok=call_user_function(EG(function_table),NULL,callable,&retval,params_n,params)==SUCCESS&&!EG(exception)&&Z_TYPE(retval)==IS_ARRAY;
     }zend_catch{ok=0;}zend_end_try();
     if(!ok&&EG(exception)){
         zend_object *ex=EG(exception);zval rv;
@@ -370,7 +401,10 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
     zval_ptr_dtor(&retval);
-    for(int i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(server_vars)CHECK(buffered_quiescent(),"buffered handler retained unsupported request state");
+#endif
     mm_end(a);
     uint64_t dispatch_end=ns();
     http_marshal+=dispatch_end-marshal_start;
@@ -423,6 +457,16 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     if(!disposable)CHECK(saker_tsrm_probe_select(-1),"HTTP root after reincarnation");
     return 1;
 }
+int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){
+    return tensei_http_request_impl(method,uri,body,headers,n,NULL,0,out,window);
+}
+#ifdef TENSEKAI_PRODUCT_PROBE
+int tensei_http_request_buffered(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server_vars,size_t vars_n,http_reply *out,uint32_t window){
+    return tensei_http_request_impl(method,uri,body,headers,n,server_vars,vars_n,out,window);
+}
+int tensei_owner_buffered_ready(void){return buffered_registered&&!buffered_open;}
+#endif
 /* Single stdio call per record, sharing the libc FILE lock with native
  * diagnostics. Called only while draining, not on the request hot path. */
 void tensei_log_rust_window(uint32_t owner,uint32_t window,const uint64_t *m){

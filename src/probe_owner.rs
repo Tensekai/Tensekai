@@ -15,6 +15,8 @@ extern "C" {
     fn tensei_global_end();
     fn tensei_owner_init(owner:u32)->i32;
     fn tensei_owner_end();
+    fn tensei_owner_buffered_ready()->i32;
+    fn tensei_http_request_buffered(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,vars_n:usize,out:*mut Output,window:u32)->i32;
     fn tensei_http_request(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,window:u32)->i32;
 }
 pub fn init(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
@@ -31,6 +33,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     let _guard=FailClosed;
     let generation=p.generation().expect("probe generation before initialization");
     assert_eq!(unsafe{tensei_owner_init(id as u32)},1);
+    let buffered=unsafe{tensei_owner_buffered_ready()}==1;
     assert_eq!(p.generation().ok(),Some(generation));
     let mut body=vec![0u8;65536];let mut headers=vec![0u8;16384];
     let(mut admitted,mut completed,mut abandoned)=(0u64,0u64,0u64);
@@ -44,8 +47,12 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
         if p.generation().ok()!=Some(generation){let _=tx.send(plain(StatusCode::SERVICE_UNAVAILABLE,"Probe generation invalidated"));continue}
         // Preserve existing probe request/response bounds. No fixture shortcut.
         if job.body.len()>65536{let _=tx.send(plain(StatusCode::PAYLOAD_TOO_LARGE,"Request too large"));continue}
-        if job.method!="GET"&&job.method!="HEAD"&&job.method!="POST"&&job.method!="DELETE"{
-            let _=tx.send(plain(StatusCode::METHOD_NOT_ALLOWED,"Unsupported fixture method"));continue
+        if !matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE")&&
+            !(buffered&&matches!(job.method.as_str(),"PUT"|"PATCH"|"OPTIONS")){
+            let _=tx.send(plain(StatusCode::METHOD_NOT_ALLOWED,"Unsupported buffered method"));continue
+        }
+        if buffered&&job.content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("multipart/form-data"){
+            let _=tx.send(plain(StatusCode::UNSUPPORTED_MEDIA_TYPE,"Multipart requires the full SAPI handler"));continue
         }
         // Only canonical headers surviving the product's ingress policy.
         let fields:Vec<_>=job.vars.iter().filter_map(|(k,v)|{
@@ -60,7 +67,14 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
         let hs:Vec<_>=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
         let mut out=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),header_cap:headers.len(),body_len:0,header_len:0,status:0};
         admitted+=1;
-        assert_eq!(unsafe{tensei_http_request(Span::of(job.method.as_bytes()),Span::of(job.uri.as_bytes()),Span::of(&job.body),hs.as_ptr(),hs.len(),&mut out,0)},1);
+        let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
+        // Do not synthesize CGI metadata from untrusted HTTP headers. The
+        // actual ingress constructs and canonicalizes this separate map.
+        let result=if buffered{
+            let server:Vec<_>=job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+            unsafe{tensei_http_request_buffered(m,u,b,hs.as_ptr(),hs.len(),server.as_ptr(),server.len(),&mut out,0)}
+        }else{unsafe{tensei_http_request(m,u,b,hs.as_ptr(),hs.len(),&mut out,0)}};
+        assert_eq!(result,1);
         // The original engine has finished restore before returning here.
         assert!(out.body_len<=body.len()&&out.header_len<=headers.len());
         let status=StatusCode::from_u16(out.status.try_into().unwrap()).unwrap();
