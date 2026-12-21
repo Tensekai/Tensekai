@@ -11,7 +11,9 @@ base=dict(os.environ,PLAIN_DB=driver,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_RESET_MO
 pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='8')
 pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'plain',prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
-    pool.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',prefix+'DB':'tensekai',prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True)})
+    key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+    assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key), 'invalid MySQL fixture public key'
+    pool.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',prefix+'DB':'tensekai',prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':key})
 else:
     pool[prefix+'DSN']='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only'
 def user(i):return dict(id=i,name=f'user{i:05d}',email=f'user{i:05d}@example.test')
