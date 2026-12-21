@@ -59,6 +59,14 @@ final class PlainFixture {
             }
             return self::json(200,['previous'=>$previous,'temporary_table'=>$temp]);
         }
+        if($method==='GET'&&$path==='/__sandbox/pdo'){
+            $db=self::db();
+            return self::json(200,['connected'=>true]);
+        }
+        if($method==='GET'&&$path==='/__sandbox/select-one'){
+            $db=self::db();
+            return self::json(200,['value'=>(int)$db->query('SELECT 1')->fetchColumn()]);
+        }
         if(!in_array($path,['/__sandbox/user','/__sandbox/search','/__sandbox/crud','/__sandbox/count'],true))return self::json(404,['error'=>'not found']);
         if($method!==($path==='/__sandbox/crud'?'POST':'GET'))return self::json(405,['error'=>'method']);
         $db=self::db();

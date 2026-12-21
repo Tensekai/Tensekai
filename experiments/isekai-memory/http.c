@@ -297,7 +297,7 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         CHECK(saker_tsrm_probe_select(0),"HTTP select");
         CHECK(zend_mm_get_heap()==a->heap&&SG(server_context)==&a->marker,"HTTP world identity");
     }
-    bool trace=http_requests<4||(uri.len>=11&&!memcmp(uri.ptr,"/__sandbox/",11));
+    bool trace=http_requests<4||(phase_enabled&&uri.len>=11&&!memcmp(uri.ptr,"/__sandbox/",11));
     if(trace)fprintf(stderr,"TENSEI_HTTP_DISPATCH_BEGIN thread=%lu seq=%llu uri=%.*s map_last=%zu map_size=%zu\n",(unsigned long)pthread_self(),(unsigned long long)http_requests,(int)uri.len,uri.ptr,CG(map_ptr_last),CG(map_ptr_size));
     unsigned pre_phase=a->epoch_pos;
     uint64_t pre_generation=a->epoch_generation;
