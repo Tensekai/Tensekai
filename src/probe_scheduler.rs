@@ -3,6 +3,41 @@
 //! the HTTP admission, output backing memory and detached Zend world alive.
 use super::*;
 use isekai_fixed32_readiness as broker;
+use std::time::{Duration,Instant};
+#[path="probe_local_wait.rs"]
+mod local_wait;
+enum Waits { Tokio, Local(local_wait::LocalWait) }
+impl Waits {
+    fn submit(&mut self,id:usize,g:u64,fd:i32,ms:u64,interest:i32)->u64{match self{
+        Self::Tokio=>broker::isekai_ready_submit_interest(id as u32,g,fd,ms,interest),
+        Self::Local(w)=>w.submit(id,g,fd,ms,interest)
+    }}
+    fn cancel(&mut self,id:usize,g:u64,t:u64)->bool{match self{
+        Self::Tokio=>broker::isekai_ready_cancel(id as u32,g,t)==1,Self::Local(w)=>w.cancel(id,g,t)
+    }}
+    fn take(&mut self,vacant:bool)->Option<(usize,u64,u64,i32)>{match self{
+        Self::Tokio=>{
+            let(mut id,mut g,mut t,mut status)=(0,0,0,-1);
+            match unsafe{broker::isekai_ready_take(2,&mut id,&mut g,&mut t,&mut status)}{
+                0=>None,1=>Some((id as usize,g,t,status)),_=>panic!("bad broker completion")
+            }
+        },
+        // Bound wait for newly arriving HTTP work when there is spare capacity.
+        // When all slots are waiting, retain the original cancellation cadence.
+        Self::Local(w)=>w.take(if vacant{Duration::from_micros(100)}else{Duration::from_millis(2)})
+    }}
+    fn shutdown(self){match self{Self::Tokio=>{
+        assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1)
+    },Self::Local(w)=>assert_eq!(w.pending(),0)}}
+}
+#[derive(Default)]
+struct Phases { arm:Vec<u64>, start:Vec<u64>, resume:Vec<u64>, take:Vec<u64>, ready_age:Vec<u64>, residence:Vec<u64> }
+fn sample(v:&mut Vec<u64>,value:u128){if v.len()<65_536{v.push(value.min(u64::MAX as u128) as u64)}}
+fn summarize(v:&mut Vec<u64>)->String{
+    if v.is_empty(){return "NA".to_owned()}
+    v.sort_unstable();let n=v.len()-1;
+    format!("{}/{}/{}",v[n*50/100],v[n*95/100],v[n*99/100])
+}
 
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
@@ -12,14 +47,14 @@ extern "C" {
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
 }
 struct Frame {
-    job:Job,body:Vec<u8>,headers:Vec<u8>,output:Output,generation:u64,ticket:u64,
+    job:Job,body:Vec<u8>,headers:Vec<u8>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
 }
 impl Frame {
     fn new(job:Job)->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job,body,headers,output,generation:0,ticket:0})
+        Box::new(Self{job,body,headers,output,generation:0,ticket:0,armed:None})
     }
     fn start(&mut self,id:usize)->i32{
         let fields:Vec<_>=self.job.vars.iter().filter_map(|(k,v)|{
@@ -36,11 +71,11 @@ impl Frame {
             Span::of(self.job.uri.as_bytes()),Span::of(&self.job.body),hs.as_ptr(),hs.len(),&mut self.output)}
     }
     fn closed(&self)->bool{self.job.reply.as_ref().is_none_or(|tx|tx.is_closed())}
-    fn arm(&mut self,id:usize,seq:&mut u64,trace:bool){
+    fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
         *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
         let(mut fd,mut ms,mut interest)=(-1,0,0);
         assert_eq!(unsafe{pr_isekai_wait_take(&mut fd,&mut ms,&mut interest)},1,"untrusted Fiber suspension");
-        self.ticket=broker::isekai_ready_submit_interest(id as u32,self.generation,fd,ms,interest);
+        self.ticket=broker.submit(id,self.generation,fd,ms,interest);
         assert_ne!(self.ticket,0,"readiness registration");
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
@@ -72,7 +107,14 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let generation=p.generation().expect("probe scheduler generation");
     assert_eq!(unsafe{tensei_scheduler_owner_init(owner as u32,width as u32)},1);
     assert_eq!(p.generation().ok(),Some(generation));
-    assert_eq!(broker::isekai_ready_init(),1);
+    let mode=std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").unwrap_or_else(|_|"tokio".to_owned());
+    let mut broker=match mode.as_str(){
+        "tokio"=>{assert_eq!(broker::isekai_ready_init(),1);Waits::Tokio},
+        "local"=>Waits::Local(local_wait::LocalWait::new()),
+        _=>panic!("invalid readiness backend")
+    };
+    let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
     let mut seq=vec![0u64;width];let mut closed=false;
@@ -82,7 +124,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         for id in 0..width{
             if slots[id].as_ref().is_some_and(|f|f.closed()){
                 let f=slots[id].take().unwrap();
-                assert_eq!(broker::isekai_ready_cancel(id as u32,f.generation,f.ticket),1);
+                assert!(broker.cancel(id,f.generation,f.ticket));
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 drop(f);abandoned+=1;cancelled+=1;
@@ -108,33 +150,42 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
             }
             let mut f=Frame::new(job);admitted+=1;
-            match f.start(id){
+            let t=profile.then(Instant::now);
+            let start=f.start(id);
+            if let Some(t)=t{sample(&mut phases.start,t.elapsed().as_nanos());}
+            match start{
                 0=>if f.publish(id,owner){completed+=1}else{abandoned+=1},
-                1=>{f.arm(id,&mut seq[id],trace);waits+=1;slots[id]=Some(f);
+                1=>{let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
+                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);
                     peak=peak.max(slots.iter().filter(|v|v.is_some()).count());},
                 _=>panic!("bad scheduler start")
             }
         }
         if slots.iter().all(Option::is_none){if closed{break}continue}
-        let(mut id,mut generation,mut ticket,mut status)=(0,0,0,-1);
-        match unsafe{broker::isekai_ready_take(2,&mut id,&mut generation,&mut ticket,&mut status)}{
-            0=>(),
-            1=>{
-                let id=id as usize;
-                let mut f=slots[id].take().expect("completion without suspended world");
-                assert_eq!((generation,ticket),(f.generation,f.ticket));
-                let gone=f.closed();let ok=status==1&&!gone;
-                match unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})}{
-                    0=>if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1},
-                    1=>{assert!(ok);f.arm(id,&mut seq[id],trace);waits+=1;slots[id]=Some(f);},
-                    _=>panic!("bad scheduler resume")
-                }
-            },
-            _=>panic!("bad broker completion")
+        let t=profile.then(Instant::now);
+        let completion=broker.take(slots.iter().any(Option::is_none));
+        if let Some(t)=t{sample(&mut phases.take,t.elapsed().as_nanos());}
+        if let Some((id,generation,ticket,status))=completion{
+            let mut f=slots[id].take().expect("completion without suspended world");
+            assert_eq!((generation,ticket),(f.generation,f.ticket));
+            if let Some(t)=f.armed.take(){sample(&mut phases.residence,t.elapsed().as_nanos());}
+            let gone=f.closed();let ok=status==1&&!gone;
+            if profile&&mode=="tokio"{if let Some(age)=isekai_fixed32_readiness::isekai_ready_age_ns(){sample(&mut phases.ready_age,age);}}
+            let t=profile.then(Instant::now);
+            let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
+            if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
+            match resumed{
+                0=>if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1},
+                1=>{assert!(ok);let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
+                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);},
+                _=>panic!("bad scheduler resume")
+            }
         }
     }
-    assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1);
+    broker.shutdown();
+    if profile{println!("TENSEKAI_PROBE_WAIT_PHASE owner={owner} backend={mode} samples={} ns_p50_p95_p99 arm={} take={} start={} resume={} wait_residence={} ready_age={}",
+        phases.arm.len(),summarize(&mut phases.arm),summarize(&mut phases.take),summarize(&mut phases.start),summarize(&mut phases.resume),summarize(&mut phases.residence),summarize(&mut phases.ready_age));}
     assert_eq!(admitted,completed+abandoned);
     unsafe{tensei_scheduler_owner_end()};
-    println!("TENSEKAI_PROBE_SCHEDULER_DRAINED owner={owner} width={width} admitted={admitted} completed={completed} abandoned={abandoned} waits={waits} cancelled={cancelled} peak={peak}");
+    println!("TENSEKAI_PROBE_SCHEDULER_DRAINED owner={owner} width={width} admitted={admitted} completed={completed} abandoned={abandoned} waits={waits} cancelled={cancelled} peak={peak} backend={mode}");
 }

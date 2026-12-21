@@ -124,7 +124,7 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
                           '[sites.limits]\ncpu_millis=2000\nmemory_mib=4096\npids_max=128\n'
                           f'[sites.deploy]\nmarker={json.dumps(str(marker))}\n'
                           'generation_memory_mib=2048\ngeneration_pids_max=64\n'
-                          'require_k128=true\nprobe_owner_qualification=true\n'
+                          'require_k128=true\n'
                           f'source_root={json.dumps(str(source))}\n'
                           '[[sites]]\nhosts=["b.test"]\n'
                           f'runtime={json.dumps(str(binary))}\nconfig={json.dumps(str(classic_cfg))}\nuid={classic_uid}\ngid={classic_gid}\n'

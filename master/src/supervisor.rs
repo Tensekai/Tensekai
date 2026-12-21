@@ -648,6 +648,18 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
             d.marker=dir.join(marker.file_name().ok_or("missing marker name")?);
             if !markers.insert(d.marker.clone()){return Err("duplicate deployment marker".into())}
             let (watch,initial)=observer::Observer::new(d.marker.clone())?;
+            // New protected deployments with the original owner's topology
+            // use the linked probe without a qualification-only selector.
+            if d.require_k128&&!d.probe_owner_qualification{
+                let worker:toml::Value=toml::from_str(&read_toml(&initial)?)?;
+                let php=worker.get("php").and_then(toml::Value::as_table);
+                let server=worker.get("server").and_then(toml::Value::as_table);
+                if php.is_some_and(|p|p.get("persistent").and_then(toml::Value::as_bool)==Some(true)&&!p.contains_key("isekai"))
+                    && server.is_some_and(|s|s.get("php_threads").and_then(toml::Value::as_integer).is_some_and(|n|(1..=4).contains(&n))
+                        &&s.get("max_inflight").and_then(toml::Value::as_integer)==Some(128)){
+                    d.probe_owner_qualification=true;
+                }
+            }
             site.config=initial;
             Some(watch)
         }else{None};

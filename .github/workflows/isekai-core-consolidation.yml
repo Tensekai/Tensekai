@@ -195,7 +195,7 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
       - name: Package the exact qualified core without recompiling it
         run: |
-          TENSEKAI_CORE_ARTIFACT="$PWD/runtime" bash scripts/build.sh
+          TENSEKAI_HISTORICAL_CORE_ARTIFACT=1 TENSEKAI_CORE_ARTIFACT="$PWD/runtime" bash scripts/build.sh
           cmp runtime/phrunner dist/phrunner-linux-x86_64/phrunner
           cmp runtime/php dist/phrunner-linux-x86_64/php-cli
           (cd dist && sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
