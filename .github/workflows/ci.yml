@@ -1,7 +1,7 @@
 name: Build, smoke test and benchmark PHrunner
 on:
   push:
-    branches: [main, release/v0.1-candidate, release/v0.2-candidate, release/v0.3-candidate, release/v0.4-candidate, ci/pgsql-libpq-probe, audit/response-admission, integration/classic-postgres-performance-guard-20261220, 'integration/production-laravel-final-*']
+    branches: [main, release/v0.1-candidate, release/v0.2-candidate, release/v0.3-candidate, release/v0.4-candidate, ci/pgsql-libpq-probe, ci/mysql-fixture-connection-headroom-20261221, audit/response-admission, integration/classic-postgres-performance-guard-20261220, 'integration/production-laravel-final-*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -26,15 +26,17 @@ jobs:
           sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk gdb pgbouncer
       - name: Start isolated CI MySQL on host loopback (no Docker NAT)
         run: |
+          # Direct PDO opens connections at high frequency; give only this CI fixture headroom.
           docker run -d --name phrunner-ci-mysql --network host \
             -e MYSQL_ROOT_PASSWORD=phrunner-ci-root-only \
             -e MYSQL_DATABASE=phrunner_ci \
             -e MYSQL_USER=phrunner_ci \
             -e MYSQL_PASSWORD=phrunner-ci-test-only \
-            mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+            mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF --max-connections=512
           for i in {1..90}; do
             if docker exec phrunner-ci-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -P13306 -u"$MYSQL_USER" "$MYSQL_DATABASE" -N -e "SELECT 1"' 2>/dev/null | grep -qx 1; then
-              echo "MySQL ready on loopback"
+              test "$(docker exec phrunner-ci-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -P13306 -u"$MYSQL_USER" "$MYSQL_DATABASE" -N -e "SELECT @@GLOBAL.max_connections"')" = 512
+              echo "MySQL ready on loopback (max_connections=512)"
               exit 0
             fi
             sleep 2
@@ -146,6 +148,8 @@ jobs:
           { cat /proc/sys/net/ipv4/ip_local_port_range; ss -s; } | tee benchmark-results/db-matched/network-before.txt
           if ! python3 -u benchmarks/db_matched.py | tee benchmark-results/db-matched/run.log; then
             ss -s | tee benchmark-results/db-matched/network-failed.txt
+            docker exec phrunner-ci-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -P13306 -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SHOW GLOBAL STATUS WHERE Variable_name IN (\"Connection_errors_max_connections\",\"Max_used_connections\",\"Threads_connected\",\"Aborted_connects\");"' \
+              > benchmark-results/db-matched/mysql-connections-failed.txt 2>&1 || true
             exit 1
           fi
           grep -q '^POSTGRES_MYSQL_MATCHED_BENCH_OK samples=336' benchmark-results/db-matched/run.log
