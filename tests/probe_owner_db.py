@@ -17,8 +17,8 @@ prefix=f'PHRUNNER_{engine}_POOL_1_'
 env[f'PHRUNNER_{engine}_POOL_COUNT']='1'
 env.update({prefix+'NAME':'plain',prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
-    key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True)
-    assert 'BEGIN PUBLIC KEY' in key
+    key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+    assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key), 'invalid MySQL fixture public key'
     env.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',prefix+'DB':'tensekai',
                 prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':key})
 else:
