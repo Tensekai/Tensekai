@@ -7,7 +7,11 @@ sys.path.insert(0,str(ROOT/'experiments/isekai-memory'))
 from service_metrics import snapshot,delta
 product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:7])
 frozen=pathlib.Path(sys.argv[7]).resolve() if len(sys.argv)>7 else None
-arms=['probe','product']+(['historic'] if frozen else [])
+training=os.getenv('TENSEKAI_PROBE_TRAIN')=='1'
+before_product=os.getenv('TENSEKAI_PAIRED_PRODUCT_CONTROL')
+arms=['product'] if training else ['probe','product']+(['historic'] if frozen else [])+(['before-product'] if before_product else [])
+product_arms={'product','before-product'}
+
 out.mkdir(parents=True,exist_ok=True)
 suite=json.loads(suite.read_text())
 framework='laravel' if 'SAKER_FIXTURE_LOCAL_APP' in suite['warm_env'] else 'symfony'
@@ -34,7 +38,7 @@ with tempfile.TemporaryDirectory() as td:
     if framework=='laravel':
         for name in ('packages.php','services.php'):
             assert (app/'bootstrap/cache'/name).is_file(),name
-    for repeat in range(-1,3):
+    for repeat in (range(1) if training else range(-1,3)):
         for arm in arms[repeat%len(arms):]+arms[:repeat%len(arms)]:
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             conf=td/'server.toml'
@@ -42,9 +46,9 @@ with tempfile.TemporaryDirectory() as td:
             child=env.copy()
             child.update(TENSEI_RESET_MODE='tracked-verified' if repeat<0 else 'tracked',
                          TENSEI_PHASE_TELEMETRY='1' if repeat<0 else '0')
-            if arm=='product':
+            if arm in product_arms:
                 child['TENSEKAI_CI_PROBE_OWNER']='1'
-                args=[str(product),'--config',str(conf)]
+                args=[str(product if arm=='product' else pathlib.Path(before_product).resolve()),'--config',str(conf)]
             else:args=[str(frozen if arm=='historic' else probe),str(port),str(ini),'4']
             log=out/f'{repeat}-{arm}.log'
             with log.open('w') as stream:
@@ -63,7 +67,7 @@ with tempfile.TemporaryDirectory() as td:
                     finally:c.close()
                 try:
                     until=time.monotonic()+100
-                    marker='PHrunner listening on' if arm=='product' else 'TENSEI_HTTP_READY'
+                    marker='PHrunner listening on' if arm in product_arms else 'TENSEI_HTTP_READY'
                     while marker not in log.read_text():
                         assert p.poll() is None and time.monotonic()<until, log.read_text()[-8000:]
                         time.sleep(.1)
@@ -115,7 +119,7 @@ with tempfile.TemporaryDirectory() as td:
                     print(log.read_text()[-6000:],flush=True)
                 assert p.returncode==0
                 assert log.read_text().count('TENSEI_HTTP_OWNER_DRAINED')==4
-                if arm=='product':assert 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=4' in log.read_text()
+                if arm in product_arms:assert 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=4' in log.read_text()
 summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')} for c in (1,64)} for arm in arms}
-(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':'matched O2, no PGO','product':'matched O2, no PGO','historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
+(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':os.getenv('TENSEKAI_PAIRED_PROBE_PROFILE','matched O2, no PGO'),'product':os.getenv('TENSEKAI_PAIRED_PRODUCT_PROFILE','matched O2, no PGO'),'before-product':'pinned same original owner, O2 no PGO','historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
 print('PRODUCT_PROBE_SUMMARY',json.dumps(summary),flush=True)

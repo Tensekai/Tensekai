@@ -1187,12 +1187,25 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
         &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
+    // Qualify the original owner behind the existing authenticated site handoff,
+    // without exposing a new managed/public admission route. The CI supervisor
+    // supplies this marker only for explicit unmanaged loopback fixtures.
+    let ci_probe_handoff=match std::env::var_os("TENSEKAI_CI_MANAGED_PROBE"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&std::env::var("TENSEKAI_CI_PROBE_OWNER").as_deref()==Ok("1")
+            &&core_transport&&handoff_sock.is_some()&&!hosts.is_empty()
+            &&std::env::var_os("TENSEI_BOOTSTRAP").is_none()
+            &&std::env::var_os("TENSEI_APP").is_none()=>true,
+        Some(_)=>return Err("invalid CI probe site handoff".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_MANAGED_PROBE");
     let probe_owner=match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
         None=>false,
         Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-            &&local.ip().is_loopback()&&handoff_sock.is_none()&&tls.is_none()
-            &&!public_http&&!public_tls&&!pending_tls&&http3.is_none()
+            &&core_transport&&(handoff_sock.is_none()||ci_probe_handoff)
             &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
             &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
             &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
@@ -1496,6 +1509,18 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // installing mysqlnd hooks; PHP worker threads are still created later.
     #[cfg(feature="probe-owner-integration")]
     if probe_owner {
+        if ci_probe_handoff {
+            // Never accept an environment-supplied PHP path from a supervised
+            // site. Use exactly the entrypoint validated by config::load_mode
+            // and the persistent single-world admission checks above.
+            let entrypoint=default_script.as_ref().ok_or("missing approved probe entrypoint")?;
+            let path=Path::new(&entrypoint.filename);
+            if path.strip_prefix(&public).ok()!=Some(Path::new("index.php")){
+                return Err("probe handoff requires the approved site index".into())
+            }
+            std::env::set_var("TENSEI_APP",&root);
+            std::env::set_var("TENSEI_BOOTSTRAP",path);
+        }
         let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
         if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
             return Err("probe owner fixture path mismatch".into())

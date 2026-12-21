@@ -619,6 +619,18 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         if site.shared_downloads&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("shared downloads require isolated cgroups".into())}
         if site.persist_sakerfile&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected SakerFile persistence requires isolated cgroups".into())}
         if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
+        // This migration fixture is deliberately not a public hosting or
+        // production deployment selector. The master derives all child
+        // bootstrap/profile inputs itself; it never forwards arbitrary
+        // TENSEI_* or GITHUB_ACTIONS values from a site.
+        if let Some(value)=site.env.get("PHRUNNER_CI_PROBE_OWNER"){
+            if value!="1"||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+                ||!address.ip().is_loopback()||cfg.public_tls||cfg.public_http||cfg.http_listen.is_some()
+                ||cfg.isolate_users||site.runtime_id.is_some()||site.deploy.is_some()
+                ||site.initial_tls||site.env.len()!=1{
+                return Err("CI probe site requires an unmanaged single-transport loopback qualification".into())
+            }
+        }
         site.hosts.sort();
         let watch=if let Some(d)=site.deploy.as_mut(){
             if d.source_owner_uid.is_some_and(|u|u<1000||u==65534||u==u32::MAX)||d.source_owner_uid.is_some()&&d.source_root.is_none(){return Err("invalid authorized source owner".into())}
@@ -1097,6 +1109,21 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         let mut cmd=Command::new(&runtime);
         cmd.arg("--handoff-fd").arg(fd.to_string()).arg("--config").arg(config)
             .env_clear().envs(&site.env).env("PHRUNNER_HANDOFF_READY_ACK","1");
+        if site.env.contains_key("PHRUNNER_CI_PROBE_OWNER"){
+            // The profile is fixed; the worker derives its application and
+            // bootstrap from the already approved worker configuration.
+            cmd.env_remove("PHRUNNER_CI_PROBE_OWNER")
+                .env("GITHUB_ACTIONS","true")
+                .env("TENSEKAI_CI_PROBE_OWNER","1")
+                .env("TENSEKAI_CI_MANAGED_PROBE","1")
+                .env("TENSEI_RESET_MODE","tracked-verified")
+                .env("TENSEI_TRACKED_EPOCH","128")
+                .env("TENSEI_NATIVE_PREFIX","all")
+                .env("TENSEI_SCAN_VEC","128")
+                .env("TENSEI_MAP_COPY","block256")
+                .env("TENSEI_PHASE_TELEMETRY","0")
+                .env("USE_ZEND_ALLOC","1");
+        }
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("PHRUNNER_REQUIRE_K128_DEPLOY","1");}
         if site.public_tls{cmd.env("PHRUNNER_PUBLIC_TLS_HANDOFF","1");}
         if pending_tls{cmd.env("PHRUNNER_INITIAL_TLS_PENDING","1");}
