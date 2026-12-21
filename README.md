@@ -42,21 +42,27 @@ These animations illustrate Tensekai’s runtime design. Feature availability de
 
 ### 1. Isekai and Tensei: warm bootstrap, isolated requests
 
-<img src="docs/diagrams/isekai-tensei.gif" width="880" alt="An application bootstraps once. Request A runs in a Sekai, Tensei restores the baseline, and Request B starts in the clean context.">
+<img src="docs/diagrams/isekai-tensei.gif" width="600" alt="An application bootstraps once. Request A runs in a Sekai, Tensei restores the baseline, and Request B starts in the clean context.">
+
+[View the complete storyboard as a still image](docs/diagrams/isekai-tensei.png).
 
 An **Isekai** groups execution worlds. Each **Sekai** is a PHP Fiber plus its execution context. The application bootstrap stays warm; the request runs with its own state. **Tensei** is the renewal step: it restores the clean baseline before a world is reused. Reusing the bootstrap is not the same as reusing the previous request’s state.
 
-### 2. Cooperative Fiber scheduler: keep working during I/O
+### 2. Tokidome: cooperative Fiber scheduling
 
-<img src="docs/diagrams/fiber-scheduler.gif" width="880" alt="Fiber A parks while waiting for database I/O. Fiber B runs on the same worker, then Fiber A resumes when its I/O is ready.">
+<img src="docs/diagrams/fiber-scheduler.gif" width="600" alt="Fiber A parks while waiting for database I/O. Fiber B runs on the same worker, then Fiber A resumes when its I/O is ready.">
+
+[View the complete storyboard as a still image](docs/diagrams/fiber-scheduler.png).
 
 When a supported database operation has to wait, the scheduler suspends its Fiber so another ready Fiber can run on the same worker. It resumes the original Fiber when its I/O is ready. This overlaps waiting with useful work; it does not make the query itself cheaper or preempt CPU-bound PHP. The probe-derived candidate has a PostgreSQL suspension and cancellation test; native MySQL pooling is tested separately and does not by itself demonstrate cooperative suspension.
 
-**Naming proposal: Ma (間)**, meaning *pause* or *interval*. One world pauses, another keeps moving. **Tensei** still means state restoration, not scheduling.
+**Naming proposal: Tokidome (時止め)**, literally *stopping time*. Here only the waiting Fiber pauses, not the worker or the whole server. **Tensei** restores a world between requests; **Tokidome** suspends and resumes the same request.
 
 ### 3. Native database pool: reuse the connection, reset the session
 
-<img src="docs/diagrams/rust-database-pool.gif" width="880" alt="PHP acquires a ready connection from the Rust pool, runs SQL, then returns the connection after session cleanup for the next request.">
+<img src="docs/diagrams/rust-database-pool.gif" width="600" alt="PHP acquires a ready connection from the Rust pool, runs SQL, then returns the connection after session cleanup for the next request.">
+
+[View the complete storyboard as a still image](docs/diagrams/rust-database-pool.png).
 
 With a supported pool profile, PHP requests a connection through Tensekai’s native bridge. Rust owns and lends the physical MySQL or PostgreSQL connection. When an idle connection is available, the request avoids opening a fresh one. On release, the pool applies the driver’s cleanup policy, including rollback of unfinished transactions where needed, and returns only a clean connection for reuse. A connection that cannot be safely cleaned is discarded. The pool reuses connections, not query results or another request’s database session state.
 
