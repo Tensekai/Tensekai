@@ -45,6 +45,7 @@ def verify(product=False, pool=False, scheduler=False):
         assert ('x-tensei-owner' in h)==product,(path,h)
     assert call('POST','/__db_rollback')[0]['rollback'] is True
     jit=call('GET','/__jit')[0];assert jit['opcache'] and jit['jit']['on'] and jit['jit']['kind']==5,jit
+    assert jit['realpath_limit'] in ('4M','4194304') and not jit['open_basedir'] and 0 < jit['realpath_used'] <= 4*1024*1024,jit
     for identity in ('alpha',None,'beta',None):
         row,_=call('GET','/probe',headers={'X-Fixture-Identity':identity,'Cookie':'fixture='+identity} if identity else {})
         for k in ('identity','header','cookie'):assert row[k]==identity,(k,row)
@@ -176,10 +177,16 @@ def launch(arm,folder):
             assert output.count('TENSEI_HTTP_OWNER_DRAINED')==workers,(arm,output[-8000:])
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',output),(arm,'no native pool proof')
-            if sched:assert re.search(r'TENSEKAI_PROBE_SCHEDULER_DRAINED .*?width=4 .*?waits=[1-9]\d* .*?peak=[2-4]',output),(arm,'no scheduler proof')
+            if sched:
+                m=re.search(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=4 .*?waits=([1-9]\d*) .*?peak=([2-4])\b',output)
+                assert m,(arm,'no scheduler proof')
+                worlds=[tuple(map(int,m)) for m in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)]
+                assert {slot for owner,slot,restores,rearmed in worlds if owner==int(m[1]) and restores>0 and rearmed==restores//128}=={0,1,2,3},worlds
+                assert any(rearmed>0 for _,_,_,rearmed in worlds),worlds
+                (folder/'scheduler.json').write_text(json.dumps(dict(owner=int(m[1]),width=4,waits=int(m[2]),peak=int(m[3]),epoch=128,worlds=worlds)))
 
 def measure(method,path,expect,c,seconds):
-    raw=cmd('taskset','-c',loadcpu,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(ROOT/'benchmark-preflight/scripts/wrk.lua'),f'http://127.0.0.1:{port}'+path,'--',method,expect,timeout=seconds+40)
+    raw=cmd('taskset','-c',loadcpu,os.environ['DRAINED_HTTP'],f'http://127.0.0.1:{port}'+path,method,expect,str(c),str(seconds),timeout=seconds+40)
     m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
     assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
     n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
@@ -200,6 +207,7 @@ for rep in range(3):
             clean_db()
             with launch(arm,folder) as (read_cpu,cpu_cost,product,scheduler):
                 jit=verify(product,product,scheduler)
+                print('FRAMEWORK_SQL_RUNTIME',arm,json.dumps(jit),flush=True)
                 (folder/'jit.json').write_text(json.dumps(jit))
                 for method,path,expected in cases:
                     for c in (1,64) if rep%2==0 else (64,1):

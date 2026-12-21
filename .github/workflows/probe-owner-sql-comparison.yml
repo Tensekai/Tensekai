@@ -61,6 +61,8 @@ jobs:
           repository: Tensekai/Tensekai
           run-id: ${{ env.SOURCE_RUN }}
           github-token: ${{ github.token }}
+      - name: Build the drained HTTP load client
+        run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
       - name: Verify exact runtime
         run: |
           set -euo pipefail
@@ -95,7 +97,7 @@ jobs:
       - name: Matched worker and scheduler SQL comparison
         env:
           SQL_MYSQL_SCHEDULER: ${{ (github.event_name == 'push' || inputs.mysql_scheduler) && '1' || '0' }}
-        run: python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
+        run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

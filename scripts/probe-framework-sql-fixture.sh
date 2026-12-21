@@ -14,6 +14,17 @@ printf '{"name":"tensekai/sql-comparison","require":{%s},"config":{"platform":{"
 "$php" -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --prefer-dist
 cp "$RUNNER_TEMP/vendor/composer.lock" "$out/composer.lock"
 python3 "tests/${framework}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output "$out/fixture"
+# Check effective path caching on the same PHP requests that prove tracing JIT.
+python3 - "$framework" "$RUNNER_TEMP/framework-app" <<'PYSQL'
+from pathlib import Path
+import sys
+name,root=sys.argv[1:]
+p=Path(root)/('bootstrap/app.php' if name=='laravel' else 'Kernel.php')
+s=p.read_text()
+needle="'jit'=>is_array($status)?($status['jit']??null):null"
+assert s.count(needle)==1
+p.write_text(s.replace(needle,needle+",'realpath_limit'=>ini_get('realpath_cache_size'),'realpath_used'=>realpath_cache_size(),'open_basedir'=>ini_get('open_basedir')"))
+PYSQL
 if [[ "$framework" == laravel ]]; then
  cp "$RUNNER_TEMP/framework-app/vendor/cairophp/laravel/stubs/server.php" "$RUNNER_TEMP/framework-app/server.php"
  cp "$RUNNER_TEMP/framework-app/vendor/cairophp/laravel/config/cairo.php" "$RUNNER_TEMP/framework-app/config/cairo.php"
