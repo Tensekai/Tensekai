@@ -6,11 +6,11 @@ on:
     inputs:
       run_id:
         description: "Source core run providing the exact PGO product"
-        default: '50739443363'
+        default: '50744729047'
         type: string
       core_sha:
         description: "Expected source SHA of PGO product"
-        default: '82ea6d865d500bffbbca1484223a55b13e353df4'
+        default: '90fc8a0a6d9dd0809684378a8f86d019b9389cea'
         type: string
       mysql_scheduler:
         description: "Enable MySQL scheduler arm (requires MySQL scheduler core)"
@@ -20,8 +20,8 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE_RUN: ${{ inputs.run_id || '50739443363' }}
-  CORE_SHA: ${{ inputs.core_sha || '82ea6d865d500bffbbca1484223a55b13e353df4' }}
+  SOURCE_RUN: ${{ inputs.run_id || '50744729047' }}
+  CORE_SHA: ${{ inputs.core_sha || '90fc8a0a6d9dd0809684378a8f86d019b9389cea' }}
 jobs:
   artifact-ready:
     runs-on: ubuntu-24.04

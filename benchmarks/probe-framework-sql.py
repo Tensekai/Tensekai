@@ -2,7 +2,7 @@
 """Same-run SQL comparison. Actual PGO core, original native dispatch, real
 Laravel Eloquent/Symfony Doctrine controllers. No cached response, and
 independent server process/generation per sample."""
-import contextlib, http.client, json, os, pathlib, re, shutil, signal, statistics, subprocess as sp, sys, time
+import contextlib, http.client, json, os, pathlib, re, shutil, signal, statistics, subprocess as sp, sys, tempfile, time, traceback
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'experiments/isekai-memory'))
 from service_metrics import snapshot,delta
@@ -86,7 +86,10 @@ def docker_cpu(n):
 @contextlib.contextmanager
 def launch(arm,folder):
     folder.mkdir(parents=True,exist_ok=True)
-    app=pathlib.Path(os.environ['RUNNER_TEMP'])/'active-framework-sql-app';shutil.rmtree(app,ignore_errors=True);shutil.copytree(source,app)
+    # Docker can leave Symfony cache directories owned by its own UID.
+    # Give every arm/repetition an empty fixture on the disposable runner.
+    app=pathlib.Path(tempfile.mkdtemp(prefix='framework-sql-',dir=os.environ['RUNNER_TEMP']))/'app'
+    shutil.copytree(source,app)
     ini=folder/'php.ini';ini.write_text(ini_text)
     e=base.copy();proc=None;stream=None
     docker=arm.startswith('franken') or arm=='nginx-fpm'
@@ -211,6 +214,7 @@ for rep in range(3):
                 verify(product,product,scheduler)
             clean_db()
         except Exception as exc:
+            traceback.print_exc()
             failures[arm]=str(exc);print('FRAMEWORK_SQL_ARM_FAILED',arm,repr(exc),flush=True)
 summary=[]
 for arm in arms:
