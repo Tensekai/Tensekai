@@ -13,7 +13,7 @@ require __DIR__.'/vendor/autoload.php';
 );
 ```
 
-Buffered status/header/body subset only; no streaming, upload, arbitrary RSHUTDOWN or security guarantees implied. The experimental HTTP snapshot gateway exercises boot()/dispatch() directly; qualification of run() with the production native registration ABI is a distinct integration gate. All business logic stays outside the runtime. No PHP framework dependency.
+Buffered status/header/body subset only; no streaming, upload, arbitrary RSHUTDOWN or security guarantees implied. The probe-derived complete HTTP server can exercise the public run()/runOnce()/request() contract in its CI-only buffered registration mode, without a benchmark worker script. The native registration is opened solely in an admitted owner bootstrap; both the bootstrap and captured closure are inside the original K128 world. The callback sees the exact admitted request method, URI, body and canonical headers, with ingress-derived `$_SERVER` and buffered query/form/cookie arrays. Multipart, `php://input`, SAPI header/streaming APIs, arbitrary extension and session lifecycles are not qualified by this adapter. Unsupported retained Fibers, resources, opaque objects, shutdown callbacks or unbalanced output state fail closed; ordinary handler exceptions and out-of-bound buffered responses return 500 without replay. The normal full SAPI path remains necessary for applications requiring those unsupported features. All business logic stays outside the runtime. No PHP framework dependency.
 
 ### Separate bootstrap and request files
 
@@ -35,4 +35,4 @@ Runtime::request(
 
 ```
 
-Both operations select the same trusted deployment mode. Keep that mode consistent between files; register a single request handler per entrypoint. Explicit ISEKAI requires the native registration context and fails closed when unavailable; no request is retried in Classic. `run()` is the convenience composition of the two operations. Run `php adapters/runtime/tests/smoke.php` for portable Classic parity and unavailable-native rejection. Native split registration still requires the production integration gate.
+Both operations select the same trusted deployment mode. Keep that mode consistent between files; register a single request handler per entrypoint. Explicit ISEKAI requires the native registration context and fails closed when unavailable; no request is retried in Classic. `run()` is the convenience composition of the two operations. Run `php adapters/runtime/tests/smoke.php` for portable Classic parity and unavailable-native rejection. Native split and combined registration are exercised by `python3 tests/probe_owner_generic.py PATH_TO_PHRUNNER RESULTS_DIR` with the CI-built probe-owner integration binary. This is a restricted capability gate, not universal production qualification.

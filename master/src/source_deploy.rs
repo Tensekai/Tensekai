@@ -208,10 +208,11 @@ impl Drop for Candidate{
 impl Candidate{pub fn retain(&mut self){self.keep=true;}}
 pub struct Source{
     path:PathBuf,parent:Option<File>,name:OsString,scope:Option<File>,app_relative:PathBuf,uid:u32,gid:u32,dir:PathBuf,prefix:String,
+    probe_owner:bool,
     watches:Watches,pending:Option<Instant>,accepted:BTreeMap<PathBuf,Stamp>,nested:BTreeSet<PathBuf>,last:Option<PathBuf>,previous:Option<PathBuf>
 }
 impl Source{
-    pub fn new(path:PathBuf,scope_path:Option<&Path>,marker:&Path,uid:u32,gid:u32)->io::Result<Self>{
+    pub fn new(path:PathBuf,scope_path:Option<&Path>,marker:&Path,uid:u32,gid:u32,probe_owner:bool)->io::Result<Self>{
         if !path.is_absolute()||fs::canonicalize(&path)?!=path{return Err(err("source root must be canonical absolute directory"))}
         let parent_path=path.parent().ok_or_else(||err("missing source parent"))?;
         let dir=marker.parent().ok_or_else(||err("missing marker parent"))?.to_owned();
@@ -227,7 +228,7 @@ impl Source{
         let hash=format!("{:x}",Sha256::digest(marker.as_os_str().as_bytes()));
         let prefix=format!("tensekai-auto-{uid}-{}-",&hash[..16]);
         let watches=Watches::new()?;
-        Ok(Self{path,parent,name,scope,app_relative,uid,gid,dir,prefix,watches,pending:Some(Instant::now()),accepted:BTreeMap::new(),nested:BTreeSet::new(),last:None,previous:None})
+        Ok(Self{path,parent,name,scope,app_relative,uid,gid,dir,prefix,probe_owner,watches,pending:Some(Instant::now()),accepted:BTreeMap::new(),nested:BTreeSet::new(),last:None,previous:None})
     }
     // Called by the existing supervisor monitor. No periodic source metadata
     // scans: only a nonblocking inotify read and a debounce after an event.
@@ -289,7 +290,7 @@ impl Source{
             let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate.config)?;
             candidate.created_config=true;
             f.write_all(bytes.as_bytes())?;seal(&f,self.gid,0o640)?;f.sync_all()?;
-            crate::immutable_release::validate(&candidate.config,&worker)?;
+            crate::immutable_release::validate(&candidate.config,&worker,self.probe_owner)?;
             File::open(&self.dir)?.sync_all()?;
             Ok(())
         })();

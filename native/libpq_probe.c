@@ -59,6 +59,45 @@ extern int pr_pg_begin_release(uintptr_t);
 extern void pr_pg_return(size_t,uintptr_t);
 void pr_pg_close_physical(uintptr_t conn){__real_PQfinish((PGconn *)conn);}
 
+static int probe_tracking;
+static _Thread_local unsigned probe_leases;
+/* The synchronous owner stays on scope zero. Only a qualified Fiber owner
+ * selects nonzero scopes. Leases stay attached to their original world,
+ * even while another world runs on this OS thread. */
+enum { PROBE_SCOPE_COUNT=5, PROBE_SCOPE_LEASES=64 };
+static _Thread_local unsigned probe_scope;
+static _Thread_local PGconn *probe_world_leases[PROBE_SCOPE_COUNT][PROBE_SCOPE_LEASES];
+void pr_pg_probe_tracking_enable(void){probe_tracking=1;}
+void pr_pg_probe_scope(unsigned scope){
+    if(scope>=PROBE_SCOPE_COUNT||(!probe_tracking&&scope))abort();
+    probe_scope=scope;
+}
+unsigned pr_pg_probe_active_leases(void){
+    if(!probe_scope)return probe_leases;
+    unsigned n=0;
+    for(unsigned i=0;i<PROBE_SCOPE_LEASES;i++)n+=probe_world_leases[probe_scope][i]!=NULL;
+    return n;
+}
+static void probe_pg_acquired(PGconn *conn){
+    if(!probe_tracking)return;
+    if(!probe_scope){++probe_leases;return;}
+    for(unsigned i=0;i<PROBE_SCOPE_LEASES;i++){
+        if(!probe_world_leases[probe_scope][i]){
+            probe_world_leases[probe_scope][i]=conn;return;
+        }
+    }
+    abort();
+}
+static void probe_pg_released(PGconn *conn){
+    if(!probe_tracking)return;
+    if(!probe_scope){if(!probe_leases)abort();--probe_leases;return;}
+    for(unsigned i=0;i<PROBE_SCOPE_LEASES;i++){
+        if(probe_world_leases[probe_scope][i]==conn){
+            probe_world_leases[probe_scope][i]=NULL;return;
+        }
+    }
+    abort(); /* cannot release a lease from a sibling or root world */
+}
 static pthread_once_t pool_once=PTHREAD_ONCE_INIT;
 static PQconninfoOption *pool_options[16];
 static size_t pool_count;
@@ -286,12 +325,14 @@ PGconn *__wrap_PQconnectdb(const char *info) {
             }
             PQnoticeProcessor previous=__real_PQsetNoticeProcessor(conn,NULL,NULL),empty=NULL;
             atomic_compare_exchange_strong(&original_processor,&empty,previous);
+            probe_pg_acquired(conn);
             pr_pg_new_done(id,(uintptr_t)conn);return conn;
         }
         PGconn *conn=(PGconn *)ptr;
         if(idle_healthy(conn)){
             PQnoticeProcessor original=atomic_load(&original_processor);
             if(original)__real_PQsetNoticeProcessor(conn,original,NULL);
+            probe_pg_acquired(conn);
             pr_pg_reused(id);return conn;
         }
         pr_pg_begin_release(ptr);__real_PQfinish(conn);pr_pg_return(id,0);
@@ -315,6 +356,7 @@ void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
     int owned=pr_pg_begin_release((uintptr_t)conn);
     if(!owned){__real_PQfinish(conn);return;}
+    probe_pg_released(conn);
     size_t id=(size_t)(owned<0?-owned:owned);
     if(owned>0){
         uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""One real HTTP/Zend owner, concurrent native SQL readiness, K128 and cancellation."""
+import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, time
+root=pathlib.Path(__file__).resolve().parents[1]
+binary=pathlib.Path(sys.argv[1]).resolve()
+out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
+driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
+assert driver in ('mysql','pgsql')
+owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
+assert owners in (1,4)
+width=2 if owners==1 else 4
+pool_limit=8 if owners==1 else 32
+env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
+         TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
+         TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
+         TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
+         TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',
+         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
+         )
+env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
+if owners==4:env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+engine='MYSQL' if driver=='mysql' else 'PG'
+prefix=f'PHRUNNER_{engine}_POOL_1_'
+env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
+            prefix+'MAX':str(pool_limit),prefix+'KEEPALIVE_SECONDS':'0'})
+if driver=='mysql':
+    key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+    assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key),'invalid MySQL fixture public key'
+    env.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',
+                prefix+'DB':'tensekai',prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':key})
+else:
+    env[prefix+'DSN']='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only'
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp=pathlib.Path(tmp);app=tmp/'app';(app/'public').mkdir(parents=True)
+    (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected Classic dispatch");')
+    (app/'.phrunner-generation').write_text('1\n')
+    env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
+    ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
+    with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
+    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    log=out/'server.log'
+    with log.open('w') as stream:
+        p=subprocess.Popen([str(binary),'--config',str(conf)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
+        def wait(pred,timeout=6):
+            until=time.monotonic()+timeout
+            while not pred(log.read_text()):
+                assert p.poll() is None and time.monotonic()<until,log.read_text()[-8000:]
+                time.sleep(.01)
+        def call(path):
+            c=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+            try:
+                c.request('GET',path);r=c.getresponse();data=json.loads(r.read())
+                assert r.status==200,(path,r.status,data)
+                owner=int(r.getheader('X-Tensei-Owner'))
+                assert 0<=owner<owners,r.getheaders()
+                data['owner']=owner
+                assert data['previous'] is None,data
+                if path in ('/slow','/short','/db'):
+                    assert data['marker'] is None and data['value']==1,data
+                return int(r.getheader('X-Tensei-World')),data
+            finally:c.close()
+        try:
+            wait(lambda s:'PHrunner listening on' in s,100)
+            def dirty_wait(path):
+                marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
+                wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
+            if owners==1:
+                assert call('/db')[0]==0
+                # Synchronize on an actual native readiness ticket, not a sleep.
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    slow=pool.submit(call,'/slow')
+                    dirty_wait('/slow')
+                    start=time.monotonic();fast=call('/ready');elapsed=time.monotonic()-start
+                    assert fast[0]==1 and not slow.done() and elapsed<1.0,(fast,elapsed)
+                    first=slow.result()
+                    assert first[0]==0 and first[1]['done'] and first[1]['boot']!=fast[1]['boot']
+                    print('PROBE_SCHEDULER_READY_BEFORE_IO',elapsed,flush=True)
+                    # Touch both worlds repeatedly, cross K128 separately.
+                    worlds={0:0,1:0}
+                    for _ in range(140):
+                        a=pool.submit(call,'/short');b=pool.submit(call,'/short')
+                        for f in (a,b):
+                            slot,data=f.result()
+                            worlds[slot]+=1
+                            assert data['boot']==(first[1]['boot'] if slot==0 else fast[1]['boot'])
+                    assert all(v>=128 for v in worlds.values()),worlds
+            else:
+                boots={}
+                worlds={(o,s):0 for o in range(owners) for s in range(width)}
+                with concurrent.futures.ThreadPoolExecutor(max_workers=48) as pool:
+                    for _ in range(120):
+                        for slot,data in pool.map(call,['/short']*48):
+                            key=(data['owner'],slot)
+                            assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
+                            worlds[key]+=1
+                        if min(worlds.values())>=128:break
+                assert min(worlds.values())>=128 and len(set(boots.values()))==owners*width,worlds
+                elapsed=None
+                print('PROBE_MULTI_OWNER_WORLD_COUNTS',worlds,flush=True)
+            # Disconnect with an outstanding actual SQL lease. Its driver
+            # must unwind and discard the session; no reuse after cancellation.
+            c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            dirty_wait('/cancel')
+            c.shutdown(socket.SHUT_RDWR);c.close()
+            wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
+            assert call('/db')[1]['marker'] is None
+            print('PROBE_SCHEDULER_CANCELLATION_AND_REUSE',worlds,flush=True)
+        finally:
+            if p.poll() is None:p.send_signal(signal.SIGTERM)
+            try:p.wait(timeout=60)
+            except subprocess.TimeoutExpired:p.kill();p.wait();raise
+            print(log.read_text()[-8000:],flush=True)
+    assert p.returncode==0
+    data=log.read_text()
+    assert f'TENSEKAI_PRODUCT_PROBE_DRAINED owners={owners}' in data
+    restores=[tuple(map(int,row)) for row in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',data)]
+    assert {(o,s) for o,s,n,k in restores if n>=128 and k==n//128}=={(o,s) for o in range(owners) for s in range(width)},restores
+    drains=[tuple(map(int,row)) for row in re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=(\d+) admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+) peak=(\d+)',data)]
+    assert len(drains)==owners and {o for o,w,a,c,b,t,k,p in drains if w==width and a==c+b and t>0 and p==width}==set(range(owners)),drains
+    assert sum(k for o,w,a,c,b,t,k,p in drains)>=1,drains
+    stats=re.search((r'MYSQL_NATIVE_STATS' if driver=='mysql' else r'POSTGRES_LIBPQ_POOL_STATS')+r' created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
+    assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
+    (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))

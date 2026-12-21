@@ -6,6 +6,8 @@ require __DIR__.'/../src/Runtime.php';
 function tensekai_once(callable $callback): mixed { throw new LogicException('spoofed bootstrap invoked'); }
 function tensekai_request(callable $callback, bool $native = false): void { throw new LogicException('spoofed request invoked'); }
 function check(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
+function tensekai_probe_buffered_registration(): bool { throw new LogicException('spoofed buffered registration invoked'); }
+function tensekai_probe_buffered_register(Closure $callback): bool { throw new LogicException('spoofed buffered callback invoked'); }
 function tensekai_native_registration(): bool { throw new LogicException('spoofed native registration invoked'); }
 function tensekai_classic_discovery(): bool { throw new LogicException('spoofed discovery invoked'); }
 putenv('TENSEKAI_RUNTIME_MODE');

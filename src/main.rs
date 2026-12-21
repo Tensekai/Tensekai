@@ -1,4 +1,6 @@
 mod shutdown;
+#[cfg(feature="probe-owner-integration")]
+mod probe_owner;
 mod handoff;
 mod handoff_tls;
 mod tls_expiry;
@@ -1185,14 +1187,101 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
         &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
-    let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport;
+    // Qualify the original owner behind the existing authenticated site handoff,
+    // without exposing a new managed/public admission route. The CI supervisor
+    // supplies this marker only for explicit unmanaged loopback fixtures.
+    let ci_probe_handoff=match std::env::var_os("TENSEKAI_CI_MANAGED_PROBE"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&std::env::var("TENSEKAI_CI_PROBE_OWNER").as_deref()==Ok("1")
+            &&core_transport&&handoff_sock.is_some()&&!hosts.is_empty()
+            &&std::env::var_os("TENSEI_BOOTSTRAP").is_none()
+            &&std::env::var_os("TENSEI_APP").is_none()=>true,
+        Some(_)=>return Err("invalid CI probe site handoff".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_MANAGED_PROBE");
+    // Reuse immutable generation replacement only over authenticated
+    // supervisor handoff. Old releases and their OPCache remain in the
+    // retiring process; no code is invalidated inside a running owner.
+    let managed_probe=match std::env::var_os("PHRUNNER_REQUIRE_PROBE_DEPLOY"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("PHRUNNER_REQUIRE_K128_DEPLOY").as_deref()==Ok("1")
+            &&core_transport&&handoff_sock.as_ref().is_some_and(handoff::protected_parent)
+            &&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()
+            &&tls.is_none()&&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
+            &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
+            &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
+            &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
+                k.starts_with("TENSEI_")||k.starts_with("SAKER_")||k.starts_with("TENSEKAI_CORE_")||
+                k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("PHRUNNER_PROXY_")||
+                k.starts_with("PHRUNNER_NATIVE_")||k.starts_with("PHRUNNER_MYSQL")||
+                k.starts_with("PHRUNNER_PG")||k.starts_with("PHRUNNER_DB")||
+                k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY"))=>true,
+        Some(_)=>return Err("managed probe deployment requires protected single-application K128 handoff".into())
+    };
+    std::env::remove_var("PHRUNNER_REQUIRE_PROBE_DEPLOY");
+    let probe_owner=managed_probe||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
+        None=>false,
+        Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&core_transport&&(handoff_sock.is_none()||ci_probe_handoff)
+            &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
+            &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
+            &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
+            &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
+            &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
+            &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
+                k.starts_with("PHRUNNER_PROXY_")||k.starts_with("SAKER_MYSQL_HANDLE_")||
+                k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY"||k=="SAKER_MYSQL_OWNER_RESET_EXPERIMENT"||
+                (k.starts_with("PHRUNNER_NATIVE_")&&!matches!(k,
+                    "PHRUNNER_NATIVE_PHYSICAL"|"PHRUNNER_NATIVE_BATCH_RESET"|
+                    "PHRUNNER_NATIVE_MYSQL_SYNC_RESET"|"PHRUNNER_NATIVE_MYSQL_POLL_READ"))||
+                k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||
+                k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("TENSEI_CI_")||
+                k.starts_with("TENSEI_FIXTURE_")||k=="TENSEI_REQUIRE_VERIFIED_FIXTURE"||
+                k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
+        Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
+    };
+    // Keep single-owner scheduling as the default; qualify four independent
+    // owners only with an explicit CI-only opt-in and a single indexed pool.
+    // The original probe scheduler only intercepts trusted native read waits;
+    // ordinary PHP blocking IO and connection acquisition remain synchronous.
+    let probe_mysql_scheduler=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
+        &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
+    let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
+        None=>false,
+        Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()=>true,
+        Some(_)=>return Err("multi-owner scheduler is qualification only".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_MULTI_OWNER_SCHEDULER");
+    if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
+        let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
+        let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
+        let pg=pg_count.as_ref().is_some_and(|v|v=="1");
+        let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
+        let valid_topology=if multi_scheduler {threads==4&&width.to_str()==Some("4")}
+            else {threads==1&&matches!(width.to_str(),Some("2"|"3"|"4"))};
+        if !probe_owner||!valid_topology||
+            std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
+            std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified")||
+            std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
+            !(pg||mysql)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
+            (pg&&mysql){
+            return Err("probe scheduler requires a qualified CI topology, verified K128 and one indexed native database pool".into())
+        }
+    }
+    std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
+    let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){
         None=>false,
         Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
         Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
     };
     std::env::remove_var("PHRUNNER_REQUIRE_K128_DEPLOY");
-    if require_k128_deploy&&(!core_default||!isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
+    if require_k128_deploy&&!managed_probe&&(!core_default||!isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
         return Err("K128 deployment requires the official core and all 32 contexts prewarmed per owner".into())
     }
     if core_default{
@@ -1315,6 +1404,39 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             ||std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|k.starts_with("SAKER_MYSQL_HANDLE_")||(k.starts_with("PHRUNNER_NATIVE_MYSQL")&&!(fixed32_mysql&&matches!(k,"PHRUNNER_NATIVE_MYSQL_SYNC_RESET"|"PHRUNNER_NATIVE_MYSQL_POLL_READ"|"PHRUNNER_NATIVE_MYSQL_FIBER_WAIT")))||(k.starts_with("PHRUNNER_PG_POOL")&&!(fixed32_pg&&(fixed32_pg_indexed||matches!(k,"PHRUNNER_PG_POOL_DSN"|"PHRUNNER_PG_POOL_SIZE"))))||(k.starts_with("PHRUNNER_MYSQL_POOL")&&!fixed32_mysql)||(k.starts_with("PHRUNNER_DB_POOL")&&!((fixed32_mysql||fixed32_pg_indexed)&&k=="PHRUNNER_DB_POOL_MAX_TOTAL"))||k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY")) {
             return Err("Fixed32 gate requires trusted loopback PHP, 1..4 owner threads, in-flight limit equal to Isekai count per owner, no auto/legacy persistent mode, managed extensions, proxy, private delivery, unapproved native DB or legacy I/O".into())
         }
+    }
+    if probe_owner {
+        // The synchronous original owner must never wait for a lease held by
+        // another world on the same owner. This is not yet the Fiber scheduler.
+        for driver in ["MYSQL","PG"] {
+            let count=format!("PHRUNNER_{driver}_POOL_COUNT");
+            if std::env::var_os(&count).is_some() {
+                if std::env::var(&count).as_deref()!=Ok("1")||
+                    std::env::var(format!("PHRUNNER_{driver}_POOL_1_KEEPALIVE_SECONDS")).as_deref()!=Ok("0"){
+                    return Err("probe DB qualification requires one indexed pool with keepalive disabled".into())
+                }
+            }
+        }
+        if std::env::var_os("PHRUNNER_PG_POOL_DSN").is_some()||std::env::var_os("PHRUNNER_PG_POOL_SIZE").is_some(){
+            return Err("legacy PG profile not admitted by probe qualification".into())
+        }
+        if std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
+            if std::env::var_os("PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none(){
+                return Err("probe MySQL requires a pinned RSA key".into())
+            }
+            for key in ["PHRUNNER_NATIVE_PHYSICAL","PHRUNNER_NATIVE_BATCH_RESET","PHRUNNER_NATIVE_MYSQL_SYNC_RESET","PHRUNNER_NATIVE_MYSQL_POLL_READ"]{
+                if std::env::var_os(key).is_some_and(|v|v!="1"){return Err(format!("probe MySQL conflicting setting: {key}").into())}
+                std::env::set_var(key,"1");
+            }
+            std::env::set_var("SAKER_MYSQL_OWNER_RESET_EXPERIMENT","1");
+            if probe_mysql_scheduler{
+                // Internal selection only after enforcing the original
+                // checked K128 and native physical pool admission rules.
+                std::env::set_var("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT","1");
+            }
+        }
+        libpq_pool::enable_fixed32_fail_fast();
+        phrunner::mysql_wire::enable_fixed32_fail_fast();
     }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{phrunner::mysql_wire::enable_fixed32_fail_fast();}
@@ -1440,7 +1562,44 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     // Native MySQL transport owns only Rust sockets/tasks. Initialize it before
     // installing mysqlnd hooks; PHP worker threads are still created later.
-    if let Some(ini_c)=ini_c.as_ref(){
+    if managed_probe {
+        // The front controller comes exclusively from the validated immutable
+        // release, never from a fixture environment or client header.
+        let bootstrap=default_script.as_ref().ok_or("missing protected front controller")?;
+        let file=Path::new(&bootstrap.filename);
+        if !file.starts_with(&public)||!file.starts_with(&root)||!file.is_file(){
+            return Err("invalid protected probe front controller".into())
+        }
+        for (key,value) in [("TENSEI_RESET_MODE","tracked-verified"),("TENSEI_TRACKED_EPOCH","128"),
+            ("TENSEI_NATIVE_PREFIX","all"),("TENSEI_SCAN_VEC","128"),("TENSEI_MAP_COPY","block256"),("TENSEI_REQUIRE_VERIFIED_FIXTURE","1")]{
+            std::env::set_var(key,value);
+        }
+        std::env::set_var("TENSEI_BOOTSTRAP",file);
+        std::env::set_var("TENSEI_APP",&root);
+    }
+    #[cfg(feature="probe-owner-integration")]
+    if probe_owner {
+        if ci_probe_handoff {
+            // Never accept an environment-supplied PHP path from a supervised
+            // site. Use exactly the entrypoint validated by config::load_mode
+            // and the persistent single-world admission checks above.
+            let entrypoint=default_script.as_ref().ok_or("missing approved probe entrypoint")?;
+            let path=Path::new(&entrypoint.filename);
+            if path.strip_prefix(&public).ok()!=Some(Path::new("index.php")){
+                return Err("probe handoff requires the approved site index".into())
+            }
+            std::env::set_var("TENSEI_APP",&root);
+            std::env::set_var("TENSEI_BOOTSTRAP",path);
+        }
+        let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
+        if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
+            return Err("probe owner fixture path mismatch".into())
+        }
+        phrunner::mysql_wire::start_native_from_env()?;
+        if managed_probe{probe_owner::init_managed(ini_c.as_ref().ok_or("missing probe ini")?)?;}
+        else{probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;}
+    }
+    if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
         phrunner::mysql_wire::start_native_from_env()?;
         // PHP module startup must precede PHP worker creation.
         if unsafe{pr_init(ini_c.as_ptr(),binary_c.as_ptr(),if persistent_auto{2}else{i32::from(inline_persistent)},if managed.is_empty(){std::ptr::null()}else{extra_ini.as_ptr()})}!=0{return Err("PHP module startup failed".into())}
@@ -1482,6 +1641,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         #[cfg(feature="experimental-fixed32")]
         let (fixed_ready_tx,fixed_ready_rx)=std::sync::mpsc::sync_channel::<()>(1);
         workers.push(std::thread::Builder::new().name(format!("php-{i}")).spawn(move||{
+            #[cfg(feature="probe-owner-integration")]
+            if probe_owner {
+                probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i);
+                return
+            }
             #[cfg(feature="experimental-fixed32")]
             if experimental_fixed32 {
                 fixed32::run(rx,fixed_ready_tx,persistent,i,fixed32_accelerator,isekai);
@@ -1507,10 +1671,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             if profile{stats.report(i,requests);}
         })?);
         #[cfg(feature="experimental-fixed32")]
-        if experimental_fixed32 {fixed_ready_rx.recv()?;}
+        if experimental_fixed32||probe_owner {fixed_ready_rx.recv()?;}
     }
     drop(rx);
-    if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
+    if managed_probe{println!("TENSEKAI_PROBE_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={threads}");}
+    else if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
     let (logging,log_writer,metrics_endpoint)=match logging{Some(settings)=>{let (log,writer,endpoint)=telemetry::start(settings)?;(Some(log),writer,endpoint)},None=>(None,None,None)};
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}
     let shutdown_log=logging.clone();
@@ -1574,7 +1739,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 println!("PHRUNNER_HANDOFF_TLS_WORKER_READY {local}");
                 return serve_worker!(listener,http3_ingress::tcp_router(Router::new().fallback(handle_handoff).with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))),handoff::HandoffPeer,handoff::HandoffPeer)
             }
-            let listener=handoff::HandoffListener::new_public_mode(sock,local,false,public_http)?;
+            let listener=if managed_probe{handoff::HandoffListener::new_probe_deploy(sock,local)?}else{handoff::HandoffListener::new_public_mode(sock,local,false,public_http)?};
             let listener=connection_limit::LimitedListener::new(listener,connections.clone());
             println!("PHRUNNER_HANDOFF_WORKER_READY {local}");
             return serve_worker!(listener,Router::new().fallback(handle_handoff).with_state(app),handoff::HandoffPeer,handoff::HandoffPeer)
@@ -1622,11 +1787,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         serve_worker!(listener,Router::new().fallback(handle).with_state(app),SocketAddr,|p|p)
     });
     drop(rules);drop(rt);drop(tx);
-    for w in workers { if w.join().is_err()&&experimental_fixed32{std::process::abort();} }
+    for w in workers { if w.join().is_err()&&(experimental_fixed32||probe_owner){std::process::abort();} }
     drop(admission_shadow);drop(deploy_control);drop(persistent_watcher);
     if let Some(log)=shutdown_log{log.runtime("worker_stopped",None);drop(log);}
     if let Some(writer)=log_writer{let _=writer.join();}
-    if php_enabled{unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
+    #[cfg(feature="probe-owner-integration")]
+    if probe_owner {probe_owner::shutdown(threads);}
+    if php_enabled{if !probe_owner{unsafe{pr_shutdown()};}phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
     result?;
     Ok(())
 }

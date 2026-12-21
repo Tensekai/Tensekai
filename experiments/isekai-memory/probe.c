@@ -44,6 +44,7 @@ struct pm_scan_arg {
 #include "SAPI.h"
 #include "sapi/embed/php_embed.h"
 #include "zend_alloc.h"
+#include "zend_virtual_cwd.h"
 #include "zend_exceptions.h"
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
@@ -696,8 +697,22 @@ static void tracked_release(arena *a){
     close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);
     a->uffd=a->pagemap=-1;
 }
+#ifdef TENSEKAI_PRODUCT_PROBE
+extern unsigned pr_mysqlnd_active_leases(void);
+extern unsigned pr_pg_probe_active_leases(void);
+static void require_no_native_leases(void){
+    CHECK(pr_mysqlnd_active_leases()==0,"no MySQL lease at checkpoint");
+    CHECK(pr_pg_probe_active_leases()==0,"no PostgreSQL lease at checkpoint");
+}
+#endif
 static void seal(arena *a,int id){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    require_no_native_leases();
+#endif
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle capture");
+    /* Native realpath entries must not outlive the detached Zend state. */
+    if(realpath_cache_size()!=0)realpath_cache_clean();
+    CHECK(realpath_cache_size()==0,"realpath cache ownership");
     HashTable pcre_cache;
     CHECK(tensei_pcre_quiesce(&pcre_cache),"PCRE neutral snapshot");
     table_capture(&a->native_tables[0],CG(class_table));
@@ -781,9 +796,14 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     // enabled as well as in release; the limit must remain functional.
     eval_ok("if(ini_set('memory_limit','32M')===false||ini_get('memory_limit')!=='32M')throw new Exception('memory limit');","custom heap memory limit");
     eval_ok("if(ini_set('precision','14')===false)throw new Exception('precision');","neutral precision");
+    ZVAL_UNDEF(&a->callable);
     if(seed)seed();
     eval_ok(bootstrap,"bootstrap");
-    ZVAL_STRING(&a->callable,function);
+    if(function){
+        CHECK(Z_ISUNDEF(a->callable),"unexpected bootstrap registration");
+        ZVAL_STRING(&a->callable,function);
+    }
+    CHECK(!Z_ISUNDEF(a->callable)&&zend_is_callable(&a->callable,0,NULL),"bootstrap HTTP callback");
     seal(a,id);
     if(mm_census||mm_split){a->mm_touched=calloc(CAPACITY/4096,1);a->mm_sealed=calloc(CAPACITY/4096,1);CHECK(a->mm_touched&&a->mm_sealed,"allocator census buffer");CHECK(tensei_mm_seal_pages(a->heap,a->base,CAPACITY,a->mm_sealed),"Z1 seal classifier");size_t counts[4]={0};for(size_t i=0;i<a->baseline/4096;i++)++counts[a->mm_sealed[i]];fprintf(stderr,"TENSEI_Z1_SEAL unknown=%zu metadata=%zu free=%zu allocated=%zu\n",counts[0],counts[1],counts[2],counts[3]);}
     if(prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){
@@ -833,6 +853,9 @@ static void detail_step(unsigned i,uint64_t *t,size_t bytes){
     uint64_t now=ns();step_ns[i]+=now-*t;step_bytes[i]+=bytes;++step_calls[i];*t=now;
 }
 static void restore_world(int id){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    require_no_native_leases();
+#endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
     a->verify_this=tracked_verify||a->restore_seq==0||block_pick(a->restore_seq,a->verify_seed,10);
@@ -840,6 +863,9 @@ static void restore_world(int id){
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;
     CHECK(tensei_pcre_quiesce(&pcre_cache),"PCRE idle/cache boundary");detail_step(0,&detail,0);
+    /* Native realpath entries must not outlive the detached Zend state. */
+    if(realpath_cache_size()!=0)realpath_cache_clean();
+    CHECK(realpath_cache_size()==0,"realpath cache ownership");
     // Private dirty pages revert to sealed file bytes (including zero tail).
     // No per-object traversal, allocator metadata reconstruction, or fork.
     // Restore the explicitly supported external regions before discarding
@@ -947,8 +973,8 @@ static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     start=ns();restore_world(id);*reset+=ns()-start;
     CHECK(saker_tsrm_probe_select(-1),"root after discard");
 }
-static void destroy_worlds(int width){
-    for(int i=width-1;i>=0;i--){
+static void destroy_worlds_range(int width,int first){
+    for(int i=width-1;i>=first;i--){
         arena *a=&worlds[i];
         CHECK(saker_tsrm_probe_select(i),"select for shutdown");
 #ifdef TENSEKAI_CORE_EPOCH
@@ -969,6 +995,7 @@ static void destroy_worlds(int width){
         free(a->mm_sealed);free(a->mm_touched);free(a->tsrm_image);free(a->gc_image);free(a->map_image);for(int t=0;t<3;t++)free(a->native_tables[t].data);if(a->resident_image)CHECK(munmap((void*)a->resident_image,a->image_len)==0,"release resident image");CHECK(munmap(a->base-a->reserved_prefix,CAPACITY+a->reserved_prefix)==0,"release arena");close(a->fd);
     }
 }
+static void destroy_worlds(int width){destroy_worlds_range(width,0);}
 static void *owner_main(void *arg){
     owner_job *job=arg;
     owner_rank=(unsigned)job->id;

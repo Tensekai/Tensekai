@@ -2,7 +2,7 @@
 //! candidate preparation, not on HTTP requests or normal Classic deployment.
 use std::{fs,io,path::Path,os::unix::fs::MetadataExt};
 fn invalid(s:&str)->io::Error{io::Error::other(s)}
-pub fn validate(config:&Path,worker:&toml::Value)->io::Result<()>{
+pub fn validate(config:&Path,worker:&toml::Value,probe_owner:bool)->io::Result<()>{
     let app=worker.get("application").and_then(toml::Value::as_table).ok_or_else(||invalid("missing application"))?;
     let php=worker.get("php").and_then(toml::Value::as_table).ok_or_else(||invalid("missing PHP configuration"))?;
     if php.get("persistent").and_then(toml::Value::as_bool)!=Some(true)||
@@ -11,10 +11,20 @@ pub fn validate(config:&Path,worker:&toml::Value)->io::Result<()>{
         php.get("application_roots").and_then(toml::Value::as_table).is_some_and(|t|!t.is_empty()){
         return Err(invalid("K128 release needs one explicit native persistent application"))
     }
-    let settings=php.get("isekai").and_then(toml::Value::as_table).ok_or_else(||invalid("K128 release requires explicit prewarm"))?;
-    if settings.get("count").and_then(toml::Value::as_integer)!=Some(32)||
-       settings.get("prewarm").and_then(toml::Value::as_integer)!=Some(32){
-        return Err(invalid("K128 release requires count=32 and prewarm=32"))
+    if probe_owner{
+        // The linked original owner currently seals one world per thread;
+        // do not claim Fixed32 prewarming or silently route to the old owner.
+        let server=worker.get("server").and_then(toml::Value::as_table).ok_or_else(||invalid("missing probe server"))?;
+        if php.contains_key("isekai")||server.get("php_threads").and_then(toml::Value::as_integer).is_none_or(|n|!(1..=4).contains(&n))||
+            server.get("max_inflight").and_then(toml::Value::as_integer)!=Some(128){
+            return Err(invalid("probe release requires 1..4 owners, 128 admission slots and no legacy ISEKAI settings"))
+        }
+    }else{
+        let settings=php.get("isekai").and_then(toml::Value::as_table).ok_or_else(||invalid("K128 release requires explicit prewarm"))?;
+        if settings.get("count").and_then(toml::Value::as_integer)!=Some(32)||
+           settings.get("prewarm").and_then(toml::Value::as_integer)!=Some(32){
+            return Err(invalid("K128 release requires count=32 and prewarm=32"))
+        }
     }
     let dir=config.parent().ok_or_else(||invalid("missing revision directory"))?;
     let root=dir.join(app.get("root").and_then(toml::Value::as_str).ok_or_else(||invalid("missing application root"))?);

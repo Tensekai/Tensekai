@@ -36,7 +36,7 @@ final class Runtime
             if (!is_array($pair) || count($pair) !== 2 ||
                 !is_string($pair[0] ?? null) || !is_string($pair[1] ?? null) ||
                 !preg_match("/^[!#$%&'*+.^_~0-9A-Za-z\x60|-]+$/D", $pair[0]) ||
-                strpbrk($pair[1], "\r\n\0") !== false ||
+                preg_match("/[\x00-\x08\x0a-\x1f\x7f]/", $pair[1]) ||
                 in_array(strtolower($pair[0]), ['connection','transfer-encoding','content-length'], true)) {
                 throw new \UnexpectedValueException('Invalid buffered HTTP header');
             }
@@ -57,6 +57,15 @@ final class Runtime
         return null;
     }
 
+    /** Only the native owner opens registration, never a userland lookalike. */
+    private static function bufferedRegistration(): bool
+    {
+        foreach (['tensekai_probe_buffered_registration','tensekai_probe_buffered_register'] as $fn) {
+            if (!function_exists($fn) || !(new \ReflectionFunction($fn))->isInternal()) return false;
+        }
+        return \tensekai_probe_buffered_registration();
+    }
+
     private static function mode(?string $mode): string
     {
         $configured = $mode ?? getenv('TENSEKAI_RUNTIME_MODE');
@@ -64,6 +73,7 @@ final class Runtime
             // The server alone admits a world. A native registration probe
             // selects callbacks only inside an already admitted bootstrap.
             // Classic discovery still executes the real request, not a snapshot.
+            if (self::bufferedRegistration()) return 'isekai';
             foreach (['tensekai_native_registration','tensekai_classic_discovery'] as $probe) {
                 if (function_exists($probe) && (new \ReflectionFunction($probe))->isInternal()
                     && $probe() && self::nativeApi() !== null) {
@@ -92,6 +102,7 @@ final class Runtime
     public static function runOnce(callable $bootstrap, ?string $mode = null): mixed
     {
         if (self::mode($mode) === 'isekai') {
+            if (self::bufferedRegistration()) return $bootstrap();
             [$once] = self::requireNativeApi();
             return $once($bootstrap);
         }
@@ -106,6 +117,13 @@ final class Runtime
     public static function request(callable $handler, ?string $mode = null): void
     {
         if (self::mode($mode) === 'isekai') {
+            if (self::bufferedRegistration()) {
+                if (!\tensekai_probe_buffered_register(static fn($method,$uri,$body,$headers,$server)=>
+                    self::buffered($handler,$method,$uri,$body,$headers,$server))) {
+                    throw new \RuntimeException('Buffered owner registration failed');
+                }
+                return;
+            }
             [,$request] = self::requireNativeApi();
             $native = function_exists('tensekai_buffered_dispatch')
                 && (new \ReflectionFunction('tensekai_buffered_dispatch'))->isInternal();
@@ -121,6 +139,55 @@ final class Runtime
         $mode = self::mode($mode);
         $app = self::runOnce($bootstrap, $mode);
         self::request(static fn($method,$uri,$body,$headers)=>$handler($app,$method,$uri,$body,$headers), $mode);
+    }
+
+    /** Generic buffered HTTP, not full SAPI. Metadata originates in Rust's
+     * admitted ingress; the request body belongs to the four-argument API.
+     * No second dispatch or fallback after a handler error. */
+    private static function buffered(callable $handler, string $method, string $uri, string $body, array $headers, array $server): array
+    {
+        $_SERVER = $server;
+        $_GET = [];
+        parse_str($server['QUERY_STRING'] ?? '', $_GET);
+        $_POST = $_COOKIE = $_FILES = [];
+        $contentType = strtolower(trim(explode(';',$server['CONTENT_TYPE'] ?? '',2)[0]));
+        if ($method === 'POST' && $contentType === 'application/x-www-form-urlencoded') {
+            parse_str($body, $_POST);
+        }
+        // Normal Cookie pairs; first value wins as in the PHP cookie parser.
+        foreach (explode(';', $server['HTTP_COOKIE'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if (count($pair) !== 2 || $pair[0] === '') continue;
+            parse_str(rawurlencode($pair[0]).'='.rawurlencode(rawurldecode($pair[1])),$parsed);
+            $_COOKIE += $parsed;
+        }
+        $_REQUEST=[];
+        foreach (str_split(strtoupper(ini_get('request_order') ?: ini_get('variables_order') ?: 'GP')) as $kind) {
+            if ($kind === 'G') $_REQUEST = array_replace_recursive($_REQUEST,$_GET);
+            elseif ($kind === 'P') $_REQUEST = array_replace_recursive($_REQUEST,$_POST);
+            elseif ($kind === 'C') $_REQUEST = array_replace_recursive($_REQUEST,$_COOKIE);
+        }
+        $level = ob_get_level();
+        if (!ob_start()) throw new \RuntimeException('Cannot isolate buffered handler output');
+        $failure = [500,[['Content-Type','text/plain; charset=utf-8'],['Cache-Control','no-store']],'Internal Server Error'];
+        try {
+            $result = self::validate($handler($method,$uri,$body,$headers));
+            $size = 0;
+            foreach ($result[1] as [$name,$value]) $size += 4+strlen($name)+strlen($value);
+            // Exact original owner ABI bounds, including length prefixes.
+            if (strlen($result[2]) > 65536 || $size > 16384) $result = $failure;
+        } catch (\Throwable $e) {
+            // Log no request data or exception message, which may be sensitive.
+            error_log('Tensekai buffered handler rejected: '.get_class($e));
+            $result = $failure;
+        } finally {
+            // Destroyed/replaced or retained output buffers are unsupported.
+            // A failure here is fail-closed at the native ownership boundary.
+            if (ob_get_level() !== $level+1) throw new \RuntimeException('Unbalanced buffered handler output');
+            $output = ob_get_clean();
+            if ($output === false) throw new \RuntimeException('Cannot release buffered handler output');
+        }
+        return $output === '' ? $result : $failure;
     }
 
     private static function emit(callable $handler, bool $native = false): void
