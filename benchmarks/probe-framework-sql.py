@@ -60,9 +60,9 @@ def verify(product=False, pool=False, scheduler=False):
         for _ in range(8):assert call('POST','/__db_pool_isolation')[0]['clean'] is True
     if scheduler:assert call('GET','/db/user')[1].get('x-tensei-world') is not None
     clean_db();return jit
-pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='16')
+pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='32')
 engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
-pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':'16',prefix+'KEEPALIVE_SECONDS':'0'})
+pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':'32',prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=cmd('docker','exec','saker-fixture-db','cat','/var/lib/mysql/public_key.pem').replace('\x00','').strip()
     assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key)
@@ -101,19 +101,19 @@ def launch(arm,folder):
     e=base.copy();proc=None;stream=None
     docker=arm.startswith('franken') or arm=='nginx-fpm'
     product=arm.startswith('tensekai-worker')
-    sched=arm=='tensekai-worker-fiber4'
-    diagnostic=arm in ('tensekai-worker-fiber4','tensekai-worker-serial1')
-    workers=1 if diagnostic else 4
+    sched=arm=='tensekai-worker-scheduler4x4'
+    workers=4
     log=folder/'server.log'; started=False
     try:
         if product:
             e.update(pool,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(bootstrap),
-                TENSEI_RESET_MODE='tracked-verified' if diagnostic else 'tracked',TENSEI_TRACKED_EPOCH='128',
+                TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',
                 TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_PHASE_TELEMETRY='0',TENSEI_NEUTRAL_BOOT='1',
                 TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0')
-            if sched:e['TENSEKAI_PROBE_FIBER_SLOTS']='4'
             # Only neutral bootstrap metadata may be created before observer admission.
-            pre=dict(e);pre.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
+            pre=dict(e)
+            if sched:
+                e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',TENSEKAI_PROBE_FIBER_SLOTS='4')
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if product or arm=='tensekai-classic':
             if arm=='tensekai-classic':
@@ -126,7 +126,7 @@ def launch(arm,folder):
             args=[str(cairo),'serve',str(app/'server.php'),'--threads',str(workers),'--php-ini',str(ini)]
         elif arm=='cairo-classic':
             e.update(SAKER_FIXTURE_LOCAL_APP='1',SAKER_SYMFONY_LOCAL='1')
-            args=[str(cairo),'serve',str(app/'public'),'--listen',f'127.0.0.1:{port}','--threads',str(workers),'--php-ini',str(ini)]
+            args=[str(cairo),'serve',str(app/'public/index.php'),'--listen',f'127.0.0.1:{port}','--threads',str(workers),'--php-ini',str(ini)]
         elif docker:
             # Use the same absolute path inside references so generated framework
             # caches never contain a path from another mount or configuration.
@@ -184,12 +184,19 @@ def launch(arm,folder):
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',output),(arm,'no native pool proof')
             if sched:
-                m=re.search(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=4 .*?waits=([1-9]\d*) .*?peak=([2-4])\b',output)
-                assert m,(arm,'no scheduler proof')
+                drains=re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=4 admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+) peak=(\d+)',output)
+                assert len(drains)==workers,(arm,'missing drain records',drains)
+                records={}
+                for owner,admit,done,abandon,waits,cancel,peak in map(lambda row:map(int,row),drains):
+                    assert owner not in records and admit==done and abandon==cancel==0 and waits>0 and peak==4,(arm,drains)
+                    records[owner]=dict(admitted=admit,completed=done,waits=waits,peak=peak)
+                assert set(records)==set(range(workers)),records
                 worlds=[tuple(map(int,m)) for m in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)]
-                assert {slot for owner,slot,restores,rearmed in worlds if owner==int(m[1]) and restores>0 and rearmed==restores//128}=={0,1,2,3},worlds
-                assert any(rearmed>0 for _,_,_,rearmed in worlds),worlds
-                (folder/'scheduler.json').write_text(json.dumps(dict(owner=int(m[1]),width=4,waits=int(m[2]),peak=int(m[3]),epoch=128,worlds=worlds)))
+                expected={(owner,slot) for owner in records for slot in range(4)}
+                assert len(worlds)==len(expected) and {(o,s) for o,s,n,k in worlds if n>=128 and k==n//128}==expected,worlds
+                (folder/'scheduler.json').write_text(json.dumps(dict(owners=records,width=4,epoch=128,worlds=worlds)))
+            else:
+                assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' not in output,(arm,'unexpected scheduler')
 
 def measure(method,path,expect,c,seconds):
     raw=cmd('taskset','-c',loadcpu,os.environ['DRAINED_HTTP'],f'http://127.0.0.1:{port}'+path,method,expect,str(c),str(seconds),timeout=seconds+40)
@@ -197,11 +204,9 @@ def measure(method,path,expect,c,seconds):
     assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
     n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
-arms=['tensekai-worker-pool4','franken-worker']
+arms=['tensekai-worker-serial4','tensekai-worker-scheduler4x4','franken-worker']
 if framework=='laravel':arms+=['cairo-world']
-if driver=='postgres' or os.getenv('SQL_MYSQL_SCHEDULER')=='1':arms+=['tensekai-worker-serial1','tensekai-worker-fiber4']
-# Classic was qualified separately. This is an additional same-run internal check.
-if os.getenv('SQL_CLASSIC')=='1': arms+=['tensekai-classic','nginx-fpm','franken-classic','cairo-classic']
+arms+=['tensekai-classic','nginx-fpm','franken-classic','cairo-classic']
 rows=[];failures={}
 for rep in range(3):
     order=arms[rep%len(arms):]+arms[:rep%len(arms)]
@@ -237,7 +242,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','Scheduler comparison is one owner verified K128 serial vs four worlds, not the four-owner fast path.'])
+report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','Scheduler comparison uses the same four owner threads and verified K128 reset in both Isekai arms. Classic arms are a separate category.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

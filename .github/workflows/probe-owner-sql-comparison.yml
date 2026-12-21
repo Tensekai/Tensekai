@@ -1,48 +1,16 @@
-name: Exact PGO product SQL competition and Fiber scheduler
+name: SQL benchmark - four-owner Fiber scheduler vs references
 on:
   push:
-    branches: [integration/probe-owner-sql-comparison-20261221]
+    branches: [integration/probe-scheduler4x4-benchmark-20261221]
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: "Source core run providing the exact PGO product"
-        default: '50744729047'
-        type: string
-      core_sha:
-        description: "Expected source SHA of PGO product"
-        default: '90fc8a0a6d9dd0809684378a8f86d019b9389cea'
-        type: string
-      mysql_scheduler:
-        description: "Enable MySQL scheduler arm (requires MySQL scheduler core)"
-        default: true
-        type: boolean
 permissions:
   contents: read
   actions: read
 env:
-  SOURCE_RUN: ${{ inputs.run_id || '50744729047' }}
-  CORE_SHA: ${{ inputs.core_sha || '90fc8a0a6d9dd0809684378a8f86d019b9389cea' }}
+  SOURCE_RUN: '50759917942'
+  CORE_SHA: '209e8cf90b8dca48336eb31bbb28d7e26544c4b5'
 jobs:
-  artifact-ready:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Wait only for exact upstream artifact (no rebuild)
-        run: |
-          set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq '.head_sha')" = "$CORE_SHA"
-          for attempt in $(seq 1 180); do
-            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts" --jq '[.artifacts[]|select(.name=="probe-owner-pgo-runtime" and .expired==false)]|length')
-            if [[ "$found" == 1 ]]; then exit 0; fi
-            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq '.status')
-            if [[ "$status" == completed ]]; then echo "Upstream build completed without artifact"; exit 1; fi
-            sleep 60
-          done
-          exit 1
   sql:
-    needs: artifact-ready
     runs-on: ubuntu-24.04
     timeout-minutes: 105
     strategy:
@@ -73,6 +41,7 @@ jobs:
           bash -n scripts/probe-framework-sql-fixture.sh
           mkdir -p results
           cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
@@ -82,21 +51,18 @@ jobs:
         run: |
           set -euo pipefail
           sed -i 's|^FROM dunglas/frankenphp:1.14-php8.5-trixie$|FROM dunglas/frankenphp:1.14-php8.5-trixie@sha256:94e4b93b374810913d093166f516a04622bb93129808e6fa7ebbe1f20a2e6a7b|' benchmark-preflight/docker/franken.Dockerfile
-          bash scripts/build-competitive-images.sh franken
+          bash scripts/build-competitive-images.sh franken fpm
+          docker image inspect saker-competitive-fpm --format '{{.Id}} {{json .RepoDigests}}' > results/fpm-image.txt
           docker image inspect saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' > results/franken-image.txt
           docker run --rm --entrypoint php saker-competitive-franken -m > results/franken-modules.txt
           docker run --rm --entrypoint frankenphp saker-competitive-franken version | tee results/franken-version.txt
           docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
-          if [[ "${{ matrix.framework }}" == laravel ]]; then
-            curl --proto '=https' -fsSL --retry 3 https://github.com/cairophp/cairo/releases/download/v0.16.1/cairo-php8.5-linux-amd64 -o "$RUNNER_TEMP/cairo"
-            echo "cb60549005fbb5d329b3357c217d48772352d86fc40ee5b262012a218c87a269  $RUNNER_TEMP/cairo" | sha256sum -c -
-            chmod +x "$RUNNER_TEMP/cairo"
-            "$RUNNER_TEMP/cairo" version | tee results/cairo-version.txt
-            "$RUNNER_TEMP/cairo" php -m > results/cairo-modules.txt
-          fi
-      - name: Matched worker and scheduler SQL comparison
-        env:
-          SQL_MYSQL_SCHEDULER: ${{ (github.event_name == 'push' || inputs.mysql_scheduler) && '1' || '0' }}
+          curl --proto '=https' -fsSL --retry 3 https://github.com/cairophp/cairo/releases/download/v0.16.1/cairo-php8.5-linux-amd64 -o "$RUNNER_TEMP/cairo"
+          echo "cb60549005fbb5d329b3357c217d48772352d86fc40ee5b262012a218c87a269  $RUNNER_TEMP/cairo" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/cairo"
+          "$RUNNER_TEMP/cairo" version | tee results/cairo-version.txt
+          "$RUNNER_TEMP/cairo" php -m > results/cairo-modules.txt
+      - name: Matched 4-owner worker and separate Classic SQL comparisons
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
