@@ -1244,23 +1244,33 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
-    // One indexed pool per driver, one owner and a bounded number of worlds.
+    // Keep single-owner scheduling as the default; qualify four independent
+    // owners only with an explicit CI-only opt-in and a single indexed pool.
     // The original probe scheduler only intercepts trusted native read waits;
     // ordinary PHP blocking IO and connection acquisition remain synchronous.
     let probe_mysql_scheduler=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
         &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
+    let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
+        None=>false,
+        Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()=>true,
+        Some(_)=>return Err("multi-owner scheduler is qualification only".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_MULTI_OWNER_SCHEDULER");
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
         let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
         let pg=pg_count.as_ref().is_some_and(|v|v=="1");
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
-        if !probe_owner||!matches!(width.to_str(),Some("2"|"3"|"4"))||threads!=1||
+        let valid_topology=if multi_scheduler {threads==4&&width.to_str()==Some("4")}
+            else {threads==1&&matches!(width.to_str(),Some("2"|"3"|"4"))};
+        if !probe_owner||!valid_topology||
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
             std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified")||
             std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
             !(pg||mysql)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
             (pg&&mysql){
-            return Err("probe scheduler requires one CI owner, verified K128 and one indexed native database pool".into())
+            return Err("probe scheduler requires a qualified CI topology, verified K128 and one indexed native database pool".into())
         }
     }
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");

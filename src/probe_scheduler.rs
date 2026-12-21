@@ -86,7 +86,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 drop(f);abandoned+=1;cancelled+=1;
-                println!("TENSEKAI_PROBE_SCHEDULER_CANCELLED slot={id}");
+                println!("TENSEKAI_PROBE_SCHEDULER_CANCELLED slot={id} owner={owner}");
             }
         }
         // Bound synchronous dispatch while another world waits; prefer slot
