@@ -73,7 +73,7 @@ def verify(product=False, pool=False, scheduler=False):
 pool_limit=os.getenv('SQL_POOL_LIMIT','32')
 assert pool_limit in ('32','64'),pool_limit
 epoch_warmup=os.getenv('SQL_EPOCH_WARMUP')=='1'
-if epoch_warmup:assert framework=='symfony' and driver=='postgres' and os.getenv('SQL_DELAY_US')=='0'
+if epoch_warmup:assert framework=='symfony' and driver in ('mysql','postgres') and latency_us==0
 pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit)
 engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
 pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':pool_limit,prefix+'KEEPALIVE_SECONDS':'0'})
@@ -242,7 +242,7 @@ def measure(method,path,expect,c,seconds):
     raw=cmd('taskset','-c',loadcpu,os.environ['DRAINED_HTTP'],f'http://127.0.0.1:{port}'+path,method,expect,str(c),str(seconds),timeout=seconds+40)
     m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
     assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
-    n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
+    n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,(method,path,c,raw)
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
 arms=['tensekai-worker-serial4-historic','tensekai-worker-local4x4-historic-adaptive',
       'tensekai-worker-local4x4-historic-combined','franken-worker']
