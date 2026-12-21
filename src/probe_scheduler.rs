@@ -1,0 +1,139 @@
+//! Original Tensei snapshot owner, cooperative PostgreSQL qualification.
+//! Only scalar readiness tickets leave this thread. A suspended Frame keeps
+//! the HTTP admission, output backing memory and detached Zend world alive.
+use super::*;
+use isekai_fixed32_readiness as broker;
+
+extern "C" {
+    fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
+    fn tensei_scheduler_owner_end();
+    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
+    fn tensei_scheduler_resume(id:u32,readable:i32)->i32;
+    fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
+}
+struct Frame {
+    job:Job,body:Vec<u8>,headers:Vec<u8>,output:Output,generation:u64,ticket:u64,
+}
+impl Frame {
+    fn new(job:Job)->Box<Self>{
+        let mut body=vec![0;65536];let mut headers=vec![0;16384];
+        let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
+            header_cap:headers.len(),body_len:0,header_len:0,status:0};
+        Box::new(Self{job,body,headers,output,generation:0,ticket:0})
+    }
+    fn start(&mut self,id:usize)->i32{
+        let fields:Vec<_>=self.job.vars.iter().filter_map(|(k,v)|{
+            let name=match k.as_ref(){
+                "CONTENT_TYPE"=>"content-type".to_owned(),
+                "CONTENT_LENGTH"=>"content-length".to_owned(),
+                k if k.starts_with("HTTP_")=>k[5..].to_ascii_lowercase().replace('_',"-"),
+                _=>return None,
+            };
+            (!v.is_empty()).then_some((name,v))
+        }).collect();
+        let hs:Vec<_>=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+        unsafe{tensei_scheduler_begin(id as u32,Span::of(self.job.method.as_bytes()),
+            Span::of(self.job.uri.as_bytes()),Span::of(&self.job.body),hs.as_ptr(),hs.len(),&mut self.output)}
+    }
+    fn closed(&self)->bool{self.job.reply.as_ref().is_none_or(|tx|tx.is_closed())}
+    fn arm(&mut self,id:usize,seq:&mut u64){
+        *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
+        let(mut fd,mut ms,mut interest)=(-1,0,0);
+        assert_eq!(unsafe{pr_isekai_wait_take(&mut fd,&mut ms,&mut interest)},1,"untrusted Fiber suspension");
+        self.ticket=broker::isekai_ready_submit_interest(id as u32,self.generation,fd,ms,interest);
+        assert_ne!(self.ticket,0,"readiness registration");
+        println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);
+    }
+    fn publish(mut self:Box<Self>,id:usize,owner:usize)->bool{
+        if self.closed(){return false}
+        assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
+        let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
+        let mut lines=Vec::with_capacity(self.output.header_len);let mut pos=0;
+        while pos<self.output.header_len{
+            assert!(self.output.header_len-pos>=4);
+            let k=u16::from_be_bytes([self.headers[pos],self.headers[pos+1]])as usize;
+            let v=u16::from_be_bytes([self.headers[pos+2],self.headers[pos+3]])as usize;
+            pos+=4;assert!(k+v<=self.output.header_len-pos);
+            let name=HeaderName::from_bytes(&self.headers[pos..pos+k]).unwrap();pos+=k;
+            let value=HeaderValue::from_bytes(&self.headers[pos..pos+v]).unwrap();pos+=v;
+            lines.extend_from_slice(name.as_str().as_bytes());lines.extend_from_slice(b": ");
+            lines.extend_from_slice(value.as_bytes());lines.push(b'\n');
+        }
+        let mut r=response_headers(status,&lines,admitted_body(self.body[..self.output.body_len].to_vec(),self.job._admission.clone()));
+        r.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&owner.to_string()).unwrap());
+        r.headers_mut().insert("x-tensei-world",HeaderValue::from_str(&id.to_string()).unwrap());
+        self.job.reply.take().unwrap().send(r).is_ok()
+    }
+}
+pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize){
+    struct FailClosed;
+    impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
+    let _guard=FailClosed;
+    let generation=p.generation().expect("probe scheduler generation");
+    assert_eq!(unsafe{tensei_scheduler_owner_init(owner as u32,width as u32)},1);
+    assert_eq!(p.generation().ok(),Some(generation));
+    assert_eq!(broker::isekai_ready_init(),1);
+    let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
+    let mut seq=vec![0u64;width];let mut closed=false;
+    let(mut admitted,mut completed,mut abandoned,mut waits,mut cancelled,mut peak)=(0u64,0u64,0u64,0u64,0u64,0usize);
+    ready.send(()).unwrap();
+    loop{
+        for id in 0..width{
+            if slots[id].as_ref().is_some_and(|f|f.closed()){
+                let f=slots[id].take().unwrap();
+                assert_eq!(broker::isekai_ready_cancel(id as u32,f.generation,f.ticket),1);
+                assert_eq!(unsafe{tensei_scheduler_resume(id as u32,0)},0);
+                // A disconnect never publishes, even if PHP caught the driver error.
+                drop(f);abandoned+=1;cancelled+=1;
+                println!("TENSEKAI_PROBE_SCHEDULER_CANCELLED slot={id}");
+            }
+        }
+        // Bound synchronous dispatch while another world waits; prefer slot
+        // zero when idle to preserve a hot baseline.
+        for _ in 0..width{
+            if closed{break}
+            let Some(id)=slots.iter().position(Option::is_none)else{break};
+            let job=if slots.iter().any(Option::is_some){
+                match rx.try_recv(){Ok(j)=>Some(j),Err(crossbeam_channel::TryRecvError::Empty)=>None,
+                    Err(crossbeam_channel::TryRecvError::Disconnected)=>{closed=true;None}}
+            }else{match rx.recv(){Ok(j)=>Some(j),Err(_)=>{closed=true;None}}};
+            let Some(mut job)=job else{break};
+            if job.reply.as_ref().is_none_or(|tx|tx.is_closed()){continue}
+            assert!(job.cache.is_none());
+            if p.generation().ok()!=Some(generation){
+                let _=job.reply.take().unwrap().send(plain(StatusCode::SERVICE_UNAVAILABLE,"Probe generation invalidated"));continue
+            }
+            if job.body.len()>65536||!matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE"){
+                let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
+            }
+            let mut f=Frame::new(job);admitted+=1;
+            match f.start(id){
+                0=>if f.publish(id,owner){completed+=1}else{abandoned+=1},
+                1=>{f.arm(id,&mut seq[id]);waits+=1;slots[id]=Some(f);
+                    peak=peak.max(slots.iter().filter(|v|v.is_some()).count());},
+                _=>panic!("bad scheduler start")
+            }
+        }
+        if slots.iter().all(Option::is_none){if closed{break}continue}
+        let(mut id,mut generation,mut ticket,mut status)=(0,0,0,-1);
+        match unsafe{broker::isekai_ready_take(2,&mut id,&mut generation,&mut ticket,&mut status)}{
+            0=>(),
+            1=>{
+                let id=id as usize;
+                let mut f=slots[id].take().expect("completion without suspended world");
+                assert_eq!((generation,ticket),(f.generation,f.ticket));
+                let gone=f.closed();let ok=status==1&&!gone;
+                match unsafe{tensei_scheduler_resume(id as u32,i32::from(ok))}{
+                    0=>if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1},
+                    1=>{assert!(ok);f.arm(id,&mut seq[id]);waits+=1;slots[id]=Some(f);},
+                    _=>panic!("bad scheduler resume")
+                }
+            },
+            _=>panic!("bad broker completion")
+        }
+    }
+    assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1);
+    assert_eq!(admitted,completed+abandoned);
+    unsafe{tensei_scheduler_owner_end()};
+    println!("TENSEKAI_PROBE_SCHEDULER_DRAINED owner={owner} width={width} admitted={admitted} completed={completed} abandoned={abandoned} waits={waits} cancelled={cancelled} peak={peak}");
+}

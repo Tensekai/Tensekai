@@ -968,8 +968,8 @@ static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     start=ns();restore_world(id);*reset+=ns()-start;
     CHECK(saker_tsrm_probe_select(-1),"root after discard");
 }
-static void destroy_worlds(int width){
-    for(int i=width-1;i>=0;i--){
+static void destroy_worlds_range(int width,int first){
+    for(int i=width-1;i>=first;i--){
         arena *a=&worlds[i];
         CHECK(saker_tsrm_probe_select(i),"select for shutdown");
 #ifdef TENSEKAI_CORE_EPOCH
@@ -990,6 +990,7 @@ static void destroy_worlds(int width){
         free(a->mm_sealed);free(a->mm_touched);free(a->tsrm_image);free(a->gc_image);free(a->map_image);for(int t=0;t<3;t++)free(a->native_tables[t].data);if(a->resident_image)CHECK(munmap((void*)a->resident_image,a->image_len)==0,"release resident image");CHECK(munmap(a->base-a->reserved_prefix,CAPACITY+a->reserved_prefix)==0,"release arena");close(a->fd);
     }
 }
+static void destroy_worlds(int width){destroy_worlds_range(width,0);}
 static void *owner_main(void *arg){
     owner_job *job=arg;
     owner_rank=(unsigned)job->id;

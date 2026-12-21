@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""One real HTTP/Zend owner, concurrent PG readiness, K128 and cancellation."""
+import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, time
+root=pathlib.Path(__file__).resolve().parents[1]
+binary=pathlib.Path(sys.argv[1]).resolve()
+out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
+env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS='2',
+         TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
+         TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
+         TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',
+         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL='8',
+         PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='scheduler',
+         PHRUNNER_PG_POOL_1_MAX='8',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
+         PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only')
+with tempfile.TemporaryDirectory() as tmp:
+    tmp=pathlib.Path(tmp);app=tmp/'app';(app/'public').mkdir(parents=True)
+    (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected Classic dispatch");')
+    (app/'.phrunner-generation').write_text('1\n')
+    env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
+    ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
+    with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
+    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    log=out/'server.log'
+    with log.open('w') as stream:
+        p=subprocess.Popen([str(binary),'--config',str(conf)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
+        def wait(pred,timeout=6):
+            until=time.monotonic()+timeout
+            while not pred(log.read_text()):
+                assert p.poll() is None and time.monotonic()<until,log.read_text()[-8000:]
+                time.sleep(.01)
+        def call(path):
+            c=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+            try:
+                c.request('GET',path);r=c.getresponse();data=json.loads(r.read())
+                assert r.status==200,(path,r.status,data)
+                assert r.getheader('X-Tensei-Owner')=='0',r.getheaders()
+                assert data['previous'] is None,data
+                if path in ('/slow','/short','/db'):
+                    assert data['marker'] is None and data['value']==1,data
+                return int(r.getheader('X-Tensei-World')),data
+            finally:c.close()
+        try:
+            wait(lambda s:'PHrunner listening on' in s,100)
+            assert call('/db')[0]==0
+            # Synchronize on an actual native readiness ticket, not a sleep.
+            before=log.read_text().count('TENSEKAI_PROBE_SCHEDULER_WAIT')
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                slow=pool.submit(call,'/slow')
+                wait(lambda s:s.count('TENSEKAI_PROBE_SCHEDULER_WAIT')>before)
+                start=time.monotonic();fast=call('/ready');elapsed=time.monotonic()-start
+                assert fast[0]==1 and not slow.done() and elapsed<1.0,(fast,elapsed)
+                first=slow.result()
+                assert first[0]==0 and first[1]['done'] and first[1]['boot']!=fast[1]['boot']
+                print('PROBE_SCHEDULER_READY_BEFORE_IO',elapsed,flush=True)
+                # Touch both worlds repeatedly, cross K128 separately.
+                worlds={0:0,1:0}
+                for _ in range(140):
+                    a=pool.submit(call,'/short');b=pool.submit(call,'/short')
+                    for f in (a,b):
+                        slot,data=f.result()
+                        worlds[slot]+=1
+                        assert data['boot']==(first[1]['boot'] if slot==0 else fast[1]['boot'])
+                assert all(v>=128 for v in worlds.values()),worlds
+            # Disconnect with an outstanding actual SQL lease. Its driver
+            # must unwind and discard the session; no reuse after cancellation.
+            before=log.read_text().count('TENSEKAI_PROBE_SCHEDULER_WAIT')
+            c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            wait(lambda s:s.count('TENSEKAI_PROBE_SCHEDULER_WAIT')>before)
+            c.shutdown(socket.SHUT_RDWR);c.close()
+            wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
+            assert call('/db')[1]['marker'] is None
+            print('PROBE_SCHEDULER_CANCELLATION_AND_REUSE',worlds,flush=True)
+        finally:
+            if p.poll() is None:p.send_signal(signal.SIGTERM)
+            try:p.wait(timeout=60)
+            except subprocess.TimeoutExpired:p.kill();p.wait();raise
+            print(log.read_text()[-8000:],flush=True)
+    assert p.returncode==0
+    data=log.read_text()
+    assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in data and 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=1' in data
+    restores=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=0 slot=(\d+) restores=(\d+) rearmed=(\d+)',data)
+    assert len(restores)==2 and all(int(n)>=128 and int(k)>=1 for _,n,k in restores),restores
+    stats=re.search(r'POSTGRES_LIBPQ_POOL_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
+    assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
+    (out/'summary.json').write_text(json.dumps({'ready_before_io_seconds':elapsed,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))

@@ -1210,6 +1210,17 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
+    // Only the original probe's dedicated PostgreSQL scheduler qualification
+    // enables multi-world execution. Do not silently activate for other apps.
+    if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
+        if !probe_owner||!matches!(width.to_str(),Some("2"|"3"|"4"))||threads!=1||
+            std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified")||
+            std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
+            std::env::var("PHRUNNER_PG_POOL_COUNT").as_deref()!=Ok("1")||
+            std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
+            return Err("probe scheduler requires one CI owner, verified K128 and an indexed PostgreSQL pool".into())
+        }
+    }
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){

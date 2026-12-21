@@ -502,3 +502,7 @@ void tensei_owner_end(void){
         destroy_worlds(1);php_request_shutdown(NULL);SG(server_context)=NULL;ts_free_thread();
     }
 }
+
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "probe_scheduler.inc"
+#endif
