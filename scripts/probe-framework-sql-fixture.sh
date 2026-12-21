@@ -23,7 +23,14 @@ p=Path(root)/('bootstrap/app.php' if name=='laravel' else 'Kernel.php')
 s=p.read_text()
 needle="'jit'=>is_array($status)?($status['jit']??null):null"
 assert s.count(needle)==1
-p.write_text(s.replace(needle,needle+",'realpath_limit'=>ini_get('realpath_cache_size'),'realpath_used'=>realpath_cache_size(),'open_basedir'=>ini_get('open_basedir')"))
+fields=",'realpath_limit'=>ini_get('realpath_cache_size'),'realpath_before'=>$realpathBefore,'realpath_after'=>$realpathAfter,'realpath_resolved'=>$realpathResolved,'open_basedir'=>ini_get('open_basedir')"
+status='$status=opcache_get_status(false);'
+assert s.count(status)==1
+s=s.replace(status,status+"""
+            $realpathBefore=realpath_cache_size();
+            $realpathResolved=realpath(__DIR__.'/./'.basename(__FILE__))!==false;
+            $realpathAfter=realpath_cache_size();""")
+p.write_text(s.replace(needle,needle+fields))
 PYSQL
 if [[ "$framework" == laravel ]]; then
  cp "$RUNNER_TEMP/framework-app/vendor/cairophp/laravel/stubs/server.php" "$RUNNER_TEMP/framework-app/server.php"

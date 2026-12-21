@@ -45,7 +45,13 @@ def verify(product=False, pool=False, scheduler=False):
         assert ('x-tensei-owner' in h)==product,(path,h)
     assert call('POST','/__db_rollback')[0]['rollback'] is True
     jit=call('GET','/__jit')[0];assert jit['opcache'] and jit['jit']['on'] and jit['jit']['kind']==5,jit
-    assert jit['realpath_limit'] in ('4M','4194304') and not jit['open_basedir'] and 0 < jit['realpath_used'] <= 4*1024*1024,jit
+    assert jit['realpath_limit'] in ('4M','4194304') and not jit['open_basedir'],jit
+    assert jit['realpath_resolved'] and 0 <= jit['realpath_before'] <= jit['realpath_after'] <= 4*1024*1024,jit
+    assert jit['realpath_after'] > 0,jit
+    # The pinned Isekai probe intentionally clears external Zend path entries
+    # at capture/restore; zero at entry is expected, unlike persistent peers.
+    if product: assert jit['realpath_before']==0,jit
+    jit['realpath_policy']='reset-per-world' if product else 'managed-by-runtime'
     for identity in ('alpha',None,'beta',None):
         row,_=call('GET','/probe',headers={'X-Fixture-Identity':identity,'Cookie':'fixture='+identity} if identity else {})
         for k in ('identity','header','cookie'):assert row[k]==identity,(k,row)
@@ -231,7 +237,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu),limitations=['Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','Scheduler comparison is one owner verified K128 serial vs four worlds, not the four-owner fast path.'])
+report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','Scheduler comparison is one owner verified K128 serial vs four worlds, not the four-owner fast path.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
