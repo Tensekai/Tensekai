@@ -9,7 +9,7 @@ assert driver in ('mysql','pgsql')
 owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
 assert owners in (1,4)
 width=2 if owners==1 else 4
-pool_limit=8 if owners==1 else 32
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (8 if owners==1 else 32)
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -123,4 +123,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sum(k for o,w,a,c,b,t,k,p in drains)>=1,drains
     stats=re.search((r'MYSQL_NATIVE_STATS' if driver=='mysql' else r'POSTGRES_LIBPQ_POOL_STATS')+r' created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
     assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
+    if os.environ.get('TENSEKAI_CI_ASYNC_SQL_RESET')=='1':
+        marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
+        async_reset=re.search(marker+r' submitted=(\d+) completed=(\d+)',data)
+        assert async_reset and int(async_reset[1])>0 and async_reset[1]==async_reset[2],data[-8000:]
+    if os.environ.get('TENSEKAI_CI_REUSE_FRAMES')=='1':
+        frame_reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',data)
+        assert len(frame_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in frame_reuse),frame_reuse
+    if os.environ.get('TENSEKAI_CI_REUSE_FIBER_STACK')=='1':
+        stack_reuse=re.findall(r'TENSEKAI_PROBE_STACK_REUSE owner=(\d+) slots=(\d+) hits=(\d+)',data)
+        assert len(stack_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in stack_reuse),stack_reuse
+    if os.environ.get('TENSEKAI_CI_TEST_SMALL_POOL')=='1':
+        if driver=='mysql':
+            acq=re.search(r'MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted=(\d+) finished=(\d+) active=(\d+) drained=true',data)
+            assert acq and int(acq[1])>0 and acq[1]==acq[2] and int(acq[3])==0,data[-8000:]
+        else:
+            acq=re.search(r'POSTGRES_COOPERATIVE_ACQUIRE attempts=(\d+) capacity_ticks=(\d+)',data)
+            assert acq and int(acq[2])>0,data[-8000:]
     (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))

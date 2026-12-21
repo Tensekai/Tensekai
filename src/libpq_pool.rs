@@ -1,20 +1,28 @@
 //! Exclusive libpq handle ownership. Each profile owns physical sessions,
 //! including in-flight connect/reset. No SQL or C pointers dereferenced here.
-use std::{collections::HashMap,sync::{Arc,Condvar,Mutex,OnceLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},sync::{Arc,Condvar,Mutex,OnceLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
 #[derive(Default)]
 struct State {
     idle:Vec<(usize,Instant,Option<Instant>)>,active:HashMap<usize,bool>,total:usize,
     created:u64,reused:u64,reset:u64,discarded:u64,saturated:u64,expired:u64,
     probe_ok:u64,probe_failed:u64,probe_reconnected:u64,
+    reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,
 }
-struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar}
+struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool}
 static POOLS:OnceLock<Mutex<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
 // wait for a sibling Fiber to release a session while blocking its owner.
 static FIXED32_FAIL_FAST:AtomicBool=AtomicBool::new(false);
+static PG_COOP_ATTEMPTS:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static PG_COOP_SATURATED:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
 pub fn enable_fixed32_fail_fast(){FIXED32_FAIL_FAST.store(true,Ordering::Release);}
 static REAPER:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
+static RESETTERS:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
+fn async_reset_enabled()->bool{
+    std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
+        &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+}
 fn registry()->&'static Mutex<Vec<Arc<Pool>>>{POOLS.get_or_init(||Mutex::new(Vec::new()))}
 fn pool(id:usize)->Option<Arc<Pool>>{registry().lock().ok()?.get(id.checked_sub(1)?).cloned()}
 fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.lock().ok().map(|v|v.clone())).unwrap_or_default()}
@@ -24,10 +32,11 @@ fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.lock().ok().map(|v|v.clone())
     if id!=pools.len()+1{return 0}
     let index=phrunner::db_profiles::multi().then_some(id);
     let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
-    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new()}));1
+    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled()}));1
 }
 extern "C"{
     fn pr_pg_close_physical(conn:usize);
+    fn pr_pg_reset_physical(conn:usize)->i32;
     fn pr_pg_probe_idle(conn:usize,timeout_ms:u64)->i32;
     fn pr_pg_reconnect_idle(id:usize,timeout_ms:u64)->usize;
 }
@@ -84,12 +93,65 @@ fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
         p.ready.notify_one();
     }else if conn!=0{unsafe{pr_pg_close_physical(conn)};}
 }
+// Reset jobs are bounded by the same physical capacity as active and idle
+// handles. Each worker receives exclusive ownership, and only a successful
+// reset can publish an idle connection. No Zend pointer crosses the queue.
+fn reset_worker(p:&Pool){
+    loop{
+        let conn={
+            let mut s=p.state.lock().expect("PG reset state");
+            loop{
+                if let Some(conn)=s.reset_pending.pop_front(){
+                    s.reset_inflight+=1;break conn;
+                }
+                if STOP.load(Ordering::Acquire){return}
+                s=p.reset_ready.wait(s).expect("PG reset state");
+            }
+        };
+        let ok=unsafe{pr_pg_reset_physical(conn)}!=0;
+        let mut s=p.state.lock().expect("PG reset completion state");
+        if ok{s.idle.push((conn,Instant::now(),None));s.reset+=1}
+        else{s.total-=1;s.discarded+=1}
+        s.reset_inflight-=1;s.async_completed+=1;
+        p.ready.notify_one();
+    }
+}
+fn stop_resetters(){
+    STOP.store(true,Ordering::Release);
+    for p in all(){
+        // Take the condition's mutex before notifying; no lost wake race.
+        let _guard=p.state.lock().expect("PG reset shutdown state");
+        p.reset_ready.notify_all();
+    }
+    let mut threads=RESETTERS.lock().expect("PG resetters registry");
+    for worker in threads.drain(..){
+        if worker.join().is_err(){std::process::abort()}
+    }
+}
+fn start_resetters(pools:&[Arc<Pool>])->std::io::Result<()>{
+    let mut threads=RESETTERS.lock().map_err(|_|std::io::Error::other("PG resetters registry"))?;
+    if !threads.is_empty(){return Err(std::io::Error::other("PG resetters already started"))}
+    for (index,p) in pools.iter().enumerate(){
+        if !p.async_reset{continue}
+        for worker in 0..p.max.min(4){
+            let p=p.clone();
+            match thread::Builder::new().name(format!("tensekai-pg-reset-{}-{}",index+1,worker)).spawn(move||reset_worker(&p)){
+                Ok(t)=>threads.push(t),
+                Err(e)=>{
+                    drop(threads);stop_resetters();return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
 pub fn start_reaper()->std::io::Result<()>{
     let pools=all();if pools.is_empty(){return Ok(())}
     let indexed=phrunner::db_profiles::multi();
     let mut threads=REAPER.lock().map_err(|_|std::io::Error::other("PG reaper lock"))?;
     if !threads.is_empty(){return Err(std::io::Error::other("PG reaper already started"))}
     STOP.store(false,Ordering::Release);
+    start_resetters(&pools)?;
     for (index,p) in pools.into_iter().enumerate(){
         if !indexed&&p.keepalive.is_none(){continue}
         let result=thread::Builder::new().name(format!("saker-pg-idle-{}",index+1)).spawn(move||{
@@ -112,10 +174,27 @@ pub fn start_reaper()->std::io::Result<()>{
             STOP.store(true,Ordering::Release);
             for t in threads.iter(){t.thread().unpark();}
             for t in threads.drain(..){let _=t.join();}
+            stop_resetters();
             return Err(e)
         }}
     }
     Ok(())
+}
+// Return 3 only for temporary saturation. No reserved capacity belongs to
+// the caller on that path, so it may safely suspend and retry on its owner.
+#[no_mangle] pub unsafe extern "C" fn pr_pg_checkout_cooperative(id:usize,out:*mut usize)->i32{
+    if out.is_null()||!FIXED32_FAIL_FAST.load(Ordering::Acquire){return 0}
+    PG_COOP_ATTEMPTS.fetch_add(1,Ordering::Relaxed);
+    let Some(p)=pool(id)else{return 0};
+    let Ok(mut s)=p.state.lock()else{return 0};
+    expire(&p,&mut s);
+    if let Some((conn,_,_))=s.idle.pop(){s.active.insert(conn,false);*out=conn;return 2}
+    if s.total<p.max{s.total+=1;return 1}
+    PG_COOP_SATURATED.fetch_add(1,Ordering::Relaxed);
+    3
+}
+#[no_mangle] pub extern "C" fn pr_pg_note_saturated(id:usize){
+    if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){s.saturated+=1;}}
 }
 #[no_mangle] pub unsafe extern "C" fn pr_pg_checkout(id:usize,out:*mut usize)->i32{
     if out.is_null(){return 0}
@@ -160,6 +239,19 @@ pub fn start_reaper()->std::io::Result<()>{
         if let Ok(mut s)=p.state.lock(){if let Some(taint)=s.active.remove(&conn){let id=(i+1) as i32;return if taint{-id}else{id}}}
     }0
 }
+// Release removed the handle from active; its physical capacity is still
+// held. A false return means C retains ownership for the synchronous path.
+#[no_mangle] pub extern "C" fn pr_pg_enqueue_reset(id:usize,conn:usize)->i32{
+    if conn==0||STOP.load(Ordering::Acquire){return 0}
+    let Some(p)=pool(id)else{return 0};
+    if !p.async_reset{return 0}
+    let Ok(mut s)=p.state.lock()else{return 0};
+    if STOP.load(Ordering::Acquire){return 0}
+    if s.active.contains_key(&conn)||s.idle.iter().any(|x|x.0==conn)||s.reset_pending.contains(&conn)
+        ||s.reset_pending.len()+s.reset_inflight>=p.max{std::process::abort()}
+    s.reset_pending.push_back(conn);s.async_submitted+=1;
+    p.reset_ready.notify_one();1
+}
 #[no_mangle] pub extern "C" fn pr_pg_return(id:usize,conn:usize){
     if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){
         if conn==0{s.total-=1;s.discarded+=1}else{s.idle.push((conn,Instant::now(),None));s.reset+=1}
@@ -167,13 +259,16 @@ pub fn start_reaper()->std::io::Result<()>{
     }}
 }
 pub fn shutdown(){
+    eprintln!("POSTGRES_COOPERATIVE_ACQUIRE attempts={} capacity_ticks={}",PG_COOP_ATTEMPTS.load(Ordering::Relaxed),PG_COOP_SATURATED.load(Ordering::Relaxed));
     STOP.store(true,Ordering::Release);
     if let Ok(mut threads)=REAPER.lock(){for t in threads.iter(){t.thread().unpark();}for t in threads.drain(..){let _=t.join();}}
+    stop_resetters();
     for (i,p) in all().iter().enumerate(){if let Ok(mut s)=p.state.lock(){
         let idle=std::mem::take(&mut s.idle);
         for (conn,_,_) in idle{unsafe{pr_pg_close_physical(conn)};s.total-=1;}
         if phrunner::db_profiles::multi(){eprintln!("POSTGRES_LIBPQ_POOL_PROFILE index={}",i+1);}
-        eprintln!("POSTGRES_LIBPQ_POOL_STATS created={} reused={} reset={} discarded={} saturated={} drained={}",s.created,s.reused,s.reset,s.discarded,s.saturated,s.total==0&&s.active.is_empty());
+        eprintln!("POSTGRES_ASYNC_RESET submitted={} completed={}",s.async_submitted,s.async_completed);
+        eprintln!("POSTGRES_LIBPQ_POOL_STATS created={} reused={} reset={} discarded={} saturated={} drained={}",s.created,s.reused,s.reset,s.discarded,s.saturated,s.total==0&&s.active.is_empty()&&s.reset_pending.is_empty()&&s.reset_inflight==0&&s.async_submitted==s.async_completed);
         eprintln!("POSTGRES_LIBPQ_POOL_EXPIRED {}",s.expired);
         eprintln!("POSTGRES_LIBPQ_KEEPALIVE index={} ok={} failed={} reconnected={}",i+1,s.probe_ok,s.probe_failed,s.probe_reconnected);
     }}

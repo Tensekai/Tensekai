@@ -256,12 +256,12 @@ impl Profile{
 }
 fn mark(p:Option<&Meter>)->Option<Instant>{p.map(|_|Instant::now())}
 fn finish(p:Option<&Meter>,start:Option<Instant>){if let (Some(m),Some(t))=(p,start){m.add(t.elapsed())}}
-struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64}
+struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64,async_reset:bool,async_reset_submitted:AtomicU64,async_reset_completed:AtomicU64}
 impl Pool{
     fn new(settings:Arc<Settings>)->Self{Self::with_batch(settings,false)}
     fn with_batch(settings:Arc<Settings>,batch:bool)->Self{
         let batch_frames=batch.then(||maintenance_frames(&settings.db));
-        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into()}
+        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into()}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
         let mut idle=self.idle.lock().map_err(|_|invalid())?;
@@ -571,6 +571,7 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
+    let async_reset=std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}
@@ -580,7 +581,7 @@ pub fn start_native_from_env()->Result<()> {
     let mut pools=Vec::new();
     let mut keepalive_tasks=Vec::new();
     for (settings,ttl,keepalive) in configs{
-        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
+        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.async_reset=async_reset&&physical&&batch;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
         if !multi{runtime.block_on(async{
         let mut initial=Vec::new();
         for _ in 0..settings.max {
@@ -609,8 +610,16 @@ pub fn stop_native(){
         for task in &s.keepalive_tasks{task.abort();}
         s.runtime.block_on(async{for task in s.keepalive_tasks{let _=task.await;}});
         // Called only after all PHP workers and module shutdown complete.
+        // Pending native acquisitions may still be finishing an abort before
+        // they have taken a global permit; drain that task domain first.
+        let pending_drained=s.runtime.block_on(async{
+            timeout(Duration::from_secs(6),async{
+                while NATIVE_PENDING_ACTIVE.load(Ordering::Acquire)!=0{tokio::time::sleep(Duration::from_millis(1)).await;}
+            }).await.is_ok()
+        });
+        eprintln!("MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted={} finished={} active={} drained={}",NATIVE_PENDING_SUBMITTED.load(Ordering::Relaxed),NATIVE_PENDING_FINISHED.load(Ordering::Relaxed),NATIVE_PENDING_ACTIVE.load(Ordering::Acquire),pending_drained);
         // Wait for final acknowledged resets, then destroy all sockets.
-        let drained=matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(128)).await}),Ok(Ok(_)));
+        let drained=pending_drained&&matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(128)).await}),Ok(Ok(_)));
         for (i,(_,pool)) in s.pools.iter().enumerate(){
         if s.multi{println!("MYSQL_NATIVE_PROFILE index={} expired={}",i+1,pool.expired.load(Ordering::Relaxed));}
         println!("MYSQL_NATIVE_IDLE_DEAD index={} discarded={}",i+1,pool.idle_dead.load(Ordering::Relaxed));
@@ -621,6 +630,7 @@ pub fn stop_native(){
         println!("MYSQL_NATIVE_OWNER_RESETS count={}",pool.owner_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_ACQUISITION ready={} slow={} batch_resets={}",pool.ready_leases.load(Ordering::Relaxed),pool.slow_leases.load(Ordering::Relaxed),pool.batch_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_UNUSED_RETURNS count={}",pool.unused_returns.load(Ordering::Relaxed));
+        println!("MYSQL_NATIVE_ASYNC_RESET submitted={} completed={}",pool.async_reset_submitted.load(Ordering::Relaxed),pool.async_reset_completed.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_STATS created={} reused={} reset={} discarded={} drained={}",
             pool.created.load(Ordering::Relaxed),pool.reused.load(Ordering::Relaxed),
             pool.reset.load(Ordering::Relaxed),pool.discarded.load(Ordering::Relaxed),drained);
@@ -683,23 +693,98 @@ pub unsafe extern "C" fn pr_mysql_native_select(scheme:*const u8,n:usize,user:*c
         s.pools.iter().position(|(k,p)|k.as_slice()==scheme&&p.settings.user.as_slice()==u&&p.settings.db.as_slice()==d)
     }).ok().flatten().map_or(0,|i|i+1)
 }
+// A pending acquisition holds only native ownership. The worker publishes
+// a ready lease before closing its notification socket, including on failure.
+// Dropping a cancelled pending handle aborts the task and discards any
+// completed but unpublished physical lease (Lease::drop owns both permits).
+static NATIVE_PENDING_ACTIVE:AtomicU64=AtomicU64::new(0);
+static NATIVE_PENDING_SUBMITTED:AtomicU64=AtomicU64::new(0);
+static NATIVE_PENDING_FINISHED:AtomicU64=AtomicU64::new(0);
+struct PendingAcquireTaskGuard;
+impl Drop for PendingAcquireTaskGuard{
+    fn drop(&mut self){
+        NATIVE_PENDING_FINISHED.fetch_add(1,Ordering::Relaxed);
+        NATIVE_PENDING_ACTIVE.fetch_sub(1,Ordering::Release);
+    }
+}
+struct PendingNativeAcquire {
+    signal:std::os::unix::net::UnixStream,
+    result:Arc<Mutex<Option<(NativeStream,BackendMeta)>>>,
+    task:tokio::task::JoinHandle<()>,
+}
+impl Drop for PendingNativeAcquire {
+    fn drop(&mut self){self.task.abort();}
+}
+fn pending_native_acquire(pool:Arc<Pool>,rt:tokio::runtime::Handle,global:Arc<Semaphore>,
+    permit:Option<OwnedSemaphorePermit>,sampled:bool)->Result<Box<PendingNativeAcquire>>{
+    let (signal,peer)=std::os::unix::net::UnixStream::pair()?;
+    signal.set_nonblocking(true)?;
+    let result=Arc::new(Mutex::new(None));let output=result.clone();
+    let worker_rt=rt.clone();
+    NATIVE_PENDING_SUBMITTED.fetch_add(1,Ordering::Relaxed);
+    NATIVE_PENDING_ACTIVE.fetch_add(1,Ordering::Release);
+    let pending_guard=PendingAcquireTaskGuard;
+    let task=rt.spawn(async move{
+        let _pending_guard=pending_guard;
+        let profile=if sampled{Some(&pool.profile)}else{None};
+        let acquired=timeout(Duration::from_secs(5),async{
+            let permit=match permit{Some(p)=>p,None=>global.acquire_owned().await.map_err(|_|invalid())?};
+            let (slot,back)=pool.acquire_slow(profile).await?;
+            Ok::<_,io::Error>((permit,slot,back))
+        }).await;
+        if let Ok(Ok((permit,slot,back)))=acquired{
+            let meta=back.meta;
+            pool.slow_leases.fetch_add(1,Ordering::Relaxed);
+            pool.direct_auth.fetch_add(1,Ordering::Relaxed);
+            pool.physical_leases.fetch_add(1,Ordering::Relaxed);
+            let sample_pool=sampled.then(||pool.clone());
+            let lease=direct::Lease::new(back,pool,slot,permit,sampled);
+            let stream=NativeStream{io:NativeIo::Physical(lease),runtime:worker_rt,failed:false,profile:sample_pool};
+            if let Ok(mut out)=output.lock(){*out=Some((stream,meta));}
+        }
+        // Socket HUP is the completion notification; no application bytes.
+        drop(peer);
+    });
+    Ok(Box::new(PendingNativeAcquire{signal,result,task}))
+}
+#[no_mangle]
+pub unsafe extern "C" fn pr_mysql_native_acquire_fd(pending:*mut std::ffi::c_void)->i32{
+    if pending.is_null(){return -1}
+    unsafe{&*pending.cast::<PendingNativeAcquire>()}.signal.as_raw_fd()
+}
+#[no_mangle]
+pub unsafe extern "C" fn pr_mysql_native_acquire_finish(pending:*mut std::ffi::c_void,
+    meta:*mut BackendMeta)->*mut std::ffi::c_void{
+    if pending.is_null()||meta.is_null(){return std::ptr::null_mut()}
+    let pending=unsafe{Box::from_raw(pending.cast::<PendingNativeAcquire>())};
+    let output=pending.result.lock().ok().and_then(|mut out|out.take());
+    if let Some((stream,backend))=output{
+        unsafe{*meta=backend};
+        return Box::into_raw(Box::new(stream)).cast()
+    }
+    std::ptr::null_mut()
+}
+#[no_mangle]
+pub unsafe extern "C" fn pr_mysql_native_acquire_cancel(pending:*mut std::ffi::c_void){
+    if !pending.is_null(){drop(unsafe{Box::from_raw(pending.cast::<PendingNativeAcquire>())});}
+}
 #[no_mangle]
 pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
     profile_id:usize,user:*const u8,user_len:usize,password:*const u8,password_len:usize,
     db:*const u8,db_len:usize,meta:*mut BackendMeta,error:*mut i32,
+    cooperative:i32,pending:*mut *mut std::ffi::c_void,
 )->*mut std::ffi::c_void{
-    if error.is_null()||meta.is_null(){return std::ptr::null_mut()}
-    unsafe{*error=2002};
+    if error.is_null()||meta.is_null()||pending.is_null(){return std::ptr::null_mut()}
+    unsafe{*error=2002;*pending=std::ptr::null_mut()};
     if user.is_null()||password.is_null()||(db.is_null()&&db_len!=0)||user_len>64||password_len>1024||db_len>64{
         unsafe{*error=1045};return std::ptr::null_mut()
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
-        let (pool,rt,permit,id,physical,mysqli_scoped)={
+        let (pool,rt,global,id,physical,mysqli_scoped)={
             let guard=NATIVE.lock().ok()?;
             let s=guard.as_ref()?;
             if !s.direct_handshake{return None}
-            let permit=s.admission.clone().try_acquire_owned().ok()?;
-            (s.pools.get(profile_id.checked_sub(1)?)?.1.clone(),s.runtime.handle().clone(),permit,s.ids.fetch_add(1,Ordering::Relaxed),s.physical,s.mysqli_scoped)
+            (s.pools.get(profile_id.checked_sub(1)?)?.1.clone(),s.runtime.handle().clone(),s.admission.clone(),s.ids.fetch_add(1,Ordering::Relaxed),s.physical,s.mysqli_scoped)
         };
         let sampled=pool.profile.enabled&&id%256==0;
         let start=if sampled{Some(Instant::now())}else{None};
@@ -714,6 +799,16 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
         finish(if sampled{Some(&pool.profile.phases[0])}else{None},start);
         let start=if sampled{Some(Instant::now())}else{None};
         let profile=if sampled{Some(&pool.profile)}else{None};
+        let cooperative=cooperative==1&&physical&&FIXED32_FAIL_FAST.load(Ordering::Acquire);
+        let permit=match global.clone().try_acquire_owned(){
+            Ok(permit)=>permit,
+            Err(tokio::sync::TryAcquireError::NoPermits) if cooperative=>{
+                let acquired=pending_native_acquire(pool.clone(),rt.clone(),global.clone(),None,sampled).ok()?;
+                unsafe{*pending=Box::into_raw(acquired).cast()};
+                return None
+            },
+            Err(_)=>return None,
+        };
         let (slot,mut back)=match pool.try_ready().ok()?{
             Some(lease)=>{
                 pool.ready_leases.fetch_add(1,Ordering::Relaxed);
@@ -721,6 +816,11 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
                 lease
             },
             None=>{
+                if cooperative{
+                    let acquired=pending_native_acquire(pool.clone(),rt.clone(),global.clone(),Some(permit),sampled).ok()?;
+                    unsafe{*pending=Box::into_raw(acquired).cast()};
+                    return None
+                }
                 let lease=if FIXED32_FAIL_FAST.load(Ordering::Acquire){
                     // Claim capacity atomically, then recheck idle. If no
                     // permit is available, return immediately; only a new

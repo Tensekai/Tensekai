@@ -25,7 +25,10 @@ typedef struct {
 extern int pr_mysql_native_direct_enabled(void);
 extern int pr_mysql_native_mysqli_scoped(void);
 extern size_t pr_mysql_native_select(const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t);
-extern void *pr_mysql_native_open_authenticated(size_t,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t,pr_backend_meta *,int *);
+extern void *pr_mysql_native_open_authenticated(size_t,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t,pr_backend_meta *,int *,int,void **);
+extern int pr_mysql_native_acquire_fd(void *);
+extern void *pr_mysql_native_acquire_finish(void *,pr_backend_meta *);
+extern void pr_mysql_native_acquire_cancel(void *);
 /* Unlike VIO, mysqlnd_conn_data_set_methods retains the pointer, not a
    copy. Both tables must outlive all mysqlnd objects and PHP workers. */
 static MYSQLND_CLASS_METHODS_TYPE(mysqlnd_conn_data) *original_conn;
@@ -219,11 +222,17 @@ static enum_func_status native_handshake(MYSQLND_CONN_DATA *conn,
         SET_CLIENT_ERROR(conn->error_info,CR_CONNECTION_ERROR,UNKNOWN_SQLSTATE,"Unsupported native MySQL handshake options");
         return FAIL;
     }
-    pr_backend_meta meta={0};int err=2002;
+    pr_backend_meta meta={0};int err=2002;void *pending=NULL;
+    const int cooperative=pr_isekai_cooperative_acquire();
     void *h=pr_mysql_native_open_authenticated(profile,
         (const uint8_t *)username->s,username->l,
         (const uint8_t *)password->s,password->l,
-        (const uint8_t *)database->s,database->l,&meta,&err);
+        (const uint8_t *)database->s,database->l,&meta,&err,cooperative,&pending);
+    if(pending){
+        if(pr_isekai_wait_fd(pr_mysql_native_acquire_fd(pending),5000,PR_WAIT_READ)==1){
+            h=pr_mysql_native_acquire_finish(pending,&meta);
+        }else{pr_mysql_native_acquire_cancel(pending);}
+    }
     if(!h){
         if(err==1045){SET_CLIENT_ERROR(conn->error_info,1045,"28000","Access denied");}
         else{SET_CLIENT_ERROR(conn->error_info,CR_CONNECTION_ERROR,UNKNOWN_SQLSTATE,"Native MySQL lease unavailable");}

@@ -463,3 +463,140 @@ part=part.replace(old,'if (!tensei_split_quarantine(heap,ptr) && size > ZEND_MM_
 s=s[:a]+part+s[b:]
 p.write_text(s)
 
+
+# SQL scheduler experiment: retain only an anonymous native stack mapping
+# per owner/world. The PHP Fiber, VM stack, fcontext and stack descriptor
+# are still constructed/destroyed normally. Reclaim only after Zend's
+# ordinary off-stack destroy; discard every usable page before reuse and
+# retain PROT_NONE guard pages. No Zend pointer remains in the cache.
+p=root/'Zend/zend_fibers.c';s=p.read_text()
+marker='static zend_fiber_stack *zend_fiber_stack_allocate(size_t size)'
+assert s.count(marker)==1
+s=s.replace(marker,r'''
+#if defined(__linux__) && defined(ZTS) && !defined(__SANITIZE_ADDRESS__) && !BOOST_CONTEXT_SHADOW_STACK
+#define ISEKAI_STACK_CACHE 1
+/* Bound by the qualified scheduler's maximum width.  No allocation,
+ * cached data, or request metadata is shared between worlds/threads. */
+typedef struct {
+    void *base;
+    size_t size;
+    bool active;
+} isekai_fiber_raw_stack;
+ZEND_TLS isekai_fiber_raw_stack isekai_fiber_stacks[4];
+ZEND_TLS zend_fiber_context *isekai_fiber_expected;
+ZEND_TLS unsigned isekai_fiber_expected_slot;
+ZEND_TLS uint64_t isekai_fiber_stack_hits;
+ZEND_API int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *expected)
+{
+    if(slot>=4||!expected||isekai_fiber_expected||isekai_fiber_stacks[slot].active)return 0;
+    isekai_fiber_expected_slot=slot;isekai_fiber_expected=expected;
+    return 1;
+}
+ZEND_API int isekai_fiber_stack_disarm(void)
+{
+    /* A mismatched/nested Fiber must never consume the arm. */
+    if(isekai_fiber_expected){isekai_fiber_expected=NULL;return 0;}
+    return 1;
+}
+ZEND_API int isekai_fiber_stack_idle(unsigned slot)
+{
+    return slot<4&&!isekai_fiber_expected&&!isekai_fiber_stacks[slot].active;
+}
+ZEND_API int isekai_fiber_stack_drain(uint64_t *hits)
+{
+    if(isekai_fiber_expected)return 0;
+    for(unsigned i=0;i<4;i++){
+        isekai_fiber_raw_stack *e=&isekai_fiber_stacks[i];
+        if(e->active)return 0;
+        if(e->base&&munmap(e->base,e->size)!=0)return 0;
+        e->base=NULL;e->size=0;
+    }
+    *hits=isekai_fiber_stack_hits;isekai_fiber_stack_hits=0;
+    return 1;
+}
+#else
+ZEND_API int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *expected){(void)slot;(void)expected;return 0;}
+ZEND_API int isekai_fiber_stack_disarm(void){return 0;}
+ZEND_API int isekai_fiber_stack_idle(unsigned slot){(void)slot;return 0;}
+ZEND_API int isekai_fiber_stack_drain(uint64_t *hits){(void)hits;return 0;}
+#endif
+
+static zend_fiber_stack *zend_fiber_stack_allocate(size_t size,int isekai_slot)''')
+a=s.index('static zend_fiber_stack *zend_fiber_stack_allocate(size_t size,int isekai_slot)')
+b=s.index('static void zend_fiber_stack_free',a)
+part=s[a:b]
+old='\tpointer = mmap(NULL, alloc_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);'
+assert part.count(old)==1
+part=part.replace(old,r'''
+#ifdef ISEKAI_STACK_CACHE
+    isekai_fiber_raw_stack *cache=isekai_slot>=0?&isekai_fiber_stacks[isekai_slot]:NULL;
+    pointer=NULL;
+    if(cache&&cache->base){
+        ZEND_ASSERT(!cache->active);
+        if(cache->size==alloc_size){
+            pointer=cache->base;
+            isekai_fiber_stack_hits++;
+        }else{
+            if(munmap(cache->base,cache->size)!=0)abort();
+            cache->base=NULL;cache->size=0;
+        }
+    }
+    if(!pointer){
+#endif
+'''+old)
+old='\t\tmunmap(pointer, alloc_size);\n\t\treturn NULL;\n\t}\n# endif\n#endif'
+assert part.count(old)==1
+part=part.replace(old,r'''		munmap(pointer, alloc_size);
+		return NULL;
+	}
+# endif
+#ifdef ISEKAI_STACK_CACHE
+    } /* fresh mapping (stock guard/name/THP setup) */
+    if(cache){
+        cache->base=pointer;cache->size=alloc_size;cache->active=true;
+    }
+#endif
+#endif''')
+s=s[:a]+part+s[b:]
+a=s.index('static void zend_fiber_stack_free');b=s.index('#ifdef ZEND_CHECK_STACK_LIMIT',a)
+part=s[a:b]
+old='\n#ifdef ZEND_WIN32\n\tVirtualFree(pointer, 0, MEM_RELEASE);'
+assert part.count(old)==1
+part=part.replace(old,r'''
+#ifdef ISEKAI_STACK_CACHE
+    for(unsigned i=0;i<4;i++){
+        isekai_fiber_raw_stack *cache=&isekai_fiber_stacks[i];
+        if(cache->active&&cache->base==pointer){
+            if(cache->size!=stack->size+ZEND_FIBER_GUARD_PAGES*page_size)abort();
+            uintptr_t here=(uintptr_t)&cache,base=(uintptr_t)cache->base;
+            if(here>=base&&here-base<cache->size)abort();
+            /* At this point Zend is executing on a different stack and
+             * all PHP/VM cleanup has already been performed. Guard pages
+             * were never made writable. DONTNEED restores zero-fill on
+             * this private anonymous mapping, not merely a length reset. */
+            cache->active=false;
+            if(madvise(stack->pointer,stack->size,MADV_DONTNEED)==0){
+                efree(stack);
+                return;
+            }
+            /* A failed erase means no reuse; unmap before dropping ownership. */
+            if(munmap(cache->base,cache->size)!=0)abort();
+            cache->base=NULL;cache->size=0;
+            efree(stack);
+            return;
+        }
+    }
+#endif
+'''+old)
+s=s[:a]+part+s[b:]
+old='\tcontext->stack = zend_fiber_stack_allocate(stack_size);'
+assert s.count(old)==1
+s=s.replace(old,r'''    int isekai_slot=-1;
+#ifdef ISEKAI_STACK_CACHE
+    if(context==isekai_fiber_expected){
+        isekai_slot=(int)isekai_fiber_expected_slot;
+        isekai_fiber_expected=NULL;
+    }
+#endif
+	context->stack = zend_fiber_stack_allocate(stack_size,isekai_slot);''')
+p.write_text(s)

@@ -15,8 +15,9 @@
 #include <poll.h>
 #include <time.h>
 #include <errno.h>
+#include "isekai_wait.h"
 
-static int enabled,phase_enabled;
+static int enabled,phase_enabled,async_reset_candidate;
 static atomic_ullong pg_reset_wall,pg_reset_cpu,pg_reset_count;
 static uint64_t phase_clock(clockid_t clock){
     struct timespec ts;
@@ -43,20 +44,27 @@ __attribute__((constructor)) static void init_trace(void) {
     flag=getenv("SAKER_ISEKAI_PHASE_PROFILE");
     phase_enabled=flag&&strcmp(flag,"1")==0;
     if(phase_enabled) atexit(phase_summary);
+    flag=getenv("TENSEKAI_CI_ASYNC_SQL_RESET");
+    const char *ci=getenv("GITHUB_ACTIONS");
+    async_reset_candidate=flag&&!strcmp(flag,"1")&&ci&&!strcmp(ci,"true")&&PQisthreadsafe();
 }
 #define COUNT(x) do { if(enabled) atomic_fetch_add_explicit(&(x),1,memory_order_relaxed); } while(0)
 
 PGconn *__real_PQconnectdb(const char *);
+PGconn *__real_PQconnectStart(const char *);
 PGconn *__real_PQconnectStartParams(const char *const *,const char *const *,int);
 void __real_PQfinish(PGconn *);
 PQnoticeProcessor __real_PQsetNoticeProcessor(PGconn *,PQnoticeProcessor,void *);
 extern int pr_pg_configure(size_t,size_t,size_t);
 extern int pr_pg_checkout(size_t,uintptr_t *);
+extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
+extern void pr_pg_note_saturated(size_t);
 extern void pr_pg_new_done(size_t,uintptr_t);
 extern void pr_pg_reused(size_t);
 extern void pr_pg_taint(uintptr_t);
 extern int pr_pg_begin_release(uintptr_t);
 extern void pr_pg_return(size_t,uintptr_t);
+extern int pr_pg_enqueue_reset(size_t,uintptr_t);
 void pr_pg_close_physical(uintptr_t conn){__real_PQfinish((PGconn *)conn);}
 
 static int probe_tracking;
@@ -305,17 +313,51 @@ uintptr_t pr_pg_reconnect_idle(size_t id,uint64_t timeout_ms){
 fail:
     __real_PQfinish(conn);return 0;
 }
+/* The physical connect is also an owner-local operation. Its stock libpq
+ * state machine determines read/write interest, and timeout/cancel destroys
+ * the unfinished session before releasing the reserved capacity. */
+static PGconn *cooperative_connect(const char *info,int64_t deadline){
+    PGconn *conn=__real_PQconnectStart(info);
+    if(!conn)return NULL;
+    PostgresPollingStatusType state=PGRES_POLLING_WRITING;
+    for(;;){
+        if(state==PGRES_POLLING_OK){
+            if(!PQsetnonblocking(conn,0))return conn;
+            break;
+        }
+        if(state==PGRES_POLLING_FAILED)return conn;
+        int64_t now=monotonic_ms();
+        if(now<0||now>=deadline)break;
+        if(state==PGRES_POLLING_READING||state==PGRES_POLLING_WRITING){
+            int interest=state==PGRES_POLLING_READING?PR_WAIT_READ:PR_WAIT_WRITE;
+            if(pr_isekai_wait_fd(PQsocket(conn),(uint64_t)(deadline-now),interest)!=1)break;
+        }
+        state=PQconnectPoll(conn);
+    }
+    __real_PQfinish(conn);
+    /* A deliberately invalid option returns a normal libpq error handle
+     * without a network attempt, preserving PDO's synchronous error API. */
+    return __real_PQconnectdb("phrunner_pool_connect_cancelled=1");
+}
 PGconn *__wrap_PQconnectdb(const char *info) {
     COUNT(sync_calls);
     int selected=matches_pool(info);
     if(!selected)return __real_PQconnectdb(info);
     if(selected<0)return __real_PQconnectdb("phrunner_pool_invalid_credentials=1");
     size_t id=(size_t)selected;
+    int cooperative=pr_isekai_cooperative_acquire();
+    int64_t deadline=monotonic_ms()+3000;
     for(int attempts=0;attempts<257;attempts++){
-        uintptr_t ptr=0;int kind=pr_pg_checkout(id,&ptr);
+        uintptr_t ptr=0;int kind=cooperative?pr_pg_checkout_cooperative(id,&ptr):pr_pg_checkout(id,&ptr);
+        while(kind==3){
+            if(monotonic_ms()>=deadline||pr_isekai_wait_capacity_tick()!=1){
+                pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");
+            }
+            kind=pr_pg_checkout_cooperative(id,&ptr);
+        }
         if(!kind)return __real_PQconnectdb("phrunner_pool_saturated=1");
         if(kind==1){
-            PGconn *conn=__real_PQconnectdb(info);
+            PGconn *conn=cooperative?cooperative_connect(info,deadline):__real_PQconnectdb(info);
             if(!conn||PQstatus(conn)!=CONNECTION_OK){pr_pg_new_done(id,0);return conn;}
             // Never retain a session authenticated through trust or another method
             // that did not actually verify the configured password.
@@ -351,6 +393,23 @@ PGconn *__real_PQconnectStartParams(const char *const *,const char *const *,int)
 PGconn *__wrap_PQconnectStartParams(const char *const *keys,const char *const *values,int expand) {
     COUNT(start_params_calls); return __real_PQconnectStartParams(keys,values,expand);
 }
+// Called exclusively by the releasing owner or a native reset worker.
+// On error close before releasing capacity. Successful return proves the
+// same ACK, baseline and socket-health checks as the synchronous path.
+int pr_pg_reset_physical(uintptr_t ptr){
+    PGconn *conn=(PGconn *)ptr;
+    uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
+    uint64_t cpu=phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
+    int clean=reset_session(conn);
+    if(phase_enabled){
+        uint64_t wall_end=phase_clock(CLOCK_MONOTONIC),cpu_end=phase_clock(CLOCK_THREAD_CPUTIME_ID);
+        if(wall&&wall_end>=wall)atomic_fetch_add_explicit(&pg_reset_wall,wall_end-wall,memory_order_relaxed);
+        if(cpu&&cpu_end>=cpu)atomic_fetch_add_explicit(&pg_reset_cpu,cpu_end-cpu,memory_order_relaxed);
+        atomic_fetch_add_explicit(&pg_reset_count,1,memory_order_relaxed);
+    }
+    if(!clean)__real_PQfinish(conn);
+    return clean;
+}
 void __real_PQfinish(PGconn *);
 void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
@@ -359,16 +418,15 @@ void __wrap_PQfinish(PGconn *conn) {
     probe_pg_released(conn);
     size_t id=(size_t)(owned<0?-owned:owned);
     if(owned>0){
-        uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
-        uint64_t cpu=phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
-        int clean=reset_session(conn);
-        if(phase_enabled){
-            uint64_t wall_end=phase_clock(CLOCK_MONOTONIC),cpu_end=phase_clock(CLOCK_THREAD_CPUTIME_ID);
-            if(wall&&wall_end>=wall)atomic_fetch_add_explicit(&pg_reset_wall,wall_end-wall,memory_order_relaxed);
-            if(cpu&&cpu_end>=cpu)atomic_fetch_add_explicit(&pg_reset_cpu,cpu_end-cpu,memory_order_relaxed);
-            atomic_fetch_add_explicit(&pg_reset_count,1,memory_order_relaxed);
+        // Remove any PHP-owned notice processor/reference on the calling
+        // thread before transferring to a native-only worker. Nondefault
+        // notice receivers and tracing already taint the handle.
+        if(async_reset_candidate){
+            __real_PQsetNoticeProcessor(conn,quiet_notice,NULL);
+            if(pr_pg_enqueue_reset(id,(uintptr_t)conn))return;
         }
-        if(clean){pr_pg_return(id,(uintptr_t)conn);return;}
+        int clean=pr_pg_reset_physical((uintptr_t)conn);
+        pr_pg_return(id,clean?(uintptr_t)conn:0);return;
     }
     __real_PQfinish(conn);pr_pg_return(id,0);
 }

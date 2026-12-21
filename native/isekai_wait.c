@@ -5,6 +5,8 @@
 #include <poll.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/timerfd.h>
+#include <unistd.h>
 /* Only the scheduler owner may publish a single wait descriptor. The
  * descriptor belongs to the suspended request; Rust duplicates it into
  * the broker before any other world is selected. */
@@ -55,4 +57,27 @@ int pr_isekai_wait_fd(int fd,uint64_t timeout_ms,int interest){
     int ok=Z_TYPE(resumed)==IS_TRUE && !EG(exception);
     if(!Z_ISUNDEF(resumed))zval_ptr_dtor(&resumed);
     return ok?1:-1;
+}
+
+/* Opt-in experiment; never suspend a normal Classic or nested PHP Fiber. */
+int pr_isekai_cooperative_acquire(void){
+    static _Thread_local int enabled=-1;
+    if(enabled<0){
+        const char *ci=getenv("GITHUB_ACTIONS"),*mode=getenv("TENSEKAI_CI_COOPERATIVE_ACQUIRE");
+        enabled=ci&&!strcmp(ci,"true")&&mode&&!strcmp(mode,"1");
+    }
+    return enabled&&pr_isekai_wait_active();
+}
+/* PG capacity is currently a mutex/condvar with no pollable notification.
+ * The bounded timer is only used while saturated: no busy spin or holding a
+ * PG lease during suspension. The caller owns the absolute deadline. */
+int pr_isekai_wait_capacity_tick(void){
+    if(!pr_isekai_cooperative_acquire())return 0;
+    int fd=timerfd_create(CLOCK_MONOTONIC,TFD_CLOEXEC|TFD_NONBLOCK);
+    if(fd<0)return -1;
+    struct itimerspec interval={0};
+    interval.it_value.tv_nsec=100000;
+    int result=timerfd_settime(fd,0,&interval,NULL)==0?pr_isekai_wait_fd(fd,100,PR_WAIT_READ):-1;
+    close(fd);
+    return result;
 }

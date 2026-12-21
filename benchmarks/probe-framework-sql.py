@@ -16,7 +16,17 @@ for k in list(base):
     if k.startswith(('TENSEI_','TENSEKAI_','PHRUNNER_','SAKER_COMPARE_','OCTANE_','CAIRO_')):base.pop(k)
 base.update(SAKER_FIXTURE_LOCAL_APP='0',SAKER_SYMFONY_LOCAL='0',SAKER_COMPARE_OCTANE='0',SAKER_COMPARE_CAIRO='0',SAKER_COMPARE_SYMFONY_RUNTIME='0',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
 cpus=sorted(os.sched_getaffinity(0)); assert len(cpus)>=4
-service=','.join(map(str,cpus[:4])); loadcpu=','.join(map(str,cpus[4:8] or cpus[:4]))
+latency_us=int(os.environ.get('SQL_DELAY_US','0'))
+assert latency_us in (0,100,1000,5000,10000)
+dedicated=os.environ.get('SQL_DEDICATED_CPUS')=='1'
+if dedicated:
+    # Four-core runners: two service CPUs (four owners unchanged), one load,
+    # one DB. On larger runners retain four service CPUs.
+    nsvc=min(4,len(cpus)-2)
+    service=','.join(map(str,cpus[:nsvc]));loadcpu=str(cpus[nsvc]);dbcpu=','.join(map(str,cpus[nsvc+1:]))
+    sp.run(['docker','update','--cpuset-cpus='+dbcpu,'saker-fixture-db'],check=True)
+else:
+    service=','.join(map(str,cpus[:4]));loadcpu=','.join(map(str,cpus[4:8] or cpus[:4]));dbcpu=None
 port=18080; name='tensekai-sql-reference'
 print('SQL_AFFINITY',service,loadcpu,'shared',bool(set(service.split(','))&set(loadcpu.split(','))),flush=True)
 compact=lambda row:json.dumps(row,separators=(',',':'))
@@ -101,9 +111,10 @@ def launch(arm,folder,profile=False):
     e=base.copy();proc=None;stream=None
     docker=arm.startswith('franken') or arm=='nginx-fpm'
     product=arm.startswith('tensekai-worker')
-    adaptive=arm.endswith('-adaptive')
-    unused=arm.endswith('-unused')
-    arm_base=arm.removesuffix('-adaptive').removesuffix('-unused')
+    variant=next((v for v in ('combined','buffers','stack','reset','acquire','adaptive','unused') if arm.endswith('-'+v)),None)
+    adaptive=variant in ('adaptive','combined','buffers','stack','reset','acquire')
+    unused=variant=='unused'
+    arm_base=arm.removesuffix('-'+variant) if variant else arm
     historic=arm_base.endswith('-historic')
     backend_arm=arm_base.removesuffix('-historic')
     sched=backend_arm in ('tensekai-worker-scheduler4x4','tensekai-worker-local4x4')
@@ -123,6 +134,10 @@ def launch(arm,folder,profile=False):
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if backend_arm.endswith('local4x4') else 'tokio')
                 if historic:e['TENSEKAI_PROBE_HISTORIC_SCHEDULER']='1'
                 if adaptive:e['TENSEKAI_CI_ADAPTIVE_READY']='1'
+                if variant in ('combined','buffers'):e['TENSEKAI_CI_REUSE_FRAMES']='1'
+                if variant in ('combined','stack'):e['TENSEKAI_CI_REUSE_FIBER_STACK']='1'
+                if variant in ('combined','reset'):e['TENSEKAI_CI_ASYNC_SQL_RESET']='1'
+                if variant in ('combined','acquire'):e['TENSEKAI_CI_COOPERATIVE_ACQUIRE']='1'
                 if profile:e['SAKER_ISEKAI_PHASE_PROFILE']='1'
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if product or arm=='tensekai-classic':
@@ -194,6 +209,16 @@ def launch(arm,folder,profile=False):
             assert output.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==workers,(arm,output[-8000:])
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',output),(arm,'no native pool proof')
+            if variant in ('combined','reset'):
+                marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
+                m=re.search(marker+r' submitted=(\d+) completed=(\d+)',output)
+                assert m and int(m[1])>0 and m[1]==m[2],(arm,'async reset missing/incomplete',output[-8000:])
+            if variant in ('combined','buffers'):
+                reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',output)
+                assert len(reuse)==workers and all(int(n)>0 and int(w)==4 for _,w,n in reuse),(arm,reuse)
+            if variant in ('combined','stack'):
+                hits=re.findall(r'TENSEKAI_PROBE_STACK_REUSE owner=(\d+) slots=(\d+) hits=(\d+)',output)
+                assert len(hits)==workers and all(int(n)>0 and int(w)==4 for _,w,n in hits),(arm,hits)
             if sched:
                 drains=re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=4 admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+) peak=(\d+)',output)
                 assert len(drains)==workers,(arm,'missing drain records',drains)
@@ -215,10 +240,12 @@ def measure(method,path,expect,c,seconds):
     assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
     n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
-arms=['tensekai-worker-serial4','tensekai-worker-scheduler4x4','tensekai-worker-local4x4','franken-worker']
-arms += [arm+'-historic' for arm in arms if arm.startswith('tensekai-worker')]
-arms+=['tensekai-worker-local4x4-historic-adaptive']
-if driver=='mysql':arms+=['tensekai-worker-serial4-historic-unused']
+arms=['tensekai-worker-serial4-historic','tensekai-worker-local4x4-historic-adaptive',
+      'tensekai-worker-local4x4-historic-combined','franken-worker']
+# Isolate individual changes in the zero-delay job, and exercise the combined
+# candidate across the full latency sweep. Every comparison stays within a job.
+if latency_us==0:
+    arms+=['tensekai-worker-local4x4-historic-'+v for v in ('buffers','stack','reset','acquire')]
 if framework=='laravel':arms+=['cairo-world']
 
 rows=[];failures={}
@@ -272,7 +299,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, K128, identical settings and SQL pool. Historic arms use the original sampled full verification policy; other arms verify every restore. Compare matching reset policies across readiness backends. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
+report=dict(framework=framework,driver=driver,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Zero-delay jobs include individual optimization arms. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

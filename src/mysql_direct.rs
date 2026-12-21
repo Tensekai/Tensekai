@@ -294,7 +294,7 @@ impl Lease{
         }
         // Compare owner-thread acknowledged reset with detached reset.
         // Keep the same timeout, commands, exclusive capacity and discard policy.
-        if pool.sync_reset{
+        if pool.sync_reset&&!pool.async_reset{
             // Sample only the existing diagnostic stream, never the standard profile.
             let cpu_time=||{
                 let mut ts=libc::timespec{tv_sec:0,tv_nsec:0};
@@ -330,9 +330,14 @@ impl Lease{
             drop(admission);
             return
         }
+        // The maintenance task owns only the detached native socket,
+        // never a Zend pointer. Keep both permits until reset completes.
+        // The existing shutdown drain waits for every admission permit.
+        if pool.async_reset{pool.async_reset_submitted.fetch_add(1,Ordering::Relaxed);}
         rt.spawn(async move{
             let _admission=admission;
             pool.recycle(back,if sampled{Some(&pool.profile)}else{None}).await;
+            if pool.async_reset{pool.async_reset_completed.fetch_add(1,Ordering::Relaxed);}
             drop(slot);
         });
     }

@@ -6,6 +6,10 @@
 extern void pr_pg_probe_scope(unsigned scope);
 extern void pr_mysqlnd_probe_scope(unsigned scope);
 extern void pr_mysql_wait_scope(zend_fiber *owner);
+extern int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *context);
+extern int isekai_fiber_stack_disarm(void);
+extern int isekai_fiber_stack_idle(unsigned slot);
+extern int isekai_fiber_stack_drain(uint64_t *hits);
 static void sched_db_scope(unsigned scope){
     pr_pg_probe_scope(scope);
     pr_mysqlnd_probe_scope(scope);
@@ -19,6 +23,7 @@ enum { PROBE_SCHED_CAP=4 };
 typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
+static _Thread_local int sched_reuse_stacks;
 
 int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
@@ -27,6 +32,8 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(tracked_reset&&(tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
           !phase_enabled&&!mm_census&&!mm_split&&!f0_profile&&!epoch_detail&&
           !literal_plan_len,"scheduler requires fully checked neutral K128");
+    const char *ci=getenv("GITHUB_ACTIONS"),*stack_mode=getenv("TENSEKAI_CI_REUSE_FIBER_STACK");
+    sched_reuse_stacks=ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1");
     sched_width=width;
     for(unsigned i=0;i<width;i++){
         ZVAL_UNDEF(&sched_slots[i].fiber);
@@ -97,6 +104,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     if(!discard_reply)sched_marshal(&f->result,s->out);
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
+    if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
     s->out=NULL;s->live=0;
     restore_world(id);
     ++http_requests;
@@ -124,7 +132,10 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zend_function *start=zend_hash_str_find_ptr(&zend_ce_fiber->function_table,"start",5);
         CHECK(start,"Fiber start method");
         sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
+        if(sched_reuse_stacks)
+            CHECK(isekai_fiber_stack_arm(id,&((zend_fiber *)Z_OBJ(s->fiber))->context),"scheduler native stack arm");
         zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
+        if(sched_reuse_stacks)CHECK(isekai_fiber_stack_disarm(),"scheduler native stack arm consumed");
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
@@ -155,6 +166,11 @@ void tensei_scheduler_owner_end(void){
                 owner_rank,i,(unsigned long long)worlds[i].restore_seq,(unsigned long long)(worlds[i].restore_seq/epoch_k));
     }
     sched_db_scope(0);
+    if(sched_reuse_stacks){
+        uint64_t hits=0;
+        CHECK(isekai_fiber_stack_drain(&hits),"scheduler stack mappings drained");
+        fprintf(stderr,"TENSEKAI_PROBE_STACK_REUSE owner=%u slots=%u hits=%llu\n",owner_rank,sched_width,(unsigned long long)hits);
+    }
     destroy_worlds_range(sched_width,1);
     sched_width=0;
     tensei_owner_end();
