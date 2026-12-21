@@ -10,13 +10,15 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
     $result=['boot'=>$GLOBALS['scheduler_boot'],'previous'=>$previous];
     if(in_array($path,['/slow','/cancel','/db','/short'],true)){
         try{
-            $db=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai;sslmode=disable;client_encoding=UTF8',
-                'tensekai','tensekai-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false,PDO::ATTR_TIMEOUT=>3]);
-            $result['marker']=$db->query("SELECT NULLIF(current_setting('tensekai.marker',true),'')")->fetchColumn();
+            $mysql=getenv('PROBE_SCHEDULER_DB')==='mysql';
+            $dsn=$mysql?'mysql:host=127.0.0.1;port=13306;dbname=tensekai;charset=utf8mb4':'pgsql:host=127.0.0.1;port=15432;dbname=tensekai;sslmode=disable;client_encoding=UTF8';
+            $db=new PDO($dsn,'tensekai','tensekai-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false,PDO::ATTR_TIMEOUT=>3]);
+            $result['marker']=$db->query($mysql?'SELECT @tensekai_marker':"SELECT NULLIF(current_setting('tensekai.marker',true),'')")->fetchColumn();
             if($path==='/cancel'||$path==='/slow'||$path==='/short'){
-                $db->exec("SET tensekai.marker='dirty'");
+                $db->exec($mysql?"SET @tensekai_marker='dirty'":"SET tensekai.marker='dirty'");
+                if($path!=='/short')error_log("PROBE_SCHEDULER_FIXTURE_DIRTY $path");
                 $sleep=match($path){'/cancel'=>5,'/short'=>0.04,default=>1.5};
-                $db->query("SELECT pg_sleep($sleep)")->fetchColumn();
+                $db->query($mysql?"SELECT SLEEP($sleep)":"SELECT pg_sleep($sleep)")->fetchColumn();
                 $result['done']=true;
             }
             $result['value']=(int)$db->query('SELECT 1')->fetchColumn();

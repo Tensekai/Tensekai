@@ -1,6 +1,6 @@
 //! Original Tensei owner inside the complete HTTP server. Qualification includes
 //! buffered registration, confirmed native DB resets, constrained TLS/handoff,
-//! protected generation replacement and a PostgreSQL scheduler candidate.
+//! protected generation replacement and a native SQL scheduler candidate.
 //! Keep the activation boundaries until the combined release gates pass.
 use super::*;
 #[path="probe_scheduler.rs"]

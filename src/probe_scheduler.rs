@@ -1,4 +1,4 @@
-//! Original Tensei snapshot owner, cooperative PostgreSQL qualification.
+//! Original Tensei snapshot owner, cooperative native SQL read qualification.
 //! Only scalar readiness tickets leave this thread. A suspended Frame keeps
 //! the HTTP admission, output backing memory and detached Zend world alive.
 use super::*;
@@ -36,13 +36,13 @@ impl Frame {
             Span::of(self.job.uri.as_bytes()),Span::of(&self.job.body),hs.as_ptr(),hs.len(),&mut self.output)}
     }
     fn closed(&self)->bool{self.job.reply.as_ref().is_none_or(|tx|tx.is_closed())}
-    fn arm(&mut self,id:usize,seq:&mut u64){
+    fn arm(&mut self,id:usize,seq:&mut u64,trace:bool){
         *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
         let(mut fd,mut ms,mut interest)=(-1,0,0);
         assert_eq!(unsafe{pr_isekai_wait_take(&mut fd,&mut ms,&mut interest)},1,"untrusted Fiber suspension");
         self.ticket=broker::isekai_ready_submit_interest(id as u32,self.generation,fd,ms,interest);
         assert_ne!(self.ticket,0,"readiness registration");
-        println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);
+        if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
     fn publish(mut self:Box<Self>,id:usize,owner:usize)->bool{
         if self.closed(){return false}
@@ -73,6 +73,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     assert_eq!(unsafe{tensei_scheduler_owner_init(owner as u32,width as u32)},1);
     assert_eq!(p.generation().ok(),Some(generation));
     assert_eq!(broker::isekai_ready_init(),1);
+    let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
     let mut seq=vec![0u64;width];let mut closed=false;
     let(mut admitted,mut completed,mut abandoned,mut waits,mut cancelled,mut peak)=(0u64,0u64,0u64,0u64,0u64,0usize);
@@ -109,7 +110,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let mut f=Frame::new(job);admitted+=1;
             match f.start(id){
                 0=>if f.publish(id,owner){completed+=1}else{abandoned+=1},
-                1=>{f.arm(id,&mut seq[id]);waits+=1;slots[id]=Some(f);
+                1=>{f.arm(id,&mut seq[id],trace);waits+=1;slots[id]=Some(f);
                     peak=peak.max(slots.iter().filter(|v|v.is_some()).count());},
                 _=>panic!("bad scheduler start")
             }
@@ -125,7 +126,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let gone=f.closed();let ok=status==1&&!gone;
                 match unsafe{tensei_scheduler_resume(id as u32,i32::from(ok))}{
                     0=>if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1},
-                    1=>{assert!(ok);f.arm(id,&mut seq[id]);waits+=1;slots[id]=Some(f);},
+                    1=>{assert!(ok);f.arm(id,&mut seq[id],trace);waits+=1;slots[id]=Some(f);},
                     _=>panic!("bad scheduler resume")
                 }
             },

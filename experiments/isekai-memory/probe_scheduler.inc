@@ -4,6 +4,16 @@
 #include "../../native/isekai_wait.h"
 #include "Zend/zend_interfaces.h"
 extern void pr_pg_probe_scope(unsigned scope);
+extern void pr_mysqlnd_probe_scope(unsigned scope);
+extern void pr_mysql_wait_scope(zend_fiber *owner);
+static void sched_db_scope(unsigned scope){
+    pr_pg_probe_scope(scope);
+    pr_mysqlnd_probe_scope(scope);
+}
+static void sched_wait_scope(zend_fiber *owner){
+    pr_mysql_wait_scope(owner);
+    pr_isekai_wait_scope(owner);
+}
 
 enum { PROBE_SCHED_CAP=4 };
 typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
@@ -20,23 +30,23 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     for(unsigned i=0;i<width;i++){
         ZVAL_UNDEF(&sched_slots[i].fiber);
         if(i){
-            pr_pg_probe_scope(i+1);
+            sched_db_scope(i+1);
             create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
     }
-    pr_pg_probe_scope(0);
+    sched_db_scope(0);
     return 1;
 }
 
 static void sched_select(unsigned id){
     CHECK(id<sched_width&&saker_tsrm_probe_select(id),"scheduler select");
-    pr_pg_probe_scope(id+1);
+    sched_db_scope(id+1);
     CHECK(zend_mm_get_heap()==worlds[id].heap&&SG(server_context)==&worlds[id].marker&&
           !EG(current_execute_data)&&!EG(active_fiber),"scheduler world boundary");
 }
 static void sched_root(void){
     CHECK(!EG(current_execute_data)&&!EG(active_fiber),"scheduler idle boundary");
-    pr_pg_probe_scope(0);
+    sched_db_scope(0);
     CHECK(saker_tsrm_probe_select(-1),"scheduler root");
 }
 
@@ -110,9 +120,9 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         CHECK(!EG(exception),"scheduler Fiber constructor");
         zend_function *start=zend_hash_str_find_ptr(&zend_ce_fiber->function_table,"start",5);
         CHECK(start,"Fiber start method");
-        pr_isekai_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
+        sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
         zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
-        pr_isekai_wait_scope(NULL);
+        sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
     for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
@@ -126,21 +136,21 @@ int tensei_scheduler_resume(unsigned id,int readable){
         /* On timeout/disconnect resume the trusted driver's original call
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
-        if(readable==1)pr_isekai_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
+        if(readable==1)sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
         zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
-        pr_isekai_wait_scope(NULL);
+        sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
     return sched_step_complete(id,readable==1,&result);
 }
 void tensei_scheduler_owner_end(void){
     for(unsigned i=0;i<sched_width;i++){
         CHECK(!sched_slots[i].live&&Z_ISUNDEF(sched_slots[i].fiber),"scheduler drained");
-        pr_pg_probe_scope(i+1);require_no_native_leases();
+        sched_db_scope(i+1);require_no_native_leases();
         CHECK(worlds[i].epoch_pos==worlds[i].restore_seq%epoch_k,"scheduler per-world K128 phase");
         fprintf(stderr,"TENSEKAI_PROBE_SCHEDULER_WORLD owner=%u slot=%u restores=%llu rearmed=%llu\n",
                 owner_rank,i,(unsigned long long)worlds[i].restore_seq,(unsigned long long)(worlds[i].restore_seq/epoch_k));
     }
-    pr_pg_probe_scope(0);
+    sched_db_scope(0);
     destroy_worlds_range(sched_width,1);
     sched_width=0;
     tensei_owner_end();

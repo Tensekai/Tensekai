@@ -1244,16 +1244,23 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
-    // Only the original probe's dedicated PostgreSQL scheduler qualification
-    // enables multi-world execution. Do not silently activate for other apps.
+    // One indexed pool per driver, one owner and a bounded number of worlds.
+    // The original probe scheduler only intercepts trusted native read waits;
+    // ordinary PHP blocking IO and connection acquisition remain synchronous.
+    let probe_mysql_scheduler=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
+        &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
+        let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
+        let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
+        let pg=pg_count.as_ref().is_some_and(|v|v=="1");
+        let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
         if !probe_owner||!matches!(width.to_str(),Some("2"|"3"|"4"))||threads!=1||
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
             std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified")||
             std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
-            std::env::var("PHRUNNER_PG_POOL_COUNT").as_deref()!=Ok("1")||
-            std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
-            return Err("probe scheduler requires one CI owner, verified K128 and an indexed PostgreSQL pool".into())
+            !(pg||mysql)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
+            (pg&&mysql){
+            return Err("probe scheduler requires one CI owner, verified K128 and one indexed native database pool".into())
         }
     }
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
@@ -1412,6 +1419,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 std::env::set_var(key,"1");
             }
             std::env::set_var("SAKER_MYSQL_OWNER_RESET_EXPERIMENT","1");
+            if probe_mysql_scheduler{
+                // Internal selection only after enforcing the original
+                // checked K128 and native physical pool admission rules.
+                std::env::set_var("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT","1");
+            }
         }
         libpq_pool::enable_fixed32_fail_fast();
         phrunner::mysql_wire::enable_fixed32_fail_fast();

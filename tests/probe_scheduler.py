@@ -1,17 +1,30 @@
 #!/usr/bin/env python3
-"""One real HTTP/Zend owner, concurrent PG readiness, K128 and cancellation."""
+"""One real HTTP/Zend owner, concurrent native SQL readiness, K128 and cancellation."""
 import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, time
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
+driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
+assert driver in ('mysql','pgsql')
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS='2',
+         TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
          TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
          TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
          TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',
          PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL='8',
-         PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='scheduler',
-         PHRUNNER_PG_POOL_1_MAX='8',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
-         PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only')
+         )
+engine='MYSQL' if driver=='mysql' else 'PG'
+prefix=f'PHRUNNER_{engine}_POOL_1_'
+env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
+            prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
+if driver=='mysql':
+    key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+    assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key),'invalid MySQL fixture public key'
+    env.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',
+                prefix+'DB':'tensekai',prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':key})
+else:
+    env[prefix+'DSN']='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only'
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp=pathlib.Path(tmp);app=tmp/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected Classic dispatch");')
@@ -43,10 +56,12 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(lambda s:'PHrunner listening on' in s,100)
             assert call('/db')[0]==0
             # Synchronize on an actual native readiness ticket, not a sleep.
-            before=log.read_text().count('TENSEKAI_PROBE_SCHEDULER_WAIT')
+            def dirty_wait(path):
+                marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
+                wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 slow=pool.submit(call,'/slow')
-                wait(lambda s:s.count('TENSEKAI_PROBE_SCHEDULER_WAIT')>before)
+                dirty_wait('/slow')
                 start=time.monotonic();fast=call('/ready');elapsed=time.monotonic()-start
                 assert fast[0]==1 and not slow.done() and elapsed<1.0,(fast,elapsed)
                 first=slow.result()
@@ -63,9 +78,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert all(v>=128 for v in worlds.values()),worlds
             # Disconnect with an outstanding actual SQL lease. Its driver
             # must unwind and discard the session; no reuse after cancellation.
-            before=log.read_text().count('TENSEKAI_PROBE_SCHEDULER_WAIT')
             c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
-            wait(lambda s:s.count('TENSEKAI_PROBE_SCHEDULER_WAIT')>before)
+            dirty_wait('/cancel')
             c.shutdown(socket.SHUT_RDWR);c.close()
             wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
             assert call('/db')[1]['marker'] is None
@@ -80,6 +94,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in data and 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=1' in data
     restores=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=0 slot=(\d+) restores=(\d+) rearmed=(\d+)',data)
     assert len(restores)==2 and all(int(n)>=128 and int(k)>=1 for _,n,k in restores),restores
-    stats=re.search(r'POSTGRES_LIBPQ_POOL_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
+    stats=re.search((r'MYSQL_NATIVE_STATS' if driver=='mysql' else r'POSTGRES_LIBPQ_POOL_STATS')+r' created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
     assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
-    (out/'summary.json').write_text(json.dumps({'ready_before_io_seconds':elapsed,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))
+    (out/'summary.json').write_text(json.dumps({'driver':driver,'ready_before_io_seconds':elapsed,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))
