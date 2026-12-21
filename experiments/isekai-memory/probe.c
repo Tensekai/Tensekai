@@ -44,6 +44,7 @@ struct pm_scan_arg {
 #include "SAPI.h"
 #include "sapi/embed/php_embed.h"
 #include "zend_alloc.h"
+#include "zend_virtual_cwd.h"
 #include "zend_exceptions.h"
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
@@ -709,6 +710,9 @@ static void seal(arena *a,int id){
     require_no_native_leases();
 #endif
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle capture");
+    /* Native realpath entries must not outlive the detached Zend state. */
+    if(realpath_cache_size()!=0)realpath_cache_clean();
+    CHECK(realpath_cache_size()==0,"realpath cache ownership");
     HashTable pcre_cache;
     CHECK(tensei_pcre_quiesce(&pcre_cache),"PCRE neutral snapshot");
     table_capture(&a->native_tables[0],CG(class_table));
@@ -854,6 +858,9 @@ static void restore_world(int id){
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;
     CHECK(tensei_pcre_quiesce(&pcre_cache),"PCRE idle/cache boundary");detail_step(0,&detail,0);
+    /* Native realpath entries must not outlive the detached Zend state. */
+    if(realpath_cache_size()!=0)realpath_cache_clean();
+    CHECK(realpath_cache_size()==0,"realpath cache ownership");
     // Private dirty pages revert to sealed file bytes (including zero tail).
     // No per-object traversal, allocator metadata reconstruction, or fork.
     // Restore the explicitly supported external regions before discarding

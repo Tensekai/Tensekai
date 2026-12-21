@@ -5,7 +5,9 @@ from collections import defaultdict
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'experiments/isekai-memory'))
 from service_metrics import snapshot,delta
-product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:])
+product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:7])
+frozen=pathlib.Path(sys.argv[7]).resolve() if len(sys.argv)>7 else None
+arms=['probe','product']+(['historic'] if frozen else [])
 out.mkdir(parents=True,exist_ok=True)
 suite=json.loads(suite.read_text())
 framework='laravel' if 'SAKER_FIXTURE_LOCAL_APP' in suite['warm_env'] else 'symfony'
@@ -17,7 +19,8 @@ env=dict(os.environ,**suite['environment']);env.update(suite['warm_env'])
 env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'experiments/isekai-memory'/f'{framework}.php'),
            TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',PHP_INI_SCAN_DIR='',
            USE_ZEND_ALLOC='1',TENSEI_PHASE_TELEMETRY='0',TENSEI_NATIVE_PREFIX='all',
-           TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256')
+           TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_NEUTRAL_BOOT='1',
+           TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0')
 # Gate and performance measurements are separate process lifetimes.
 rows=[]
 with tempfile.TemporaryDirectory() as td:
@@ -32,7 +35,7 @@ with tempfile.TemporaryDirectory() as td:
         for name in ('packages.php','services.php'):
             assert (app/'bootstrap/cache'/name).is_file(),name
     for repeat in range(-1,3):
-        for arm in (('probe','product') if repeat%2==0 else ('product','probe')):
+        for arm in arms[repeat%len(arms):]+arms[:repeat%len(arms)]:
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             conf=td/'server.toml'
             conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
@@ -42,7 +45,7 @@ with tempfile.TemporaryDirectory() as td:
             if arm=='product':
                 child['TENSEKAI_CI_PROBE_OWNER']='1'
                 args=[str(product),'--config',str(conf)]
-            else:args=[str(probe),str(port),str(ini),'4']
+            else:args=[str(frozen if arm=='historic' else probe),str(port),str(ini),'4']
             log=out/f'{repeat}-{arm}.log'
             with log.open('w') as stream:
                 p=subprocess.Popen(['taskset','-c',server,*args],cwd=app,env=child,stdout=stream,stderr=subprocess.STDOUT)
@@ -113,6 +116,6 @@ with tempfile.TemporaryDirectory() as td:
                 assert p.returncode==0
                 assert log.read_text().count('TENSEI_HTTP_OWNER_DRAINED')==4
                 if arm=='product':assert 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=4' in log.read_text()
-summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')} for c in (1,64)} for arm in ('probe','product')}
-(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary),indent=2))
+summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')} for c in (1,64)} for arm in arms}
+(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':'matched O2, no PGO','product':'matched O2, no PGO','historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
 print('PRODUCT_PROBE_SUMMARY',json.dumps(summary),flush=True)

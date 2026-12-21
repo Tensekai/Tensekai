@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -71,6 +72,20 @@ jobs:
         with:
           name: probe-owner-exact-runtime
           path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: isekai-canonical-historic-runtime
+          path: historic
+          github-token: ${{ github.token }}
+          repository: Tensekai/adapter-laravel
+          run-id: 50618077523
+      - name: Verify the frozen 22k control and source identity
+        run: |
+          set -euo pipefail
+          (cd historic; sha256sum -c SHA256SUMS)
+          test "$(cat historic/core-source.txt)" = "b16aaffb23763a8e4a4f1a7e43b51a9831d6b49c"
+          test "$(cat historic/adapter-source.txt)" = "1787d3faa2fd636c868ea18f8fa23d645261af3d"
+          chmod +x historic/tensei-http-probe
       - name: Verify exact runtime and install dependencies
         run: |
           set -euo pipefail
@@ -82,6 +97,8 @@ jobs:
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
           mkdir -p results
           cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp historic/SHA256SUMS results/historic-SHA256SUMS
+          cp historic/flags.json historic/combined-provenance.txt results/
       - name: Prepare identical framework fixture and strict paired HTTP workload
         env:
           FRAMEWORK: ${{ matrix.framework }}
@@ -97,7 +114,7 @@ jobs:
           cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
           python3 "tests/${FRAMEWORK}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
           python3 benchmarks/competitive_suite.py "$FRAMEWORK" "$RUNNER_TEMP/suite.json"
-          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results
+          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results historic/tensei-http-probe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
