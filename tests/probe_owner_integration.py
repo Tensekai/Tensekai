@@ -8,11 +8,13 @@ from service_metrics import snapshot,delta
 product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:])
 out.mkdir(parents=True,exist_ok=True)
 suite=json.loads(suite.read_text())
+framework='laravel' if 'SAKER_FIXTURE_LOCAL_APP' in suite['warm_env'] else 'symfony'
+assert framework=='laravel' or 'SAKER_SYMFONY_LOCAL' in suite['warm_env']
 cpus=sorted(os.sched_getaffinity(0))
 server=','.join(map(str,cpus[:4]));driver=','.join(map(str,cpus[4:8] or cpus[:4]))
 print('CPU_AFFINITY',server,driver,flush=True)
 env=dict(os.environ,**suite['environment']);env.update(suite['warm_env'])
-env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'experiments/isekai-memory/laravel.php'),
+env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'experiments/isekai-memory'/f'{framework}.php'),
            TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',PHP_INI_SCAN_DIR='',
            USE_ZEND_ALLOC='1',TENSEI_PHASE_TELEMETRY='0',TENSEI_NATIVE_PREFIX='all',
            TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256')
@@ -22,6 +24,13 @@ with tempfile.TemporaryDirectory() as td:
     td=pathlib.Path(td)
     ini=td/'php.ini'
     ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.protect_memory=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\n')
+    # Generate only neutral framework metadata before the Observer captures
+    # the source generation. Both arms use those identical bytes; no exclusions.
+    subprocess.run([str(php),'-c',str(ini),'-r',"require getenv('TENSEI_BOOTSTRAP');"],
+                   cwd=app,env=env,check=True,timeout=90)
+    if framework=='laravel':
+        for name in ('packages.php','services.php'):
+            assert (app/'bootstrap/cache'/name).is_file(),name
     for repeat in range(-1,3):
         for arm in (('probe','product') if repeat%2==0 else ('product','probe')):
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -44,6 +53,8 @@ with tempfile.TemporaryDirectory() as td:
                         r=c.getresponse();raw=r.read()
                         assert r.status==case.get('status',200),(arm,case['path'],r.status,raw[:200])
                         data=json.loads(raw)
+                        if framework=='symfony' and case['path'].startswith('/probe') and 'identity' in case.get('expected_json',{}):
+                            assert bool(r.getheader('Set-Cookie'))==(case['expected_json']['identity'] is not None),(case,r.getheaders())
                         for k,v in case.get('expected_json',{}).items():assert k in data and data[k]==v,(arm,k,data)
                         return r.getheader('x-tensei-owner'),data
                     finally:c.close()
@@ -57,15 +68,32 @@ with tempfile.TemporaryDirectory() as td:
                     identities=defaultdict(set)
                     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
                         results=list(pool.map(call,[cases[i%len(cases)] for i in range(2048)]))
+                    counts=defaultdict(int)
                     for owner,data in results:
                         assert owner in ('0','1','2','3')
                         identities[owner].add((data['boot'],data['autoload']))
+                        counts[owner]+=1
                     assert len(identities)==4 and all(len(v)==1 for v in identities.values()),identities
+                    assert len({next(iter(v)) for v in identities.values()})==4,identities
+                    if repeat<0:
+                        for batch in range(8):
+                            if min(counts.values())>=3*128+2:break
+                            with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+                                extra=list(pool.map(call,[cases[i%len(cases)] for i in range(512)]))
+                            for owner,data in extra:
+                                assert (data['boot'],data['autoload']) in identities[owner]
+                                counts[owner]+=1
+                        assert min(counts.values())>=3*128+2,counts
+                    print('PRODUCT_PROBE_ISOLATION',arm,dict(counts),flush=True)
                     # Mutable bindings/config must not leak across requests.
                     for i in range(32):
                         token=f'identity-{i}' if i%2==0 else None
-                        call(dict(path='/__sandbox/cold',headers={'X-Fixture-Identity':token} if token else {},
-                                  expected_json=dict(previous_config=None,previous_binding=None,config=token,binding=token,scope=token,identity=token)))
+                        expected=(dict(previous_config=None,previous_binding=None,config=token,binding=token,scope=token,identity=token)
+                                  if framework=='laravel' else dict(previous=None,identity=token,route='cold',kernel_binding=True))
+                        call(dict(path='/__sandbox/cold',headers={'X-Fixture-Identity':token} if token else {},expected_json=expected))
+                    for _ in range(16):
+                        _,jit=call(dict(path='/__jit'))
+                        assert jit['opcache'] and jit['jit']['on'] and jit['jit']['kind']==5,jit
                     work=suite['workloads'][0]
                     for c in (() if repeat<0 else (1,64) if repeat%2==0 else (64,1)):
                         def load(seconds):
