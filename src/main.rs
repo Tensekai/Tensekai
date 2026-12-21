@@ -1257,6 +1257,21 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(_)=>return Err("multi-owner scheduler is qualification only".into())
     };
     std::env::remove_var("TENSEKAI_CI_MULTI_OWNER_SCHEDULER");
+    if let Some(backend)=std::env::var_os("TENSEKAI_PROBE_WAIT_BACKEND"){
+        if !probe_owner||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
+            ||!matches!(backend.to_str(),Some("tokio"|"local")){
+            return Err("probe readiness backend requires qualified scheduler".into());
+        }
+    }
+
+    let historic_scheduler=match std::env::var_os("TENSEKAI_PROBE_HISTORIC_SCHEDULER"){
+        None=>false,
+        Some(v) if v=="1" && probe_owner && !managed_probe
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
+            && std::env::var("TENSEI_RESET_MODE").as_deref()==Ok("tracked")=>true,
+        Some(_)=>return Err("historical scheduler profile is CI qualification only".into())
+    };
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
         let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
@@ -1266,7 +1281,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             else {threads==1&&matches!(width.to_str(),Some("2"|"3"|"4"))};
         if !probe_owner||!valid_topology||
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
-            std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified")||
+            (!historic_scheduler&&std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified"))||
             std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
             !(pg||mysql)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
             (pg&&mysql){

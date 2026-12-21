@@ -10,9 +10,10 @@ owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
 assert owners in (1,4)
 width=2 if owners==1 else 4
 pool_limit=8 if owners==1 else 32
+historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
-         TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
+         TENSEI_RESET_MODE='tracked' if historic else 'tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
          TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
          TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',
          PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
@@ -114,6 +115,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert p.returncode==0
     data=log.read_text()
     assert f'TENSEKAI_PRODUCT_PROBE_DRAINED owners={owners}' in data
+    assert data.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==owners,data[-8000:]
     restores=[tuple(map(int,row)) for row in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',data)]
     assert {(o,s) for o,s,n,k in restores if n>=128 and k==n//128}=={(o,s) for o in range(owners) for s in range(width)},restores
     drains=[tuple(map(int,row)) for row in re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=(\d+) admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+) peak=(\d+)',data)]
