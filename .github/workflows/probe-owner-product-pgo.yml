@@ -1,0 +1,234 @@
+name: Original Tensei product PGO and Classic qualification
+on:
+  push:
+    branches: [integration/probe-owner-pgo-20261221]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          bash scripts/probe-product-pgo.sh
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  paired:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: isekai-canonical-historic-runtime
+          path: historic
+          github-token: ${{ github.token }}
+          repository: Tensekai/adapter-laravel
+          run-id: 50618077523
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-exact-runtime
+          path: before
+          github-token: ${{ github.token }}
+          repository: Tensekai/Tensekai
+          run-id: 50700662144
+      - name: Verify the before-product artifact and source identity
+        run: |
+          (cd before; sha256sum -c SHA256SUMS)
+          test "$(cat before/core-sha.txt)" = b68b25349e93e1c83f4a94c7fe937da0bad2deab
+          chmod +x before/phrunner
+      - name: Verify the frozen 22k control and source identity
+        run: |
+          set -euo pipefail
+          (cd historic; sha256sum -c SHA256SUMS)
+          test "$(cat historic/core-source.txt)" = "b16aaffb23763a8e4a4f1a7e43b51a9831d6b49c"
+          test "$(cat historic/adapter-source.txt)" = "1787d3faa2fd636c868ea18f8fa23d645261af3d"
+          chmod +x historic/tensei-http-probe
+      - name: Verify exact runtime and install dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/tensei-http-probe runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          # The frozen probe was linked against PGDG libpq, not Noble libpq 16.
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+          dpkg-query -W libpq5
+          python3 -c 'import ctypes; ctypes.CDLL("libpq.so.5").PQclosePrepared'
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp historic/SHA256SUMS results/historic-SHA256SUMS
+          cp before/SHA256SUMS results/before-SHA256SUMS
+          cp historic/flags.json historic/combined-provenance.txt results/
+      - name: Prepare identical framework fixture and strict paired HTTP workload
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          TENSEKAI_PAIRED_PRODUCT_CONTROL: ${{ github.workspace }}/before/phrunner
+          TENSEKAI_PAIRED_PRODUCT_PROFILE: PHP and Rust PGO, ThinLTO
+          TENSEKAI_PAIRED_PROBE_PROFILE: Same PHP PGO archive, Rust ThinLTO without PGO
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor"
+          case "$FRAMEWORK" in
+            laravel) package=laravel/framework; version=13.46.0 ;;
+            symfony) package=symfony/framework-bundle; version=8.2.1 ;;
+          esac
+          printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/vendor/composer.json"
+          runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+          cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
+          python3 "tests/${FRAMEWORK}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
+          python3 benchmarks/competitive_suite.py "$FRAMEWORK" "$RUNNER_TEMP/suite.json"
+          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results historic/tensei-http-probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-original-owner-${{ matrix.framework }}
+          path: results
+
+  pool-isolation:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [mysql, pgsql]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+      - name: Seed independent DB fixture
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Verify original owner with confirmed Rust pool reset
+        run: python3 -u tests/probe_owner_db.py runtime/phrunner "${{ matrix.driver }}" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-owner-pool-${{ matrix.driver }}
+          path: results
+  pool-benchmark:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [mysql, pgsql]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+          mkdir -p results
+      - name: Seed independent DB fixture
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Compare direct and Rust pool on the same runner
+        run: python3 -u tests/probe_owner_db_bench.py runtime/phrunner "${{ matrix.driver }}" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-owner-pool-benchmark-${{ matrix.driver }}
+          path: results
+
+
+  classic:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [http, deploy-cache, holdout]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact PGO product artifact
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+      - name: Verify unchanged Classic on the new artifact
+        env:
+          GATE: ${{ matrix.gate }}
+        run: |
+          set -euo pipefail
+          case "$GATE" in
+            http) python3 tests/classic_native_response.py runtime/phrunner results/classic-http.log ;;
+            deploy-cache) python3 tests/classic_deploy_cache.py runtime/phrunner results/classic-cache ;;
+            holdout) python3 tests/classic_pgo_gate.py runtime/phrunner holdout results/classic-holdout.log ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-product-pgo-classic-${{ matrix.gate }}
+          path: results
