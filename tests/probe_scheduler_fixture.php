@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if(getenv('GITHUB_ACTIONS')!=='true')throw new RuntimeException('CI only');
 $GLOBALS['scheduler_boot']=bin2hex(random_bytes(8));
-function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):array {
+function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):?array {
     $path=parse_url($uri,PHP_URL_PATH);
     static $local=null;
     $previous=$local;
@@ -23,6 +23,8 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
             }
             $result['value']=(int)$db->query('SELECT 1')->fetchColumn();
         }catch(PDOException $e){
+            // Model a framework that has no buffered reply after a cancelled DB wait.
+            if($path==='/cancel')return null;
             return [503,[['Content-Type','application/json']],json_encode(['db_error'=>true],JSON_THROW_ON_ERROR)];
         }
     }

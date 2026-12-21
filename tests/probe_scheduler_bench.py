@@ -64,6 +64,10 @@ with tempfile.TemporaryDirectory() as temp:
                     while 'PHrunner listening on' not in log.read_text():
                         assert p.poll() is None and time.monotonic()<until,log.read_text()[-8000:]
                         time.sleep(.1)
+                    def live_snapshot():
+                        try:return snapshot(p.pid)
+                        except ProcessLookupError as exc:
+                            raise RuntimeError(f'Probe exited: width={width}, status={p.poll()}\n{log.read_text()[-8000:]}') from exc
                     for name,method,route,expected in cases:
                         for c in ((1,64) if rep%2==0 else (64,1)):
                             def load(seconds):
@@ -72,7 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
                                 assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
                                 n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
                                 return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
-                            load(2);before=snapshot(p.pid);row=load(5);row.update(delta(before,snapshot(p.pid),row['requests']))
+                            load(2);before=live_snapshot();row=load(5);row.update(delta(before,live_snapshot(),row['requests']))
                             row.update(width=width,route=name,c=c,repeat=rep);samples.append(row);print('PROBE_SCHEDULER_BENCH_SAMPLE',json.dumps(row),flush=True)
                             (out/'samples.json').write_text(json.dumps(samples,indent=2))
                 finally:

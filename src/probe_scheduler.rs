@@ -8,7 +8,7 @@ extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_owner_end();
     fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
-    fn tensei_scheduler_resume(id:u32,readable:i32)->i32;
+    fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
 }
 struct Frame {
@@ -83,7 +83,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if slots[id].as_ref().is_some_and(|f|f.closed()){
                 let f=slots[id].take().unwrap();
                 assert_eq!(broker::isekai_ready_cancel(id as u32,f.generation,f.ticket),1);
-                assert_eq!(unsafe{tensei_scheduler_resume(id as u32,0)},0);
+                assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 drop(f);abandoned+=1;cancelled+=1;
                 println!("TENSEKAI_PROBE_SCHEDULER_CANCELLED slot={id}");
@@ -124,7 +124,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let mut f=slots[id].take().expect("completion without suspended world");
                 assert_eq!((generation,ticket),(f.generation,f.ticket));
                 let gone=f.closed();let ok=status==1&&!gone;
-                match unsafe{tensei_scheduler_resume(id as u32,i32::from(ok))}{
+                match unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})}{
                     0=>if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1},
                     1=>{assert!(ok);f.arm(id,&mut seq[id],trace);waits+=1;slots[id]=Some(f);},
                     _=>panic!("bad scheduler resume")

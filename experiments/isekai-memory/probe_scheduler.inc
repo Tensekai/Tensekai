@@ -76,7 +76,7 @@ static void sched_marshal(zval *retval,http_reply *out){
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
 }
-static int sched_step_complete(unsigned id,int allow_wait,zval *result){
+static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval *result){
     probe_sched_slot *s=&sched_slots[id];
     zend_fiber *f=(zend_fiber *)Z_OBJ(s->fiber);
     if(f->context.status==ZEND_FIBER_STATUS_SUSPENDED){
@@ -91,7 +91,9 @@ static int sched_step_complete(unsigned id,int allow_wait,zval *result){
     /* Arbitrary retained exceptions/Fibers are still outside the qualified
      * buffered fixture contract. Do not clear and restore an unknown graph. */
     CHECK(!EG(exception),"scheduler uncaught application exception");
-    sched_marshal(&f->result,s->out);
+    /* A disconnected client cannot receive a reply. Still require a clean
+     * Fiber unwind and run the same world restore and native lease checks. */
+    if(!discard_reply)sched_marshal(&f->result,s->out);
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     s->out=NULL;s->live=0;
@@ -126,8 +128,9 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
     for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
-    return sched_step_complete(id,1,&result);
+    return sched_step_complete(id,1,0,&result);
 }
+/* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(s->live&&((zend_fiber *)Z_OBJ(s->fiber))->context.status==ZEND_FIBER_STATUS_SUSPENDED,"scheduler live Fiber");
@@ -140,7 +143,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
         zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
-    return sched_step_complete(id,readable==1,&result);
+    return sched_step_complete(id,readable==1,readable==-1,&result);
 }
 void tensei_scheduler_owner_end(void){
     for(unsigned i=0;i<sched_width;i++){
