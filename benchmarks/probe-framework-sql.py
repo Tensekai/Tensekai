@@ -70,9 +70,13 @@ def verify(product=False, pool=False, scheduler=False):
         for _ in range(8):assert call('POST','/__db_pool_isolation')[0]['clean'] is True
     if scheduler:assert call('GET','/db/user')[1].get('x-tensei-world') is not None
     clean_db();return jit
-pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='32')
+pool_limit=os.getenv('SQL_POOL_LIMIT','32')
+assert pool_limit in ('32','64'),pool_limit
+epoch_warmup=os.getenv('SQL_EPOCH_WARMUP')=='1'
+if epoch_warmup:assert framework=='symfony' and driver=='postgres' and os.getenv('SQL_DELAY_US')=='0'
+pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit)
 engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
-pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':'32',prefix+'KEEPALIVE_SECONDS':'0'})
+pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':pool_limit,prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=cmd('docker','exec','saker-fixture-db','cat','/var/lib/mysql/public_key.pem').replace('\x00','').strip()
     assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key)
@@ -258,6 +262,17 @@ for rep in range(3):
         try:
             clean_db()
             with launch(arm,folder) as (read_cpu,cpu_cost,product,scheduler):
+                if epoch_warmup and scheduler:
+                    delay=ROOT/'scripts/probe-db-delay.sh'
+                    m,route,expected=next(case for case in cases if case[1]=='/db/user')
+                    try:
+                        sp.run(['bash',str(delay),'apply',driver,'1000'],check=True,timeout=20)
+                        measure(m,route,expected,64,15)
+                    finally:
+                        sp.run(['bash',str(delay),'cleanup'],check=True,timeout=20)
+                    # Never include any of this shaped traffic in measured rows.
+                    assert 'netem' not in cmd('tc','qdisc','show','dev','lo'), 'warmup delay still active'
+                    clean_db()
                 jit=verify(product,product,scheduler)
                 print('FRAMEWORK_SQL_RUNTIME',arm,json.dumps(jit),flush=True)
                 (folder/'jit.json').write_text(json.dumps(jit))
@@ -299,7 +314,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Zero-delay jobs include individual optimization arms. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
+report=dict(framework=framework,driver=driver,pool_limit=int(pool_limit),epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Zero-delay jobs include individual optimization arms. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
