@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
                 clients=owners*width if config_width else max(48,width*2)
-                if config_width and owners==8 and driver=='mysql':
+                if config_width and owners==8:
                     # Slot zero/low indices are intentionally preferred on the hot path.
                     # A closed wave of 256 clients drains before the next wave and
                     # under-exercises high slots with only 64 physical connections.

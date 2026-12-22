@@ -73,10 +73,16 @@ fn signal(fd:&OwnedFd){
 fn publish_capacity(p:&Pool,s:&mut State){
     // FIFO assignment, not serial execution: every available slot can
     // be assigned in this pass, independently of when its owner resumes.
-    while let Some(i)=s.waiters.iter().position(|w|w.grant.is_none()){
-        let Some(grant)=reserve(p,s)else{break};
+    // Grants always form a prefix: claim/cancel can remove a member
+    // but cannot reorder the remaining tickets. Avoid repeatedly scanning
+    // that prefix under the shared pool mutex, especially when saturated.
+    if !s.idle.is_empty()||s.total<p.max{
+        let mut i=s.waiters.partition_point(|w|w.grant.is_some());
+        while i<s.waiters.len(){
+            let Some(grant)=reserve(p,s)else{break};
         let w=&mut s.waiters[i];w.grant=Some(grant);PG_WAITING.fetch_sub(1,Ordering::Relaxed);signal(&w.fd);
-        s.waiter_grants+=1;
+        s.waiter_grants+=1;i+=1;
+        }
     }
     p.ready.notify_one();
 }

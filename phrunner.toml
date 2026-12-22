@@ -2,8 +2,9 @@
 # Experimental: loopback only. One application per process.
 [server]
 listen = "127.0.0.1:8080"
-php_threads = 4
-max_inflight = 128
+# Automatic: 1..4 PHP threads according to available CPUs.
+# php_threads = 4  # explicit override
+# max_inflight = 128  # optional; derived from topology when omitted
 
 [application]
 root = "applications/demo"

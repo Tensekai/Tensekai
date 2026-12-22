@@ -50,6 +50,7 @@ extern "C" {
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
+    fn pr_isekai_grace_stats(attempts:*mut u64,ready:*mut u64,elapsed:*mut u64);
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
 }
 // An owner-local, fixed-size performance hint. It contains no response,
@@ -367,6 +368,9 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);
+    unsafe{pr_isekai_grace_stats(&mut attempts,&mut hits,&mut elapsed)};
+    if attempts>0{println!("TENSEKAI_PROBE_GRACE owner={owner} attempts={attempts} ready={hits} wait_ns={elapsed}");}
     if pressure{println!("TENSEKAI_PROBE_REACTOR_PRESSURE owner={owner} min_budget={min_budget} throttled={throttled}");}
     if reuse{
         assert_eq!(admitted,reused);

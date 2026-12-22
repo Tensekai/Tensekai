@@ -5,7 +5,18 @@ use std::{error::Error, net::SocketAddr, path::{Path,PathBuf}};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 fn default_listen()->SocketAddr { "127.0.0.1:8080".parse().unwrap() }
-fn default_threads()->usize { std::thread::available_parallelism().map(|v|v.get()).unwrap_or(4).min(128) }
+// A conservative installation default, not a claim of per-host benchmarking.
+// Explicit thread settings retain their previous range.
+fn recommended_threads(available:usize)->usize { available.clamp(1,4) }
+fn default_threads()->usize { recommended_threads(std::thread::available_parallelism().map(|v|v.get()).unwrap_or(4)) }
+#[cfg(test)]
+mod thread_defaults {
+    #[test] fn capped_recommendation() {
+        for (cpus,expected) in [(0,1),(1,1),(2,2),(3,3),(4,4),(8,4),(128,4)] {
+            assert_eq!(super::recommended_threads(cpus),expected);
+        }
+    }
+}
 fn default_public()->PathBuf { "public".into() }
 fn default_ini()->PathBuf { "php.ini".into() }
 fn default_true()->bool {true}
