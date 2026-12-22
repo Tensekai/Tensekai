@@ -1,0 +1,96 @@
+name: Retry PostgreSQL eight-owner world coverage (exact reactor runtime)
+on:
+  push:
+    branches: ['ci/reactor-pg-eight-world-coverage-20261222']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scheduler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [pgsql]
+        backend: [wide]
+        historic: ["1"]
+        owners: [8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+          github-token: ${{ github.token }}
+          run-id: 51052797687
+      - name: Verify exact optimized binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "c42ed24e7df05e4174a345ae3835b2b21ca2410e"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+          runtime/php -n -l tests/probe_scheduler_fixture.php
+          python3 -m py_compile tests/probe_scheduler.py
+      - name: Seed independent durable database
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Native waits, dirty session isolation, K128 and disconnect discard
+        if: matrix.owners == 4
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+        run: |
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" == demand ]]; then export TENSEKAI_CI_DEMAND_IO_US=250; fi
+          if [[ "${{ matrix.backend }}" == preborn || "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          if [[ "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_TEST_WORLD_WIDTH=32; fi
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
+      - name: Four independent owners and sixteen verified Fiber worlds
+        if: matrix.backend == 'combined' || matrix.backend == 'preborn'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+        run: |
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          if [[ "${{ matrix.backend }}" == preborn ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
+      - name: Independent owners with 32 configured and K128-qualified worlds each
+        if: matrix.backend == 'wide'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+          TENSEKAI_CI_TEST_WORLD_WIDTH: "32"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi-by-32 "${{ matrix.driver }}" "${{ matrix.owners }}"
+      - name: Saturate a single connection with two independent Fiber worlds
+        if: matrix.driver == 'pgsql' && matrix.owners == 4
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_TEST_SMALL_POOL: "1"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-single-connection "${{ matrix.driver }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-scheduler-${{ matrix.driver }}-${{ matrix.backend }}-${{ matrix.historic }}-${{ matrix.owners }}
+          path: results
+
