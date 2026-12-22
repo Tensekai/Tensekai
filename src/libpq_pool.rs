@@ -7,9 +7,9 @@ struct State {
     created:u64,reused:u64,reset:u64,discarded:u64,saturated:u64,expired:u64,
     probe_ok:u64,probe_failed:u64,probe_reconnected:u64,
     reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,reset_pending_peak:usize,
-    capacity_armed:bool,
+    waiters:VecDeque<Waiter>,next_waiter:u64,waiter_peak:usize,waiter_grants:u64,waiter_cancels:u64,
 }
-struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,capacity_fd:Option<OwnedFd>}
+struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,fifo_enabled:bool}
 static POOLS:OnceLock<RwLock<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
@@ -26,51 +26,94 @@ fn async_reset_enabled()->bool{
     std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
         &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
 }
-// Signal pool capacity only when a cooperative waiter armed the event FD
-// under the same state mutex. No timer allocation or repeated capacity
-// polling while saturated; no notification cost on ordinary checkouts.
-fn capacity_event()->std::io::Result<Option<OwnedFd>>{
-    if !FIXED32_FAIL_FAST.load(Ordering::Acquire)
-        ||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
-        ||std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()!=Ok("1"){return Ok(None)}
+// Reserve actual physical capacity in FIFO order. Each waiter owns its
+// notification, so a release never wakes unrelated fibers. A reservation
+// remains counted until claim or cancellation; it never publishes dirty state.
+type Idle=(usize,Instant,Option<Instant>);
+enum Reservation{Idle(Idle),New}
+struct Waiter{ticket:u64,fd:OwnedFd,grant:Option<Reservation>}
+const WAITERS_MAX:usize=512;
+fn fifo_enabled()->bool{
+    FIXED32_FAIL_FAST.load(Ordering::Acquire)
+        &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()==Ok("1")
+}
+fn event_fd()->std::io::Result<OwnedFd>{
     let fd=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};
     if fd<0{return Err(std::io::Error::last_os_error())}
-    Ok(Some(unsafe{OwnedFd::from_raw_fd(fd)}))
+    Ok(unsafe{OwnedFd::from_raw_fd(fd)})
 }
-fn arm_capacity(p:&Pool,s:&mut State){
-    let Some(fd)=p.capacity_fd.as_ref()else{return};
-    if s.capacity_armed{return}
-    // The caller already proved that no capacity exists. Clear only
-    // stale notices at this point, never after a publication.
-    let mut value=0u64;
-    loop{
-        let n=unsafe{libc::read(fd.as_raw_fd(),(&mut value as *mut u64).cast(),8)};
-        if n==8{continue}
-        let e=std::io::Error::last_os_error();
-        if e.kind()==std::io::ErrorKind::Interrupted{continue}
-        if e.kind()!=std::io::ErrorKind::WouldBlock{std::process::abort()}
-        break
+fn reserve(p:&Pool,s:&mut State)->Option<Reservation>{
+    if let Some(idle)=s.idle.pop(){return Some(Reservation::Idle(idle))}
+    if s.total<p.max{s.total+=1;return Some(Reservation::New)}
+    None
+}
+fn claim(s:&mut State,grant:Reservation,out:&mut usize)->i32{
+    match grant{
+        Reservation::Idle((conn,_,_))=>{
+            assert!(s.active.insert(conn,false).is_none());
+            *out=conn;2
+        },
+        Reservation::New=>1,
     }
-    s.capacity_armed=true;
 }
-fn publish_capacity(p:&Pool,s:&mut State){
-    p.ready.notify_one();
-    if !s.capacity_armed{return}
-    let Some(fd)=p.capacity_fd.as_ref()else{return};
+fn signal(fd:&OwnedFd){
     let value=1u64;
     loop{
         let n=unsafe{libc::write(fd.as_raw_fd(),(&value as *const u64).cast(),8)};
-        if n==8{break}
+        if n==8{return}
         let e=std::io::Error::last_os_error();
         if e.kind()==std::io::ErrorKind::Interrupted{continue}
-        // A saturated event counter is already readable.
-        if e.kind()!=std::io::ErrorKind::WouldBlock{std::process::abort()}
-        break
+        if e.kind()==std::io::ErrorKind::WouldBlock{return}
+        std::process::abort()
     }
-    s.capacity_armed=false;
 }
-#[no_mangle] pub extern "C" fn pr_pg_capacity_fd(id:usize)->i32{
-    pool(id).and_then(|p|p.capacity_fd.as_ref().map(|f|f.as_raw_fd())).unwrap_or(-1)
+fn publish_capacity(p:&Pool,s:&mut State){
+    // FIFO assignment, not serial execution: every available slot can
+    // be assigned in this pass, independently of when its owner resumes.
+    while let Some(i)=s.waiters.iter().position(|w|w.grant.is_none()){
+        let Some(grant)=reserve(p,s)else{break};
+        let w=&mut s.waiters[i];w.grant=Some(grant);signal(&w.fd);
+        s.waiter_grants+=1;
+    }
+    p.ready.notify_one();
+}
+fn enqueue(p:&Pool,s:&mut State)->Option<(u64,i32)>{
+    if !p.fifo_enabled||s.waiters.len()>=WAITERS_MAX{return None}
+    let fd=event_fd().ok()?;let raw=fd.as_raw_fd();
+    s.next_waiter=s.next_waiter.checked_add(1).expect("PG waiter ticket exhaustion");
+    let ticket=s.next_waiter;
+    s.waiters.push_back(Waiter{ticket,fd,grant:None});
+    s.waiter_peak=s.waiter_peak.max(s.waiters.len());
+    publish_capacity(p,s);Some((ticket,raw))
+}
+fn cancel(p:&Pool,s:&mut State,ticket:u64){
+    let Some(i)=s.waiters.iter().position(|w|w.ticket==ticket)else{return};
+    let waiter=s.waiters.remove(i).expect("PG waiter");
+    if let Some(grant)=waiter.grant{
+        match grant{Reservation::Idle(idle)=>s.idle.push(idle),Reservation::New=>s.total-=1}
+    }
+    s.waiter_cancels+=1;publish_capacity(p,s);
+}
+#[no_mangle] pub unsafe extern "C" fn pr_pg_waiter_register(id:usize,ticket:*mut u64)->i32{
+    if ticket.is_null(){return -1}
+    let Some(p)=pool(id)else{return -1};
+    let Ok(mut s)=p.state.lock()else{return -1};
+    expire(&p,&mut s);
+    let Some((t,fd))=enqueue(&p,&mut s)else{return -1};
+    unsafe{*ticket=t};fd
+}
+#[no_mangle] pub unsafe extern "C" fn pr_pg_waiter_checkout(id:usize,ticket:u64,out:*mut usize)->i32{
+    if out.is_null(){return 0}
+    let Some(p)=pool(id)else{return 0};
+    let Ok(mut s)=p.state.lock()else{return 0};
+    let Some(i)=s.waiters.iter().position(|w|w.ticket==ticket)else{return 0};
+    if s.waiters[i].grant.is_none(){return 3}
+    let waiter=s.waiters.remove(i).expect("PG waiter");
+    claim(&mut s,waiter.grant.expect("PG grant"),unsafe{&mut *out})
+}
+#[no_mangle] pub extern "C" fn pr_pg_waiter_cancel(id:usize,ticket:u64){
+    if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){cancel(&p,&mut s,ticket)}}
 }
 fn registry()->&'static RwLock<Vec<Arc<Pool>>>{POOLS.get_or_init(||RwLock::new(Vec::new()))}
 fn pool(id:usize)->Option<Arc<Pool>>{registry().read().ok()?.get(id.checked_sub(1)?).cloned()}
@@ -81,8 +124,8 @@ fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.read().ok().map(|v|v.clone())
     if id!=pools.len()+1{return 0}
     let index=phrunner::db_profiles::multi().then_some(id);
     let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
-    let Ok(capacity_fd)=capacity_event()else{return 0};
-    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),capacity_fd}));1
+    let fifo_enabled=fifo_enabled();
+    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),fifo_enabled}));1
 }
 extern "C"{
     fn pr_pg_close_physical(conn:usize);
@@ -117,6 +160,7 @@ fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
         if STOP.load(Ordering::Acquire)||left==0{return}
         let candidate={
             let Ok(mut s)=p.state.lock()else{return};
+            if !s.waiters.is_empty(){return}
             let index=s.idle.iter().position(|(_,since,last)|*since<=tick&&last.is_none_or(|t|t<tick));
             index.map(|i|s.idle.remove(i))
         };
@@ -135,7 +179,7 @@ fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
     // connection attempt per timer interval (bounded retry backoff).
     {
         let Ok(mut s)=p.state.lock()else{return};
-        if s.created==0||s.idle.len()>=policy.warm||s.total>=p.max{return}
+        if !s.waiters.is_empty()||s.created==0||s.idle.len()>=policy.warm||s.total>=p.max{return}
         s.total+=1;
     }
     let left=remaining_ms(deadline);
@@ -243,10 +287,9 @@ pub fn start_reaper()->std::io::Result<()>{
     let Some(p)=pool(id)else{return 0};
     let Ok(mut s)=p.state.lock()else{return 0};
     expire(&p,&mut s);
-    if let Some((conn,_,_))=s.idle.pop(){s.active.insert(conn,false);*out=conn;return 2}
-    if s.total<p.max{s.total+=1;return 1}
+    if !s.waiters.is_empty(){publish_capacity(&p,&mut s);}
+    if let Some(grant)=reserve(&p,&mut s){return claim(&mut s,grant,unsafe{&mut *out})}
     PG_COOP_SATURATED.fetch_add(1,Ordering::Relaxed);
-    arm_capacity(&p,&mut s);
     3
 }
 #[no_mangle] pub extern "C" fn pr_pg_note_saturated(id:usize){
@@ -259,8 +302,8 @@ pub fn start_reaper()->std::io::Result<()>{
     let Ok(mut s)=p.state.lock()else{return 0};
     loop{
         expire(&p,&mut s);
-        if let Some((conn,_,_))=s.idle.pop(){s.active.insert(conn,false);*out=conn;return 2}
-        if s.total<p.max{s.total+=1;return 1}
+        if !s.waiters.is_empty(){publish_capacity(&p,&mut s);}
+        if let Some(grant)=reserve(&p,&mut s){return claim(&mut s,grant,unsafe{&mut *out})}
         let left=deadline.saturating_duration_since(Instant::now());
         if FIXED32_FAIL_FAST.load(Ordering::Acquire)||left.is_zero(){s.saturated+=1;return 0}
         let Ok((next,_))=p.ready.wait_timeout(s,left)else{return 0};s=next;
@@ -325,11 +368,13 @@ pub fn shutdown(){
     if let Ok(mut threads)=REAPER.lock(){for t in threads.iter(){t.thread().unpark();}for t in threads.drain(..){let _=t.join();}}
     stop_resetters();
     for (i,p) in all().iter().enumerate(){if let Ok(mut s)=p.state.lock(){
+        assert!(s.waiters.is_empty(),"PG waiter queue was not drained");
         let idle=std::mem::take(&mut s.idle);
         for (conn,_,_) in idle{unsafe{pr_pg_close_physical(conn)};s.total-=1;}
         if phrunner::db_profiles::multi(){eprintln!("POSTGRES_LIBPQ_POOL_PROFILE index={}",i+1);}
         eprintln!("POSTGRES_ASYNC_RESET submitted={} completed={}",s.async_submitted,s.async_completed);
         eprintln!("POSTGRES_ASYNC_RESET_PENDING_PEAK {}",s.reset_pending_peak);
+        eprintln!("POSTGRES_FIFO_WAITERS peak={} grants={} cancelled={} remaining={}",s.waiter_peak,s.waiter_grants,s.waiter_cancels,s.waiters.len());
         eprintln!("POSTGRES_LIBPQ_POOL_STATS created={} reused={} reset={} discarded={} saturated={} drained={}",s.created,s.reused,s.reset,s.discarded,s.saturated,s.total==0&&s.active.is_empty()&&s.reset_pending.is_empty()&&s.reset_inflight==0&&s.async_submitted==s.async_completed);
         eprintln!("POSTGRES_LIBPQ_POOL_EXPIRED {}",s.expired);
         eprintln!("POSTGRES_LIBPQ_KEEPALIVE index={} ok={} failed={} reconnected={}",i+1,s.probe_ok,s.probe_failed,s.probe_reconnected);
@@ -341,23 +386,37 @@ pub fn shutdown(){
 mod capacity_tests{
     use super::*;
     #[test]
-    fn armed_capacity_notification_is_level_triggered(){
-        let raw=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};
-        assert!(raw>=0);
-        let p=Pool{max:1,ttl:Duration::from_secs(1),keepalive:None,state:Mutex::new(State::default()),
-            ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:false,capacity_fd:Some(unsafe{OwnedFd::from_raw_fd(raw)})};
-        let readable=||{
-            let mut fd=libc::pollfd{fd:raw,events:libc::POLLIN,revents:0};
-            unsafe{libc::poll(&mut fd,1,0)==1&&fd.revents&libc::POLLIN!=0}
-        };
+    fn armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact(){
+        let p=Pool{max:2,ttl:Duration::from_secs(1),keepalive:None,state:Mutex::new(State::default()),
+            ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:false,fifo_enabled:true};
         let mut s=p.state.lock().unwrap();
-        assert!(!readable());
-        publish_capacity(&p,&mut s);assert!(!readable()); // no waiter
-        arm_capacity(&p,&mut s);assert!(!readable());
-        arm_capacity(&p,&mut s);assert!(!readable());
-        publish_capacity(&p,&mut s);assert!(readable());
-        assert!(readable()); // observer/duplicate does not consume signal
-        arm_capacity(&p,&mut s);assert!(!readable()); // saturation re-arms
-        publish_capacity(&p,&mut s);assert!(readable());
+        s.total=2;
+        let (a,fd_a)=enqueue(&p,&mut s).unwrap();
+        let (b,fd_b)=enqueue(&p,&mut s).unwrap();
+        let (c,fd_c)=enqueue(&p,&mut s).unwrap();
+        let readable=|fd|{let mut f=libc::pollfd{fd,events:libc::POLLIN,revents:0};unsafe{libc::poll(&mut f,1,0)==1&&f.revents&libc::POLLIN!=0}};
+        assert!(!readable(fd_a)&&!readable(fd_b)&&!readable(fd_c));
+        s.total-=1;publish_capacity(&p,&mut s);
+        assert!(readable(fd_a)&&!readable(fd_b)&&!readable(fd_c));
+        assert!(reserve(&p,&mut s).is_none()); // no bypass
+        s.total-=1;publish_capacity(&p,&mut s);
+        assert!(readable(fd_a)&&readable(fd_b)&&!readable(fd_c));
+        cancel(&p,&mut s,a); // a granted slot transfers to c
+        assert!(readable(fd_b)&&readable(fd_c));
+        cancel(&p,&mut s,b);cancel(&p,&mut s,c);
+        assert_eq!(s.total,0);assert!(s.waiters.is_empty());
+        assert_eq!(s.waiter_grants,3);assert_eq!(s.waiter_cancels,3);
+        // An idle physical lease assigned to a cancelled waiter returns
+        // intact (no reset/reconnect) and transfers to the next waiter.
+        s.total=2;
+        let (d,_)=enqueue(&p,&mut s).unwrap();let (e,fd_e)=enqueue(&p,&mut s).unwrap();
+        s.idle.push((123,Instant::now(),None));publish_capacity(&p,&mut s);
+        assert!(!readable(fd_e));
+        cancel(&p,&mut s,d);assert!(readable(fd_e));
+        let i=s.waiters.iter().position(|w|w.ticket==e).unwrap();
+        let w=s.waiters.remove(i).unwrap();let mut out=0;
+        assert_eq!(claim(&mut s,w.grant.unwrap(),&mut out),2);assert_eq!(out,123);
+        assert_eq!(s.active.remove(&123),Some(false));assert!(s.waiters.is_empty());
+        assert_eq!(s.total,2);
     }
 }

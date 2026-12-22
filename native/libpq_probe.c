@@ -59,7 +59,9 @@ extern int pr_pg_configure(size_t,size_t,size_t);
 extern int pr_pg_checkout(size_t,uintptr_t *);
 extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
 extern void pr_pg_note_saturated(size_t);
-extern int pr_pg_capacity_fd(size_t);
+extern int pr_pg_waiter_register(size_t,uint64_t *);
+extern int pr_pg_waiter_checkout(size_t,uint64_t,uintptr_t *);
+extern void pr_pg_waiter_cancel(size_t,uint64_t);
 extern void pr_pg_new_done(size_t,uintptr_t);
 extern void pr_pg_reused(size_t);
 extern void pr_pg_taint(uintptr_t);
@@ -353,17 +355,19 @@ PGconn *__wrap_PQconnectdb(const char *info) {
     int64_t deadline=monotonic_ms()+3000;
     for(int attempts=0;attempts<257;attempts++){
         uintptr_t ptr=0;int kind=cooperative?pr_pg_checkout_cooperative(id,&ptr):pr_pg_checkout(id,&ptr);
-        while(kind==3){
-            int64_t now=monotonic_ms();
-            int fd=pr_pg_capacity_fd(id);
-            // The pool armed eventfd under its state lock on saturation.
-            // A publish before registration remains level-readable.
-            if(now<0||now>=deadline||(fd>=0
-                ?pr_isekai_wait_fd(fd,(uint64_t)(deadline-now),PR_WAIT_READ)
-                :pr_isekai_wait_capacity_tick())!=1){
-                pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");
-            }
-            kind=pr_pg_checkout_cooperative(id,&ptr);
+        if(kind==3){
+            uint64_t ticket=0;
+            int fd=pr_pg_waiter_register(id,&ticket);
+            if(fd<0){pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");}
+            do{
+                int64_t now=monotonic_ms();
+                if(now<0||now>=deadline||pr_isekai_wait_fd(fd,(uint64_t)(deadline-now),PR_WAIT_READ)!=1){
+                    pr_pg_waiter_cancel(id,ticket);
+                    pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");
+                }
+                kind=pr_pg_waiter_checkout(id,ticket,&ptr);
+            }while(kind==3);
+            if(!kind)pr_pg_waiter_cancel(id,ticket);
         }
         if(!kind)return __real_PQconnectdb("phrunner_pool_saturated=1");
         if(kind==1){

@@ -120,7 +120,10 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         if !(1..=32).contains(&settings.count)||settings.prewarm_count()>settings.count{
             return Err("php.isekai.count must be 1..32; prewarm must be 0..count".into());
         }
-        if !raw.php.persistent||raw.php.persistent_auto||raw.php.persistent_bootstrap.is_some()||threads>4{
+        let ci_eight=threads==8&&cfg!(feature="probe-owner-integration")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&std::env::var("TENSEKAI_CI_PROBE_OWNER").as_deref()==Ok("1");
+        if !raw.php.persistent||raw.php.persistent_auto||raw.php.persistent_bootstrap.is_some()||(threads>4&&!ci_eight){
             return Err("php.isekai requires native php.persistent and 1..4 PHP owner threads".into());
         }
     }

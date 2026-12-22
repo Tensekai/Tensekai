@@ -792,7 +792,11 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
             let guard=NATIVE.read().ok()?;
             let s=guard.as_ref()?;
             if !s.direct_handshake{return None}
-            (s.pools.get(profile_id.checked_sub(1)?)?.1.clone(),s.runtime.handle().clone(),s.admission.clone(),s.ids.fetch_add(1,Ordering::Relaxed),s.physical,s.mysqli_scoped)
+            let pool=s.pools.get(profile_id.checked_sub(1)?)?.1.clone();
+            // IDs here are used exclusively to sample diagnostics. Avoid a
+            // shared atomic write on every unprofiled PDO checkout.
+            let id=if pool.profile.enabled{s.ids.fetch_add(1,Ordering::Relaxed)}else{0};
+            (pool,s.runtime.handle().clone(),s.admission.clone(),id,s.physical,s.mysqli_scoped)
         };
         let sampled=pool.profile.enabled&&id%256==0;
         let start=if sampled{Some(Instant::now())}else{None};

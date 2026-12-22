@@ -7,10 +7,10 @@ out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
 driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')
 owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
-assert owners in (1,4)
+assert owners in (1,4,8)
 width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
 demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
-pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners==4 and width==32 else max(width,8 if owners==1 else 32))
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners in (4,8) and width==32 else max(width,8 if owners==1 else 32))
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -20,10 +20,12 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(w
          PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
          )
 env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
-if owners==4:env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+if owners in (4,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
 # Exercise configured production-shaped width, without a conflicting env override.
-config_width=owners==4 and width==32
-if config_width:env.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
+config_width=owners in (4,8) and width==32
+if config_width:
+    env.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
+    env['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2'
 engine='MYSQL' if driver=='mysql' else 'PG'
 prefix=f'PHRUNNER_{engine}_POOL_1_'
 env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
@@ -43,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
     ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight={owners*32 if config_width else 128}\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
     if config_width:
         with conf.open('a') as f:f.write('[php.isekai]\nprewarm=32\n')
     log=out/'server.log'
