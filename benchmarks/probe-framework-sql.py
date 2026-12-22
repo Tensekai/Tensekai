@@ -22,6 +22,8 @@ worker_sweep=os.environ.get('SQL_WORKER_SWEEP')=='1'
 reactor_sweep=os.environ.get('SQL_REACTOR_SWEEP')=='1'
 local_sweep=os.environ.get('SQL_LOCAL_SWEEP')=='1'
 combined_sweep=os.environ.get('SQL_COMBINED_REACTOR_SWEEP')=='1'
+classic_sweep=os.environ.get('SQL_CLASSIC_SWEEP')=='1'
+official_sweep=os.environ.get('SQL_OFFICIAL_SWEEP')=='1'
 dedicated=os.environ.get('SQL_DEDICATED_CPUS')=='1'
 if dedicated:
     # Four-core runners: two service CPUs (four owners unchanged), one load,
@@ -346,6 +348,12 @@ if worker_sweep:
     elif driver=='postgres' and latency_us==0 and pool_limit=='64':
         arms.append('tensekai-worker-local4x32-historic-demand-w8-p128')
 
+if classic_sweep:
+    arms=['tensekai-classic','franken-classic','nginx-fpm','cairo-classic']
+elif official_sweep:
+    arms=['tensekai-worker-serial4-historic','tensekai-worker-local4x32-historic-demand',
+          'tensekai-worker-local4x32-historic-pressuregrace25','franken-worker']
+    if framework=='laravel':arms+=['cairo-world']
 
 rows=[];failures={}
 for rep in range(3):
@@ -418,7 +426,7 @@ for arm in arms:
 for item in summary:
     g=[r['context_switches_per_response'] for r in rows if (r['arm'],r['route'],r['c'])==(item['arm'],item['route'],item['c']) and 'context_switches_per_response' in r]
     if len(g)==3:item['context_switches_per_response']=statistics.median(g)
-report=dict(combined_sweep=combined_sweep,local_sweep=local_sweep,reactor_sweep=reactor_sweep,framework=framework,driver=driver,concurrencies=concurrencies,owners_per_arm={a:arm_workers(a) for a in arms},http_admission_budget_per_arm={a:(512 if worker_sweep else arm_workers(a)*(64 if wide_sweep else 32)) for a in arms if a.startswith("tensekai-worker")},worlds_per_arm={a:arm_width(a) for a in arms},pool_limit_per_arm={a:arm_pool_limit(a) for a in arms if a.startswith("tensekai-worker")},pg_reset_workers=int(os.getenv('SQL_PG_RESET_WORKERS','4')) if driver=='postgres' else None,epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use identical K128 sampled full verification policy and SQL pool. Worker sweep compares four and eight owners on the same assigned CPUs; eight owners are not necessarily eight cores. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms (plus matched demand without eager Fiber when enabled); actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
+report=dict(classic_sweep=classic_sweep,official_sweep=official_sweep,combined_sweep=combined_sweep,local_sweep=local_sweep,reactor_sweep=reactor_sweep,framework=framework,driver=driver,concurrencies=concurrencies,owners_per_arm={a:arm_workers(a) for a in arms},http_admission_budget_per_arm={a:(512 if worker_sweep else arm_workers(a)*(64 if wide_sweep else 32)) for a in arms if a.startswith("tensekai-worker")},worlds_per_arm={a:arm_width(a) for a in arms},pool_limit_per_arm={a:arm_pool_limit(a) for a in arms if a.startswith("tensekai-worker")},pg_reset_workers=int(os.getenv('SQL_PG_RESET_WORKERS','4')) if driver=='postgres' else None,epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use identical K128 sampled full verification policy and SQL pool. Worker sweep compares four and eight owners on the same assigned CPUs; eight owners are not necessarily eight cores. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms (plus matched demand without eager Fiber when enabled); actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

@@ -11,6 +11,21 @@ case "$framework" in
  *) exit 2;;
 esac
 printf '{"name":"tensekai/sql-comparison","require":{%s},"config":{"platform":{"php":"8.5.13"},"allow-plugins":{"symfony/runtime":true}}}\n' "$packages" > "$RUNNER_TEMP/vendor/composer.json"
+# Official package comparison: Composer installs a copy from an exact
+# checked-out adapter commit, also usable inside competitor containers.
+if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
+ python3 - "$framework" "$RUNNER_TEMP/vendor/composer.json" "$SQL_ADAPTER_SOURCE" <<'PYADAPTER'
+from pathlib import Path
+import json,sys
+framework,config,source=sys.argv[1:]
+p=Path(config);d=json.loads(p.read_text());name='tensekai/adapter-'+framework
+assert json.loads((Path(source)/'composer.json').read_text())['name']==name
+d['repositories']=[{'type':'path','url':str(Path(source).resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]
+d['require'][name]='dev-main'
+p.write_text(json.dumps(d))
+PYADAPTER
+ git -C "$SQL_ADAPTER_SOURCE" rev-parse HEAD > "$out/adapter-sha.txt"
+fi
 "$php" -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --prefer-dist
 cp "$RUNNER_TEMP/vendor/composer.lock" "$out/composer.lock"
 python3 "tests/${framework}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output "$out/fixture"
@@ -105,7 +120,28 @@ fi
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
 grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
-if [[ "$framework" == laravel ]]; then
+if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
+ python3 - "$framework" "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PYDISPATCH'
+from pathlib import Path
+import sys
+framework,path=sys.argv[1:];p=Path(path);s=p.read_text()
+start=s.index('function tensei_http_dispatch(')
+end=s.index('\n}',start)+2
+# Keep only the fixture's neutral boot/prewarm; all measured request
+# construction, framework handle/terminate and Laravel DB release are package code.
+if framework=='laravel':
+    s=s.replace("$app->instance('request',Request::create('/'));\n$kernel=$app->make(Kernel::class);\n$kernel->bootstrap();", r"$kernel=\Tensekai\Adapters\Laravel\Lifecycle::bootstrap($app,Request::create('/'));")
+    start=s.index('function tensei_http_dispatch(')
+    end=s.index('\n}',start)+2
+    call=r"\Tensekai\Adapters\Laravel\SnapshotDispatcher::dispatch($GLOBALS['tensei_laravel_app'],$GLOBALS['tensei_laravel_kernel'],$method,$uri,$body,$headers)"
+else:
+    call=r"\Tensekai\Adapters\Symfony\SnapshotDispatcher::dispatch($GLOBALS['tensei_kernel'],$method,$uri,$body,$headers,$detail ? static fn()=>$GLOBALS['tensei_kernel']->getContainer()->get('fixture.state')->tenseiResetCount : null)"
+detail="    static $detail=null;$detail??=getenv('TENSEI_DETAIL')==='1';\n" if framework=='symfony' else ''
+s=s[:start]+ 'function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):array{\n'+detail+'    return '+call+';\n}'+s[end:]
+p.write_text(s)
+PYDISPATCH
+ "$php" -n -l "$RUNNER_TEMP/vendor/vendor/tensekai/adapter-$framework/src/SnapshotDispatcher.php"
+elif [[ "$framework" == laravel ]]; then
  # Keep the application's established, explicit SQL lifecycle (including
  # nested rollback, PDO release, purge), not just the engine lease assertion.
  cp benchmarks/fixtures/laravel-sql-lifecycle.php "$RUNNER_TEMP/laravel-sql-lifecycle.php"
