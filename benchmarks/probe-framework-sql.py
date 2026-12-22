@@ -85,7 +85,7 @@ def verify(product=False, pool=False, scheduler=False):
     if scheduler:assert call('GET','/db/user')[1].get('x-tensei-world') is not None
     clean_db();return jit
 pool_limit=os.getenv('SQL_POOL_LIMIT','32')
-assert pool_limit in ('32','64'),pool_limit
+assert pool_limit in (('32','64','128','256') if driver=='postgres' else ('32','64')),pool_limit
 epoch_warmup=os.getenv('SQL_EPOCH_WARMUP')=='1'
 if epoch_warmup:assert framework=='symfony' and driver in ('mysql','postgres') and latency_us==0
 pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit)

@@ -139,7 +139,7 @@ case "$driver" in
   export PHRUNNER_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
  ;;
  postgres)
-  docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c fsync=on -c synchronous_commit=on -c full_page_writes=on
+  docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on
   for i in {1..90}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
   docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc "SELECT version(); SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('full_page_writes')" | tee "$out/db-durability.tsv"
   grep -Fx on/on/on "$out/db-durability.tsv"
