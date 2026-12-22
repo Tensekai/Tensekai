@@ -50,6 +50,7 @@ extern "C" {
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
+    fn pr_isekai_grace_owner_idle(idle:i32);
     fn pr_isekai_grace_stats(attempts:*mut u64,ready:*mut u64,elapsed:*mut u64);
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
 }
@@ -223,6 +224,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     };
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let optimized=mode=="reactor";
+    let adaptive_grace=optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
     let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
     let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
     let adaptive=matches!(mode.as_str(),"local"|"reactor")&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
@@ -259,6 +261,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 live_mask&=!(1u64<<id);
                 let mut f=slots[id].take().unwrap();
                 assert!(broker.cancel(id,f.generation,f.ticket));
+                if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(0)};}
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}else{drop(f);}
@@ -301,6 +304,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
+            if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
             let(start,wait_ns)=f.start(id,direct,optimized);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
@@ -353,6 +357,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let gone=f.closed();let ok=status==1&&!gone;
             if profile{if let Some(age)=broker.ready_age_ns(){sample(&mut phases.ready_age,age.into());}}
             let t=profile.then(Instant::now);
+            if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0&&ok))};}
             let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
             match resumed{
@@ -370,7 +375,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     broker.shutdown();
     let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);
     unsafe{pr_isekai_grace_stats(&mut attempts,&mut hits,&mut elapsed)};
-    if attempts>0{println!("TENSEKAI_PROBE_GRACE owner={owner} attempts={attempts} ready={hits} wait_ns={elapsed}");}
+    if attempts>0||adaptive_grace{println!("TENSEKAI_PROBE_GRACE owner={owner} attempts={attempts} ready={hits} wait_ns={elapsed}");}
     if pressure{println!("TENSEKAI_PROBE_REACTOR_PRESSURE owner={owner} min_budget={min_budget} throttled={throttled}");}
     if reuse{
         assert_eq!(admitted,reused);

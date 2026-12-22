@@ -5,16 +5,20 @@ use std::{error::Error, net::SocketAddr, path::{Path,PathBuf}};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 fn default_listen()->SocketAddr { "127.0.0.1:8080".parse().unwrap() }
-// A conservative installation default, not a claim of per-host benchmarking.
-// Explicit thread settings retain their previous range.
-fn recommended_threads(available:usize)->usize { available.clamp(1,4) }
-fn default_threads()->usize { recommended_threads(std::thread::available_parallelism().map(|v|v.get()).unwrap_or(4)) }
+// Two PHP owners per effective logical CPU, bounded by the admitted
+// topology. The caller can override the recommendation in server.php_threads.
+fn recommended_threads(available:usize,limit:usize)->usize { available.max(1).saturating_mul(2).min(limit) }
+fn default_threads(limit:usize)->usize { recommended_threads(std::thread::available_parallelism().map(|v|v.get()).unwrap_or(2),limit) }
 #[cfg(test)]
 mod thread_defaults {
-    #[test] fn capped_recommendation() {
-        for (cpus,expected) in [(0,1),(1,1),(2,2),(3,3),(4,4),(8,4),(128,4)] {
-            assert_eq!(super::recommended_threads(cpus),expected);
+    #[test] fn two_per_cpu_with_topology_limit() {
+        for (cpus,expected) in [(0,2),(1,2),(2,4),(3,6),(4,8),(8,16),(128,128)] {
+            assert_eq!(super::recommended_threads(cpus,128),expected);
         }
+        assert_eq!(super::recommended_threads(3,8),6);
+        assert_eq!(super::recommended_threads(4,8),8);
+        assert_eq!(super::recommended_threads(64,8),8);
+        assert_eq!(super::recommended_threads(4,4),4);
     }
 }
 fn default_public()->PathBuf { "public".into() }
@@ -24,7 +28,7 @@ fn default_true()->bool {true}
 #[serde(deny_unknown_fields)]
 struct Server {
     #[serde(default="default_listen")] listen:SocketAddr,
-    #[serde(default="default_threads")] php_threads:usize,
+    #[serde(default)] php_threads:Option<usize>,
     max_inflight:Option<usize>,
     #[serde(default)] tls:Option<Tls>,
     #[serde(default)] hosts:Vec<String>,
@@ -32,7 +36,7 @@ struct Server {
     http3:Option<crate::quic_transport::Limits>,
 }
 impl Default for Server {
-    fn default()->Self { Self { listen:default_listen(), php_threads:default_threads(),max_inflight:None,tls:None,hosts:Vec::new(),http2_max_streams:None,http3:None } }
+    fn default()->Self { Self { listen:default_listen(), php_threads:None,max_inflight:None,tls:None,hosts:Vec::new(),http2_max_streams:None,http3:None } }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +123,11 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         }
     }
     if http2_max_streams.is_some_and(|n|!(1..=1024).contains(&n)){return Err("server.http2_max_streams must be 1..1024".into())}
-    let threads=raw.server.php_threads;
+    let protected_probe=std::env::var("PHRUNNER_REQUIRE_PROBE_DEPLOY").as_deref()==Ok("1");
+    // The original protected serial owner is qualified separately from
+    // the legacy Fixed32 engine. Never widen the latter by default.
+    let auto_limit=if protected_probe{8}else if raw.php.persistent||raw.php.isekai.is_some(){4}else{128};
+    let threads=raw.server.php_threads.unwrap_or_else(||default_threads(auto_limit));
     let listen=raw.server.listen;
     if listen.port()==0||(!public_tls&&!public_http&&!listen.ip().is_loopback())||
         (public_tls&&(public_http||(raw.server.tls.is_some()==pending_tls)||hosts.is_empty()||(listen.port()<1024&&listen.port()!=443)))||
@@ -131,17 +139,17 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         if !(1..=32).contains(&settings.count)||settings.prewarm_count()>settings.count{
             return Err("php.isekai.count must be 1..32; prewarm must be 0..count".into());
         }
-        let ci_eight=threads==8&&cfg!(feature="probe-owner-integration")
+        let ci_wide=(5..=8).contains(&threads)&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&std::env::var("TENSEKAI_CI_PROBE_OWNER").as_deref()==Ok("1");
-        if !raw.php.persistent||raw.php.persistent_auto||raw.php.persistent_bootstrap.is_some()||(threads>4&&!ci_eight){
+        if !raw.php.persistent||raw.php.persistent_auto||raw.php.persistent_bootstrap.is_some()||(threads>4&&!ci_wide){
             return Err("php.isekai requires native php.persistent and 1..4 PHP owner threads".into());
         }
     }
     let native_default=cfg!(feature="core-default")&&raw.php.persistent
         &&!public_tls&&!public_http&&!pending_tls&&http3.is_none();
     let inflight=raw.server.max_inflight.unwrap_or_else(||raw.php.isekai.map_or_else(
-        ||if native_default {threads*32}else{128.max(threads*4)},|v|threads*v.count));
+        ||if protected_probe {128}else if native_default {threads*32}else{128.max(threads*4)},|v|threads*v.count));
     if raw.php.isekai.is_some_and(|v|inflight!=threads*v.count){
         return Err("server.max_inflight must equal php_threads * php.isekai.count".into());
     }
@@ -268,7 +276,7 @@ pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:boo
     finish(&base,FileConfig {
         server:Server {
             listen:SocketAddr::from(([127,0,0,1],port)),
-            php_threads:args.get(2).map(|v|v.parse()).transpose()?.unwrap_or_else(default_threads),
+            php_threads:args.get(2).map(|v|v.parse()).transpose()?,
             max_inflight:args.get(3).map(|v|v.parse()).transpose()?,
             tls:None,
             hosts:Vec::new(),

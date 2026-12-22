@@ -7,10 +7,10 @@ out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
 driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')
 owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
-assert owners in (1,4,8)
+assert owners in (1,4,6,8)
 width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
 demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
-pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners in (4,8) and width==32 else max(width,8 if owners==1 else 32))
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners in (4,6,8) and width==32 else max(width,8 if owners==1 else 32))
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -20,9 +20,9 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(w
          PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
          )
 env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
-if owners in (4,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+if owners in (4,6,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
 # Exercise configured production-shaped width, without a conflicting env override.
-config_width=owners in (4,8) and width==32
+config_width=owners in (4,6,8) and width==32
 if config_width:
     env.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
     env['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2'
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
                 clients=owners*width if config_width else max(48,width*2)
-                if config_width and owners==8:
+                if config_width and owners>=6:
                     # Slot zero/low indices are intentionally preferred on the hot path.
                     # A closed wave of 256 clients drains before the next wave and
                     # under-exercises high slots with only 64 physical connections.

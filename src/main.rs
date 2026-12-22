@@ -1050,7 +1050,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Ok(())
     }
     if args.iter().any(|x|x=="--help"||x=="-h"){
-        println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
+        println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 two PHP threads per available CPU (bounded by mode), max(128, threads*4) in-flight");return Ok(())
     }
     let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
@@ -1219,7 +1219,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             &&std::env::var("PHRUNNER_REQUIRE_K128_DEPLOY").as_deref()==Ok("1")
             &&core_transport&&handoff_sock.as_ref().is_some_and(handoff::protected_parent)
             &&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()
-            &&tls.is_none()&&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
+            &&tls.is_none()&&inline_persistent&&php_enabled&&(1..=8).contains(&threads)&&inflight==128
             &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
             &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
             &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
@@ -1235,15 +1235,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // owner qualification. This does not grant production admission to the
     // experimental scheduler or bypass the protected buffered ABI.
     let probe_toml=isekai.filter(|v|v.prewarm_count()==v.count);
-    let ci_eight=threads==8&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+    let ci_wide=(5..=8).contains(&threads)&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_PROBE_OWNER").as_deref()==Ok("1");
     let probe_owner=managed_probe||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
         None=>false,
         Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&core_transport&&(handoff_sock.is_none()||ci_probe_handoff)
-            &&inline_persistent&&php_enabled&&((1..=4).contains(&threads)||ci_eight)
-            &&(isekai.is_none()&&inflight==(if ci_eight{256}else{128})||probe_toml.is_some_and(|v|inflight==threads*v.count))
+            &&inline_persistent&&php_enabled&&((1..=4).contains(&threads)||ci_wide)
+            &&(isekai.is_none()&&inflight==(if ci_wide{threads*32}else{128})||probe_toml.is_some_and(|v|inflight==threads*v.count))
             &&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
             &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
             &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
@@ -1331,7 +1331,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&matches!(std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref(),Ok("local"|"reactor"));
         let valid_topology=if toml_probe_scheduler{
-            ((1..=4).contains(&threads)||ci_eight)&&width.to_str().and_then(|s|s.parse::<usize>().ok())==probe_toml.map(|v|v.count)
+            ((1..=4).contains(&threads)||ci_wide)&&width.to_str().and_then(|s|s.parse::<usize>().ok())==probe_toml.map(|v|v.count)
         }else if multi_scheduler {threads==4&&(width.to_str()==Some("4")||local32)}
             else {threads==1&&(matches!(width.to_str(),Some("2"|"3"|"4"))||local32)};
         if !probe_owner||!valid_topology||
@@ -1347,10 +1347,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // the benchmark HTTP admission budget. A completed response can still
     // hold its permit in the transport when the next request arrives.
     let http_admission_limit=match std::env::var_os("TENSEKAI_CI_HTTP_ADMISSION_HEADROOM"){
-        Some(v) if v=="2"&&probe_owner&&!managed_probe&&(threads==4||ci_eight)&&inflight==threads*32
+        Some(v) if v=="2"&&probe_owner&&!managed_probe&&(threads==4||ci_wide)&&inflight==threads*32
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")=>512,
         None=>inflight,
-        Some(v) if v=="1"&&probe_owner&&!managed_probe&&(threads==4||ci_eight)&&inflight==threads*32
+        Some(v) if v=="1"&&probe_owner&&!managed_probe&&(threads==4||ci_wide)&&inflight==threads*32
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")=>inflight*2,
         Some(_)=>return Err("HTTP admission headroom requires the restricted four-owner CI probe".into())
     };
@@ -1361,7 +1361,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Tune independent PostgreSQL reset concurrency only inside the
     // restricted scheduler qualification, never in normal server startup.
     if let Some(v)=std::env::var_os("TENSEKAI_CI_PG_RESET_WORKERS"){
-        if v!="16"||!probe_owner||managed_probe||!(threads==4||ci_eight)
+        if v!="16"||!probe_owner||managed_probe||!(threads==4||ci_wide)
             ||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
             ||std::env::var("PHRUNNER_PG_POOL_COUNT").as_deref()!=Ok("1")
             ||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()

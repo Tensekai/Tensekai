@@ -8,7 +8,7 @@
 |---|---|---|
 | server | table, optional | Defaults below |
 | server.listen | socket string, 127.0.0.1:8080 | Nonzero loopback for standalone; managed public endpoint matches master |
-| server.php_threads | integer, available CPU count capped 4 (fallback 4) | 1–128 explicit (Isekai protected topology 1–4); static-only does not start PHP threads |
+| server.php_threads | integer, 2 × available logical CPUs; capped 128 in Classic, 8 in protected historical Isekai, 4 in legacy Fixed32 (fallback 4) | 1–128 explicit (Isekai protected topology 1–8; legacy Fixed32 1–4); static-only does not start PHP threads |
 | server.max_inflight | integer, max(128, threads*4) | threads–4096 |
 | server.hosts | string array, [] | Up to 128 valid DNS/IPv4 names; managed explicit nonempty exact allowlist |
 | server.tls | optional table | certificate + private_key required if present |

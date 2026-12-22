@@ -19,6 +19,8 @@ static _Thread_local pr_wait_cancel_fn direct_cancel;
 static _Thread_local const void *direct_context;
 static _Thread_local uint64_t direct_wait_ns;
 static _Thread_local uint64_t grace_attempts,grace_ready,grace_ns;
+static _Thread_local int grace_owner_idle;
+void pr_isekai_grace_owner_idle(int idle){grace_owner_idle=idle!=0;}
 void pr_isekai_grace_stats(uint64_t *attempts,uint64_t *ready,uint64_t *elapsed){
     *attempts=grace_attempts;*ready=grace_ready;*elapsed=grace_ns;
 }
@@ -103,7 +105,14 @@ int pr_isekai_wait_fd(int fd,uint64_t timeout_ms,int interest){
         }
         struct pollfd p={.fd=fd,.events=interest==PR_WAIT_READ?POLLIN:POLLOUT};
         int n;
-        if(grace_us&&timeout_ms>1){
+        static _Thread_local int adaptive_grace=-1;
+        if(adaptive_grace<0){
+            const char *v=getenv("TENSEKAI_CI_READY_GRACE_ADAPTIVE");
+            adaptive_grace=v&&!strcmp(v,"1");
+        }
+        // If another world can make progress, yield immediately instead
+        // of sleeping on this owner's thread.
+        if(grace_us&&timeout_ms>1&&(!adaptive_grace||grace_owner_idle)){
             uint64_t start=monotonic_ns();
             struct timespec ts={.tv_sec=0,.tv_nsec=(long)grace_us*1000};
             n=ppoll(&p,1,&ts,NULL);
