@@ -1345,6 +1345,20 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if http_admission_limit!=inflight{
         println!("TENSEKAI_PROBE_HTTP_ADMISSION configured={} effective={}",inflight,http_admission_limit);
     }
+    // Tune independent PostgreSQL reset concurrency only inside the
+    // restricted scheduler qualification, never in normal server startup.
+    if let Some(v)=std::env::var_os("TENSEKAI_CI_PG_RESET_WORKERS"){
+        if v!="16"||!probe_owner||managed_probe||threads!=4
+            ||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+            ||std::env::var("PHRUNNER_PG_POOL_COUNT").as_deref()!=Ok("1")
+            ||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
+            ||std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()!=Ok("1")
+            ||std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()!=Ok("1"){
+            return Err("PG reset worker tuning requires restricted four-owner CI scheduler".into())
+        }
+        libpq_pool::enable_probe_reset_parallelism();
+    }
+    std::env::remove_var("TENSEKAI_CI_PG_RESET_WORKERS");
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){

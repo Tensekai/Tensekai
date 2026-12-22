@@ -157,7 +157,9 @@ def launch(arm,folder,profile=False):
                 if adaptive:e['TENSEKAI_CI_ADAPTIVE_READY']='1'
                 if variant in ('combined','buffers','demand','preborn'):e['TENSEKAI_CI_REUSE_FRAMES']='1'
                 if variant in ('combined','stack','demand','preborn'):e['TENSEKAI_CI_REUSE_FIBER_STACK']='1'
-                if variant in ('combined','reset','demand','preborn'):e['TENSEKAI_CI_ASYNC_SQL_RESET']='1'
+                if variant in ('combined','reset','demand','preborn'):
+                    e['TENSEKAI_CI_ASYNC_SQL_RESET']='1'
+                    if driver=='postgres' and os.getenv('SQL_PG_RESET_WORKERS')=='16':e['TENSEKAI_CI_PG_RESET_WORKERS']='16'
                 if variant in ('combined','acquire','demand','preborn'):e['TENSEKAI_CI_COOPERATIVE_ACQUIRE']='1'
                 if variant=='demand':e['TENSEKAI_CI_DEMAND_IO_US']='250'
                 if variant=='preborn' or (width==32 and variant=='demand'):e['TENSEKAI_CI_PREBORN_FIBER']='1'
@@ -239,6 +241,9 @@ def launch(arm,folder,profile=False):
                 marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
                 m=re.search(marker+r' submitted=(\d+) completed=(\d+)',output)
                 assert m and int(m[1])>0 and m[1]==m[2],(arm,'async reset missing/incomplete',output[-8000:])
+                if driver=='postgres' and os.getenv('SQL_PG_RESET_WORKERS')=='16':
+                    assert 'POSTGRES_ASYNC_RESET_WORKERS index=1 count=16' in output,(arm,'reset worker proof missing')
+                    assert re.search(r'POSTGRES_ASYNC_RESET_PENDING_PEAK \d+',output),(arm,'reset backlog proof missing')
             if variant in ('combined','buffers','demand','preborn'):
                 reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',output)
                 assert len(reuse)==workers and all(int(n)>0 and int(w)==width for _,w,n in reuse),(arm,reuse)
@@ -350,7 +355,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,workload=workloads[path],worlds_per_owner=arm_width(arm),c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,concurrencies=concurrencies,owners=4,http_admission_budget=256 if wide_sweep else 128,worlds_per_arm={a:arm_width(a) for a in arms},pool_limit=int(pool_limit),epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms; actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
+report=dict(framework=framework,driver=driver,concurrencies=concurrencies,owners=4,http_admission_budget=256 if wide_sweep else 128,worlds_per_arm={a:arm_width(a) for a in arms},pool_limit=int(pool_limit),pg_reset_workers=int(os.getenv('SQL_PG_RESET_WORKERS','4')) if driver=='postgres' else None,epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms; actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

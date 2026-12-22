@@ -6,7 +6,7 @@ struct State {
     idle:Vec<(usize,Instant,Option<Instant>)>,active:HashMap<usize,bool>,total:usize,
     created:u64,reused:u64,reset:u64,discarded:u64,saturated:u64,expired:u64,
     probe_ok:u64,probe_failed:u64,probe_reconnected:u64,
-    reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,
+    reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,reset_pending_peak:usize,
     capacity_armed:bool,
 }
 struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,capacity_fd:Option<OwnedFd>}
@@ -20,6 +20,8 @@ static PG_COOP_SATURATED:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU
 pub fn enable_fixed32_fail_fast(){FIXED32_FAIL_FAST.store(true,Ordering::Release);}
 static REAPER:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
 static RESETTERS:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
+static PROBE_RESET_WORKERS:AtomicBool=AtomicBool::new(false);
+pub fn enable_probe_reset_parallelism(){PROBE_RESET_WORKERS.store(true,Ordering::Release);}
 fn async_reset_enabled()->bool{
     std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
         &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -184,7 +186,9 @@ fn start_resetters(pools:&[Arc<Pool>])->std::io::Result<()>{
     if !threads.is_empty(){return Err(std::io::Error::other("PG resetters already started"))}
     for (index,p) in pools.iter().enumerate(){
         if !p.async_reset{continue}
-        for worker in 0..p.max.min(4){
+        let count=p.max.min(if PROBE_RESET_WORKERS.load(Ordering::Acquire){16}else{4});
+        eprintln!("POSTGRES_ASYNC_RESET_WORKERS index={} count={}",index+1,count);
+        for worker in 0..count{
             let p=p.clone();
             match thread::Builder::new().name(format!("tensekai-pg-reset-{}-{}",index+1,worker)).spawn(move||reset_worker(&p)){
                 Ok(t)=>threads.push(t),
@@ -306,6 +310,7 @@ pub fn start_reaper()->std::io::Result<()>{
     if s.active.contains_key(&conn)||s.idle.iter().any(|x|x.0==conn)||s.reset_pending.contains(&conn)
         ||s.reset_pending.len()+s.reset_inflight>=p.max{std::process::abort()}
     s.reset_pending.push_back(conn);s.async_submitted+=1;
+    s.reset_pending_peak=s.reset_pending_peak.max(s.reset_pending.len());
     p.reset_ready.notify_one();1
 }
 #[no_mangle] pub extern "C" fn pr_pg_return(id:usize,conn:usize){
@@ -324,6 +329,7 @@ pub fn shutdown(){
         for (conn,_,_) in idle{unsafe{pr_pg_close_physical(conn)};s.total-=1;}
         if phrunner::db_profiles::multi(){eprintln!("POSTGRES_LIBPQ_POOL_PROFILE index={}",i+1);}
         eprintln!("POSTGRES_ASYNC_RESET submitted={} completed={}",s.async_submitted,s.async_completed);
+        eprintln!("POSTGRES_ASYNC_RESET_PENDING_PEAK {}",s.reset_pending_peak);
         eprintln!("POSTGRES_LIBPQ_POOL_STATS created={} reused={} reset={} discarded={} saturated={} drained={}",s.created,s.reused,s.reset,s.discarded,s.saturated,s.total==0&&s.active.is_empty()&&s.reset_pending.is_empty()&&s.reset_inflight==0&&s.async_submitted==s.async_completed);
         eprintln!("POSTGRES_LIBPQ_POOL_EXPIRED {}",s.expired);
         eprintln!("POSTGRES_LIBPQ_KEEPALIVE index={} ok={} failed={} reconnected={}",i+1,s.probe_ok,s.probe_failed,s.probe_reconnected);
