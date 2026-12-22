@@ -706,6 +706,7 @@ pub unsafe extern "C" fn pr_mysql_native_select(scheme:*const u8,n:usize,user:*c
 // Dropping a cancelled pending handle aborts the task and discards any
 // completed but unpublished physical lease (Lease::drop owns both permits).
 static NATIVE_PENDING_ACTIVE:AtomicU64=AtomicU64::new(0);
+pub fn pending_acquisitions()->u64{NATIVE_PENDING_ACTIVE.load(Ordering::Relaxed)}
 static NATIVE_PENDING_SUBMITTED:AtomicU64=AtomicU64::new(0);
 static NATIVE_PENDING_FINISHED:AtomicU64=AtomicU64::new(0);
 struct PendingAcquireTaskGuard;

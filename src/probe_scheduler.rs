@@ -87,14 +87,14 @@ extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
 }
 struct Frame {
-    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
 }
 impl Frame {
     fn allocate()->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None})
     }
     fn bind(&mut self,job:Job){
         assert!(self.job.is_none());
@@ -112,9 +112,23 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
-        let fields:Vec<_>=job.vars.iter().filter_map(|(k,v)|{
+        let mut fields=Vec::new();let mut hs=Vec::new();
+        if optimized{
+            self.names.reserve(job.vars.iter().map(|(k,_)|k.len().max(14)).sum());
+            for (k,v) in &job.vars{
+                if v.is_empty(){continue}
+                let offset=self.names.len();
+                match k.as_ref(){
+                    "CONTENT_TYPE"=>self.names.extend_from_slice(b"content-type"),
+                    "CONTENT_LENGTH"=>self.names.extend_from_slice(b"content-length"),
+                    k if k.starts_with("HTTP_")=>self.names.extend(k.as_bytes()[5..].iter().map(|&b|if b==b'_'{b'-'}else{b.to_ascii_lowercase()})),
+                    _=>continue
+                }
+                self.spans.push(Header{name:Span::of(&self.names[offset..]),value:Span::of(v.as_bytes())});
+            }
+        }else{fields.extend(job.vars.iter().filter_map(|(k,v)|{
             let name=match k.as_ref(){
                 "CONTENT_TYPE"=>"content-type".to_owned(),
                 "CONTENT_LENGTH"=>"content-length".to_owned(),
@@ -122,15 +136,17 @@ impl Frame {
                 _=>return None,
             };
             (!v.is_empty()).then_some((name,v))
-        }).collect();
-        let hs:Vec<_>=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+        }));
+        hs.extend(fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));}
+        let hs=if optimized{&self.spans}else{&hs};
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
-        if direct{
+        let result=if direct{
             assert_eq!(id,0);
             let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
                 direct_cancel,(job as *const Job).cast())};
             (0,wait)
-        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)}
+        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
+        self.spans.clear();self.names.fill(0);self.names.clear();result
     }
     fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
@@ -141,11 +157,15 @@ impl Frame {
         assert_ne!(self.ticket,0,"readiness registration");
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
-    fn publish(&mut self,id:usize,owner:usize)->bool{
+    fn publish(&mut self,id:usize,owner:usize,optimized:bool)->bool{
         if self.closed(){return false}
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
-        let mut lines=Vec::with_capacity(self.output.header_len);let mut pos=0;
+        let mut lines=Vec::new();let mut pos=0;
+        if !optimized{lines.reserve(self.output.header_len);}
+        let job=self.job.as_mut().expect("bound scheduler frame");
+        let body=admitted_body(self.body[..self.output.body_len].to_vec(),job._admission.clone());
+        let mut r=Response::new(body);*r.status_mut()=status;
         while pos<self.output.header_len{
             assert!(self.output.header_len-pos>=4);
             let k=u16::from_be_bytes([self.headers[pos],self.headers[pos+1]])as usize;
@@ -153,17 +173,40 @@ impl Frame {
             pos+=4;assert!(k+v<=self.output.header_len-pos);
             let name=HeaderName::from_bytes(&self.headers[pos..pos+k]).unwrap();pos+=k;
             let value=HeaderValue::from_bytes(&self.headers[pos..pos+v]).unwrap();pos+=v;
-            lines.extend_from_slice(name.as_str().as_bytes());lines.extend_from_slice(b": ");
-            lines.extend_from_slice(value.as_bytes());lines.push(b'\n');
+            if optimized{
+                if name!=header::CONNECTION&&hop_by_hop(name.as_str()){continue}
+                let mut bytes=value.as_bytes();
+                while bytes.first().is_some_and(|b|*b==b' '||*b==b'\t'){bytes=&bytes[1..]}
+                if let Ok(v)=HeaderValue::from_bytes(bytes){r.headers_mut().append(name,v);}
+            }else{
+                lines.extend_from_slice(name.as_str().as_bytes());lines.extend_from_slice(b": ");
+                lines.extend_from_slice(value.as_bytes());lines.push(b'\n');
+            }
         }
-        let job=self.job.as_mut().expect("bound scheduler frame");
-        let mut r=response_headers(status,&lines,admitted_body(self.body[..self.output.body_len].to_vec(),job._admission.clone()));
+        let mut r=if optimized{finish_response_headers(r)}else{response_headers(status,&lines,r.into_body())};
         r.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&owner.to_string()).unwrap());
         r.headers_mut().insert("x-tensei-world",HeaderValue::from_str(&id.to_string()).unwrap());
         job.reply.take().unwrap().send(r).is_ok()
     }
 }
-pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize){
+fn pressure_budget(width:usize,budget:usize,pending:u64)->usize{
+    if pending>width as u64/2{budget.saturating_sub(2).max(width.min(4))}
+    else if pending==0{(budget+1).min(width)}
+    else{budget}
+}
+#[cfg(test)]
+mod pressure_tests{
+    use super::pressure_budget;
+    #[test]fn bounded_recovery(){
+        let mut b=32;
+        for _ in 0..32{b=pressure_budget(32,b,100);}
+        assert_eq!(b,4);
+        assert_eq!(pressure_budget(32,b,1),4);
+        for _ in 0..32{b=pressure_budget(32,b,0);}
+        assert_eq!(b,32);
+    }
+}
+pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
     let _guard=FailClosed;
@@ -174,12 +217,16 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let mut broker=match mode.as_str(){
         "tokio"=>{assert_eq!(broker::isekai_ready_init(),1);Waits::Tokio},
         "local"=>Waits::Local(local_wait::LocalWait::new(width)),
+        "reactor"=>Waits::Local(local_wait::LocalWait::reactor(width,wake.as_ref().unwrap().fd(owner))),
         _=>panic!("invalid readiness backend")
     };
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
-    let adaptive=mode=="local"&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
+    let optimized=mode=="reactor";
+    let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
+    let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
+    let adaptive=matches!(mode.as_str(),"local"|"reactor")&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
     let mut demand=std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
-        assert_eq!(mode,"local");let us:u64=v.parse().expect("valid demand threshold");
+        assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
     });
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
@@ -197,6 +244,12 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let(mut admitted,mut completed,mut abandoned,mut waits,mut cancelled,mut peak)=(0u64,0u64,0u64,0u64,0u64,0usize);
     ready.send(()).unwrap();
     loop{
+        tick=tick.wrapping_add(1);
+        if pressure&&tick%32==0{
+            let pending=crate::libpq_pool::waiting_pressure()+phrunner::mysql_wire::pending_acquisitions();
+            budget=pressure_budget(width,budget,pending);
+            min_budget=min_budget.min(budget);
+        }
         let mut inspect=live_mask;
         while inspect!=0{
             let id=inspect.trailing_zeros() as usize;
@@ -222,6 +275,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if closed{break}
             let vacant=capacity_mask&!live_mask;
             if vacant==0{break}
+            if live_mask.count_ones() as usize>=budget{throttled+=1;break}
             let id=vacant.trailing_zeros() as usize;
             let job=if live_mask!=0{
                 match rx.try_recv(){Ok(j)=>Some(j),Err(crossbeam_channel::TryRecvError::Empty)=>None,
@@ -246,7 +300,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
-            let(start,wait_ns)=f.start(id,direct);
+            let(start,wait_ns)=f.start(id,direct,optimized);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;
@@ -266,7 +320,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if let Some(t)=t{sample(&mut phases.start,t.elapsed().as_nanos());}
             match start{
                 0=>{
-                    if f.publish(id,owner){completed+=1}else{abandoned+=1}
+                    if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
@@ -278,7 +332,16 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         }
         if live_mask==0{if closed{break}continue}
         let t=profile.then(Instant::now);
-        let completion=completion.or_else(||broker.take(live_mask!=capacity_mask));
+        let completion=completion.or_else(||{
+            let vacant=(live_mask.count_ones() as usize)<budget;
+            if let Some(w)=wake.as_ref(){
+                if vacant&&!closed{
+                    w.arm(owner);
+                    let c=if !rx.is_empty(){broker.ready_now()}else{broker.take(false)};
+                    w.disarm(owner);c
+                }else{broker.take(false)}
+            }else{broker.take(vacant)}
+        });
         if let Some(t)=t{sample(&mut phases.take,t.elapsed().as_nanos());}
         if let Some((id,generation,ticket,status))=completion{
             assert!(live_mask&(1u64<<id)!=0);
@@ -293,7 +356,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
             match resumed{
                 0=>{
-                    if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner){completed+=1}else{abandoned+=1}
+                    if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{assert!(ok);let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
@@ -304,6 +367,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    if pressure{println!("TENSEKAI_PROBE_REACTOR_PRESSURE owner={owner} min_budget={min_budget} throttled={throttled}");}
     if reuse{
         assert_eq!(admitted,reused);
         assert!(idle.iter().all(|x|x.as_ref().is_some_and(|f|f.job.is_none())));

@@ -15,6 +15,8 @@ static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
 // wait for a sibling Fiber to release a session while blocking its owner.
 static FIXED32_FAIL_FAST:AtomicBool=AtomicBool::new(false);
+static PG_WAITING:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn waiting_pressure()->u64{PG_WAITING.load(Ordering::Relaxed)}
 static PG_COOP_ATTEMPTS:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
 static PG_COOP_SATURATED:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
 pub fn enable_fixed32_fail_fast(){FIXED32_FAIL_FAST.store(true,Ordering::Release);}
@@ -73,7 +75,7 @@ fn publish_capacity(p:&Pool,s:&mut State){
     // be assigned in this pass, independently of when its owner resumes.
     while let Some(i)=s.waiters.iter().position(|w|w.grant.is_none()){
         let Some(grant)=reserve(p,s)else{break};
-        let w=&mut s.waiters[i];w.grant=Some(grant);signal(&w.fd);
+        let w=&mut s.waiters[i];w.grant=Some(grant);PG_WAITING.fetch_sub(1,Ordering::Relaxed);signal(&w.fd);
         s.waiter_grants+=1;
     }
     p.ready.notify_one();
@@ -83,6 +85,7 @@ fn enqueue(p:&Pool,s:&mut State)->Option<(u64,i32)>{
     let fd=event_fd().ok()?;let raw=fd.as_raw_fd();
     s.next_waiter=s.next_waiter.checked_add(1).expect("PG waiter ticket exhaustion");
     let ticket=s.next_waiter;
+    PG_WAITING.fetch_add(1,Ordering::Relaxed);
     s.waiters.push_back(Waiter{ticket,fd,grant:None});
     s.waiter_peak=s.waiter_peak.max(s.waiters.len());
     publish_capacity(p,s);Some((ticket,raw))
@@ -93,6 +96,7 @@ fn cancel(p:&Pool,s:&mut State,ticket:u64){
     if let Some(grant)=waiter.grant{
         match grant{Reservation::Idle(idle)=>s.idle.push(idle),Reservation::New=>s.total-=1}
     }
+    else{PG_WAITING.fetch_sub(1,Ordering::Relaxed);}
     s.waiter_cancels+=1;publish_capacity(p,s);
 }
 #[no_mangle] pub unsafe extern "C" fn pr_pg_waiter_register(id:usize,ticket:*mut u64)->i32{

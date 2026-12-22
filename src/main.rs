@@ -1,6 +1,8 @@
 mod shutdown;
 #[cfg(feature="probe-owner-integration")]
 mod probe_owner;
+#[cfg(feature="probe-owner-integration")]
+mod probe_wake;
 mod handoff;
 mod handoff_tls;
 mod tls_expiry;
@@ -136,6 +138,8 @@ struct Job {
 }
 struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
 struct App {
+    #[cfg(feature="probe-owner-integration")]
+    probe_wake:Option<Arc<probe_wake::WakeHub>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
@@ -305,6 +309,9 @@ fn response_headers(status:StatusCode,headers:&[u8],body:Body)->Reply{
         while val.first().is_some_and(|b|*b==b' '||*b==b'\t'){val=&val[1..]}
         if let Ok(value)=HeaderValue::from_bytes(val){res.headers_mut().append(name,value);}
     }
+    finish_response_headers(res)
+}
+fn finish_response_headers(mut res:Reply)->Reply{
     // Connection-nominated response fields must never escape the origin hop.
     for name in connection_tokens(res.headers()){res.headers_mut().remove(name);}
     res.headers_mut().remove(header::CONNECTION);
@@ -793,6 +800,8 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
         return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
     }
+    #[cfg(feature="probe-owner-integration")]
+    if let Some(w)=&app.probe_wake{w.notify();}
     match tokio::time::timeout(Duration::from_secs(60),rx).await{
         Ok(Ok(mut r))=>{
             // HTTP body suppression is enforced at the boundary even if PHP echoes.
@@ -1259,11 +1268,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             }else{
                 let count=settings.count.to_string();
                 if std::env::var("TENSEKAI_PROBE_FIBER_SLOTS").is_ok_and(|v|v!=count)||
-                    std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").is_ok_and(|v|v!="local"){
+                    std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").is_ok_and(|v|!matches!(v.as_str(),"local"|"reactor")){
                     return Err("TOML Isekai settings conflict with qualification environment".into())
                 }
                 std::env::set_var("TENSEKAI_PROBE_FIBER_SLOTS",&count);
-                std::env::set_var("TENSEKAI_PROBE_WAIT_BACKEND","local");
+                if std::env::var_os("TENSEKAI_PROBE_WAIT_BACKEND").is_none(){std::env::set_var("TENSEKAI_PROBE_WAIT_BACKEND","local");}
                 if settings.adaptive{std::env::set_var("TENSEKAI_CI_ADAPTIVE_READY","1");}
                 else if std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1"){
                     return Err("TOML adaptive=false conflicts with qualification environment".into())
@@ -1287,7 +1296,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     std::env::remove_var("TENSEKAI_CI_MULTI_OWNER_SCHEDULER");
     if let Some(backend)=std::env::var_os("TENSEKAI_PROBE_WAIT_BACKEND"){
         if !probe_owner||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
-            ||!matches!(backend.to_str(),Some("tokio"|"local")){
+            ||!matches!(backend.to_str(),Some("tokio"|"local"|"reactor")){
             return Err("probe readiness backend requires qualified scheduler".into());
         }
     }
@@ -1303,7 +1312,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if let Some(threshold)=std::env::var_os("TENSEKAI_CI_DEMAND_IO_US"){
         if !probe_owner||managed_probe||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
             ||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
-            ||std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()!=Ok("local")
+            ||!matches!(std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref(),Ok("local"|"reactor"))
             ||!threshold.to_str().and_then(|s|s.parse::<u64>().ok()).is_some_and(|v|(1..=10000).contains(&v)){
             return Err("demand I/O requires qualified local scheduler and bounded threshold".into());
         }
@@ -1320,7 +1329,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let pg=pg_count.as_ref().is_some_and(|v|v=="1");
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
         let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-            &&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("local");
+            &&matches!(std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref(),Ok("local"|"reactor"));
         let valid_topology=if toml_probe_scheduler{
             ((1..=4).contains(&threads)||ci_eight)&&width.to_str().and_then(|s|s.parse::<usize>().ok())==probe_toml.map(|v|v.count)
         }else if multi_scheduler {threads==4&&(width.to_str()==Some("4")||local32)}
@@ -1720,6 +1729,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("Fixed32 requires disabled PHP execution/input timers and either disabled OPcache or the explicit immutable Warm accelerator policy".into())
     }
     let (tx,rx)=crossbeam_channel::bounded::<Job>(http_admission_limit);
+    #[cfg(feature="probe-owner-integration")]
+    let probe_wake=if probe_owner&&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor"){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
     let admission=Arc::new(Semaphore::new(http_admission_limit));
     let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
@@ -1727,13 +1738,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let experimental_io=std::env::var("SAKER_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");
     let experimental_db=if experimental_io{let _entered=rt.enter();isekai_io::DbPools::from_env()?}else{None};
     for i in 0..threads{
+        #[cfg(feature="probe-owner-integration")]
+        let owner_wake=probe_wake.clone();
         let rx=rx.clone();let runtime=rt.handle().clone();let persistent=persistent.clone();let experimental_db=experimental_db.clone();let deploy_gate=deploy_gate.clone();
         #[cfg(feature="experimental-fixed32")]
         let (fixed_ready_tx,fixed_ready_rx)=std::sync::mpsc::sync_channel::<()>(1);
         workers.push(std::thread::Builder::new().name(format!("php-{i}")).spawn(move||{
             #[cfg(feature="probe-owner-integration")]
             if probe_owner {
-                probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i);
+                probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i,owner_wake);
                 return
             }
             #[cfg(feature="experimental-fixed32")]
@@ -1770,6 +1783,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}
     let shutdown_log=logging.clone();
     let app=Arc::new(App{
+        #[cfg(feature="probe-owner-integration")]
+        probe_wake,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_snapshot_bridge,
         #[cfg(feature="experimental-ci-snapshot-bridge")]

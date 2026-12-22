@@ -35,9 +35,9 @@ pub fn shutdown(owners:usize){
     unsafe{tensei_global_end()};
     println!("TENSEKAI_PRODUCT_PROBE_DRAINED owners={owners}");
 }
-pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize){
+pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
     if let Ok(width)=std::env::var("TENSEKAI_PROBE_FIBER_SLOTS"){
-        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"));
+        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake);
     }
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
