@@ -10,7 +10,7 @@ owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
 assert owners in (1,4)
 width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
 demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
-pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else max(width,8 if owners==1 else 32)
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners==4 and width==32 else max(width,8 if owners==1 else 32))
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -21,6 +21,9 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(w
          )
 env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
 if owners==4:env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+# Exercise configured production-shaped width, without a conflicting env override.
+config_width=owners==4 and width==32
+if config_width:env.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
 engine='MYSQL' if driver=='mysql' else 'PG'
 prefix=f'PHRUNNER_{engine}_POOL_1_'
 env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
@@ -41,6 +44,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
     conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    if config_width:
+        with conf.open('a') as f:f.write('[php.isekai]\nprewarm=32\n')
     log=out/'server.log'
     with log.open('w') as stream:
         p=subprocess.Popen([str(binary),'--config',str(conf)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
@@ -63,7 +68,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 return int(r.getheader('X-Tensei-World')),data
             finally:c.close()
         try:
-            wait(lambda s:'PHrunner listening on' in s,100)
+            wait(lambda s:'PHrunner listening on' in s,240 if config_width else 100)
+            prewarm=re.findall(r'TENSEKAI_PROBE_PREWARMED owner=(\d+) worlds=(\d+) preborn=(\d+)',log.read_text())
+            assert len(prewarm)==owners and {(int(o),int(w)) for o,w,_ in prewarm}=={(o,width) for o in range(owners)},prewarm
             def dirty_wait(path):
                 marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
                 wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
@@ -104,9 +111,10 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
-                with concurrent.futures.ThreadPoolExecutor(max_workers=max(48,width*2)) as pool:
-                    for _ in range(240 if width==32 else 120):
-                        for slot,data in pool.map(call,['/short']*max(48,width*2)):
+                clients=owners*width if config_width else max(48,width*2)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+                    for _ in range(384 if config_width else (240 if width==32 else 120)):
+                        for slot,data in pool.map(call,['/short']*clients):
                             key=(data['owner'],slot)
                             assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
                             worlds[key]+=1
@@ -148,6 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
         frame_reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',data)
         assert len(frame_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in frame_reuse),frame_reuse
     if os.environ.get('TENSEKAI_CI_REUSE_FIBER_STACK')=='1':
+        prewarm_stacks=re.findall(r'TENSEKAI_PROBE_STACK_PREWARMED owner=(\d+) slots=(\d+)',data)
+        assert len(prewarm_stacks)==owners and {(int(o),int(w)) for o,w in prewarm_stacks}=={(o,width) for o in range(owners)},prewarm_stacks
         stack_reuse=re.findall(r'TENSEKAI_PROBE_STACK_REUSE owner=(\d+) slots=(\d+) hits=(\d+)',data)
         assert len(stack_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in stack_reuse),stack_reuse
     if os.environ.get('TENSEKAI_CI_TEST_SMALL_POOL')=='1':
@@ -157,4 +167,4 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             acq=re.search(r'POSTGRES_COOPERATIVE_ACQUIRE attempts=(\d+) capacity_ticks=(\d+)',data)
             assert acq and int(acq[2])>0,data[-8000:]
-    (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))
+    (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'configured_width':config_width,'prewarm':prewarm,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))

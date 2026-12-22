@@ -7,6 +7,7 @@ extern void pr_pg_probe_scope(unsigned scope);
 extern void pr_mysqlnd_probe_scope(unsigned scope);
 extern void pr_mysql_wait_scope(zend_fiber *owner);
 extern int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *context);
+extern int isekai_fiber_stack_prewarm(unsigned slot);
 extern int isekai_fiber_stack_disarm(void);
 extern int isekai_fiber_stack_idle(unsigned slot);
 extern int isekai_fiber_stack_drain(uint64_t *hits);
@@ -41,6 +42,18 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
             sched_db_scope(i+1);
             create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
+    }
+    if(sched_reuse_stacks){
+        for(unsigned i=0;i<width;i++){
+            /* Reserve the same size Zend would allocate in start(), before
+             * readiness. No PHP arguments or continuation have run. */
+            CHECK(saker_tsrm_probe_select(i),"prewarm stack select");
+            sched_db_scope(i+1);
+            CHECK(zend_mm_get_heap()==worlds[i].heap&&!EG(current_execute_data)&&!EG(active_fiber),"prewarm stack owner boundary");
+            CHECK(isekai_fiber_stack_prewarm(i)&&isekai_fiber_stack_idle(i),"prewarm guarded stack");
+            CHECK(!EG(exception)&&saker_tsrm_probe_select(-1),"prewarm stack root");
+        }
+        fprintf(stderr,"TENSEKAI_PROBE_STACK_PREWARMED owner=%u slots=%u\n",owner,width);
     }
     sched_db_scope(0);
     fprintf(stderr,"TENSEKAI_PROBE_PREWARMED owner=%u worlds=%u preborn=%d\n",owner,width,!Z_ISUNDEF(worlds[0].standby_fiber));
@@ -174,14 +187,22 @@ uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_heade
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
-    CHECK(s->live&&((zend_fiber *)Z_OBJ(s->fiber))->context.status==ZEND_FIBER_STATUS_SUSPENDED,"scheduler live Fiber");
+    CHECK(s->live,"scheduler live slot");
+    zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->fiber);
+    CHECK(fiber->context.status==ZEND_FIBER_STATUS_SUSPENDED&&fiber->caller==NULL&&!zend_fiber_switch_blocked(),"scheduler live Fiber");
     zval arg,result;ZVAL_BOOL(&arg,readable==1);ZVAL_UNDEF(&result);
     zend_first_try{
         /* On timeout/disconnect resume the trusted driver's original call
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
-        if(readable==1)sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
-        zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
+        if(readable==1)sched_wait_scope(fiber);
+        if(sched_reuse_stacks&&!Z_ISUNDEF(worlds[id].standby_fiber)){
+            /* Stock Zend API, same transfer/exception propagation as
+             * Fiber::resume after checks above; no userland method frame. */
+            zend_fiber_resume(fiber,&arg,&result);
+        }else{
+            zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
+        }
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
     return sched_step_complete(id,readable==1,readable==-1,&result);

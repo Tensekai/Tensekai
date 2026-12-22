@@ -1222,13 +1222,18 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(_)=>return Err("managed probe deployment requires protected single-application K128 handoff".into())
     };
     std::env::remove_var("PHRUNNER_REQUIRE_PROBE_DEPLOY");
+    // The same public TOML count/prewarm schema is accepted by the original
+    // owner qualification. This does not grant production admission to the
+    // experimental scheduler or bypass the protected buffered ABI.
+    let probe_toml=isekai.filter(|v|v.prewarm_count()==v.count);
     let probe_owner=managed_probe||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
         None=>false,
         Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&core_transport&&(handoff_sock.is_none()||ci_probe_handoff)
-            &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
-            &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
+            &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)
+            &&(isekai.is_none()&&inflight==128||probe_toml.is_some_and(|v|inflight==threads*v.count))
+            &&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
             &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
             &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
             &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
@@ -1244,6 +1249,27 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
+    let toml_probe_scheduler=probe_owner&&!managed_probe&&probe_toml.is_some_and(|v|v.count>=2);
+    if probe_owner&&!managed_probe{
+        if let Some(settings)=probe_toml{
+            if settings.count==1 {
+                if std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some(){return Err("single world must use serial owner".into())}
+            }else{
+                let count=settings.count.to_string();
+                if std::env::var("TENSEKAI_PROBE_FIBER_SLOTS").is_ok_and(|v|v!=count)||
+                    std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").is_ok_and(|v|v!="local"){
+                    return Err("TOML Isekai settings conflict with qualification environment".into())
+                }
+                std::env::set_var("TENSEKAI_PROBE_FIBER_SLOTS",&count);
+                std::env::set_var("TENSEKAI_PROBE_WAIT_BACKEND","local");
+                if settings.adaptive{std::env::set_var("TENSEKAI_CI_ADAPTIVE_READY","1");}
+                else if std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1"){
+                    return Err("TOML adaptive=false conflicts with qualification environment".into())
+                }
+                println!("TENSEKAI_PROBE_TOML_CONFIG worlds_per_owner={} prewarm={} adaptive={}",settings.count,settings.prewarm_count(),settings.adaptive);
+            }
+        }
+    }
     // Keep single-owner scheduling as the default; qualify four independent
     // owners only with an explicit CI-only opt-in and a single indexed pool.
     // The original probe scheduler only intercepts trusted native read waits;
@@ -1251,7 +1277,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let probe_mysql_scheduler=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
         &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
     let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
-        None=>false,
+        None=>toml_probe_scheduler&&threads>1,
         Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()=>true,
         Some(_)=>return Err("multi-owner scheduler is qualification only".into())
@@ -1293,7 +1319,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
         let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("local");
-        let valid_topology=if multi_scheduler {threads==4&&(width.to_str()==Some("4")||local32)}
+        let valid_topology=if toml_probe_scheduler{
+            (1..=4).contains(&threads)&&width.to_str().and_then(|s|s.parse::<usize>().ok())==probe_toml.map(|v|v.count)
+        }else if multi_scheduler {threads==4&&(width.to_str()==Some("4")||local32)}
             else {threads==1&&(matches!(width.to_str(),Some("2"|"3"|"4"))||local32)};
         if !probe_owner||!valid_topology||
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
@@ -1378,7 +1406,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let experimental_fixed32=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 opt-in".into())
     };
-    if isekai.is_some()&&!experimental_fixed32{
+    if isekai.is_some()&&!experimental_fixed32&&!probe_owner{
         return Err("php.isekai currently requires SAKER_EXPERIMENTAL_FIXED32=1 in the experimental build".into())
     }
     let isekai_count=isekai.map_or(32,|v|v.count);

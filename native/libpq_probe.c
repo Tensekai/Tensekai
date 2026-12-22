@@ -59,6 +59,7 @@ extern int pr_pg_configure(size_t,size_t,size_t);
 extern int pr_pg_checkout(size_t,uintptr_t *);
 extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
 extern void pr_pg_note_saturated(size_t);
+extern int pr_pg_capacity_fd(size_t);
 extern void pr_pg_new_done(size_t,uintptr_t);
 extern void pr_pg_reused(size_t);
 extern void pr_pg_taint(uintptr_t);
@@ -239,8 +240,11 @@ static int reset_command(PGconn *conn,const char *sql,int64_t deadline){
     for(;;){int f=PQflush(conn);if(f==0)break;if(f<0||!wait_io(conn,POLLOUT,deadline))return 0;}
     int count=0;
     for(;;){
-        if(monotonic_ms()>=deadline||!PQconsumeInput(conn))return 0;
-        if(PQisBusy(conn)){if(!wait_io(conn,POLLIN,deadline))return 0;continue;}
+        int64_t now=monotonic_ms();if(now<0||now>=deadline)return 0;
+        if(PQisBusy(conn)){
+            if(!PQconsumeInput(conn))return 0;
+            if(PQisBusy(conn)){if(!wait_io(conn,POLLIN,deadline))return 0;continue;}
+        }
         PGresult *r=PQgetResult(conn);
         if(!r)break;
         int ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
@@ -350,7 +354,13 @@ PGconn *__wrap_PQconnectdb(const char *info) {
     for(int attempts=0;attempts<257;attempts++){
         uintptr_t ptr=0;int kind=cooperative?pr_pg_checkout_cooperative(id,&ptr):pr_pg_checkout(id,&ptr);
         while(kind==3){
-            if(monotonic_ms()>=deadline||pr_isekai_wait_capacity_tick()!=1){
+            int64_t now=monotonic_ms();
+            int fd=pr_pg_capacity_fd(id);
+            // The pool armed eventfd under its state lock on saturation.
+            // A publish before registration remains level-readable.
+            if(now<0||now>=deadline||(fd>=0
+                ?pr_isekai_wait_fd(fd,(uint64_t)(deadline-now),PR_WAIT_READ)
+                :pr_isekai_wait_capacity_tick())!=1){
                 pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");
             }
             kind=pr_pg_checkout_cooperative(id,&ptr);

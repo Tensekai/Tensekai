@@ -99,7 +99,7 @@ static ssize_t native_write(php_stream *s,const char *p,size_t n) {
 #include <stdlib.h>
 
 #include "isekai_wait.h"
-extern int pr_mysql_native_wait_target(void *,int *,uint64_t *);
+extern ssize_t pr_mysql_native_read_cooperative(void *,uint8_t *,size_t,int *,uint64_t *);
 extern void pr_mysql_native_wait_cancel(void *);
 
 /* Scheduler-owned Fiber only. Never suspend a nested application Fiber,
@@ -114,20 +114,19 @@ void pr_mysql_wait_scope(zend_fiber *owner){
 }
 
 static ssize_t native_read(php_stream *s,char *p,size_t n) {
-    // The scheduler retains the world and its exclusive physical lease.
+    // One PHP/Rust transition for buffered and immediately ready reads.
+    // A ticket exists only if recv returned EAGAIN; no SQL replay.
+    ssize_t k;
     if(n && mysql_wait_enabled==1 && pr_isekai_wait_active()){
         int fd;uint64_t ms;
-        while(pr_mysql_native_wait_target(s->abstract,&fd,&ms)){
-            int ready=pr_isekai_wait_fd(fd,ms,PR_WAIT_READ);
-            if(ready==0)break; /* no qualified scheduler owner */
-            if(ready<0){
+        while((k=pr_mysql_native_read_cooperative(s->abstract,(uint8_t *)p,n,&fd,&ms))==-2){
+            if(pr_isekai_wait_fd(fd,ms,PR_WAIT_READ)!=1){
                 pr_mysql_native_wait_cancel(s->abstract);
                 s->eof=1;
                 return -1;
             }
         }
-    }
-    ssize_t k=pr_mysql_native_read(s->abstract,(uint8_t *)p,n);
+    }else k=pr_mysql_native_read(s->abstract,(uint8_t *)p,n);
     if(k<=0) s->eof=1;
     return k;
 }

@@ -29,6 +29,7 @@ impl Waits {
     fn ready_now(&mut self)->Option<(usize,u64,u64,i32)>{match self{
         Self::Local(w)=>w.take(Duration::ZERO),Self::Tokio=>None
     }}
+    fn ready_age_ns(&mut self)->Option<u128>{match self{Self::Local(w)=>w.observed_age_ns().map(u128::from),Self::Tokio=>isekai_fixed32_readiness::isekai_ready_age_ns()}}
     fn shutdown(self){match self{Self::Tokio=>{
         assert_eq!(broker::isekai_ready_pending(),0);assert_eq!(broker::isekai_ready_shutdown(),1)
     },Self::Local(w)=>assert_eq!(w.pending(),0)}}
@@ -190,11 +191,18 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(Frame::allocate)).collect();
     let mut reused=0u64;
     let mut seq=vec![0u64;width];let mut closed=false;
+    // Readiness and vacant-world bookkeeping is constant time at 32 worlds.
+    let capacity_mask=(1u64<<width)-1;
+    let mut live_mask=0u64;
     let(mut admitted,mut completed,mut abandoned,mut waits,mut cancelled,mut peak)=(0u64,0u64,0u64,0u64,0u64,0usize);
     ready.send(()).unwrap();
     loop{
-        for id in 0..width{
+        let mut inspect=live_mask;
+        while inspect!=0{
+            let id=inspect.trailing_zeros() as usize;
+            inspect&=inspect-1;
             if slots[id].as_ref().is_some_and(|f|f.closed()){
+                live_mask&=!(1u64<<id);
                 let mut f=slots[id].take().unwrap();
                 assert!(broker.cancel(id,f.generation,f.ticket));
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
@@ -212,8 +220,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         for _ in 0..width{
             if completion.is_some(){break}
             if closed{break}
-            let Some(id)=slots.iter().position(Option::is_none)else{break};
-            let job=if slots.iter().any(Option::is_some){
+            let vacant=capacity_mask&!live_mask;
+            if vacant==0{break}
+            let id=vacant.trailing_zeros() as usize;
+            let job=if live_mask!=0{
                 match rx.try_recv(){Ok(j)=>Some(j),Err(crossbeam_channel::TryRecvError::Empty)=>None,
                     Err(crossbeam_channel::TryRecvError::Disconnected)=>{closed=true;None}}
             }else{match rx.recv(){Ok(j)=>Some(j),Err(_)=>{closed=true;None}}};
@@ -232,7 +242,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let key=demand.as_ref().map(|d|d.key(&job));
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
-            let idle_owner=id==0&&slots.iter().all(Option::is_none);
+            let idle_owner=id==0&&live_mask==0;
             let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
@@ -260,22 +270,24 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
-                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);
-                    peak=peak.max(slots.iter().filter(|v|v.is_some()).count());},
+                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);live_mask|=1u64<<id;
+                    peak=peak.max(live_mask.count_ones() as usize);},
                 _=>panic!("bad scheduler start")
             }
             if adaptive{completion=broker.ready_now();}
         }
-        if slots.iter().all(Option::is_none){if closed{break}continue}
+        if live_mask==0{if closed{break}continue}
         let t=profile.then(Instant::now);
-        let completion=completion.or_else(||broker.take(slots.iter().any(Option::is_none)));
+        let completion=completion.or_else(||broker.take(live_mask!=capacity_mask));
         if let Some(t)=t{sample(&mut phases.take,t.elapsed().as_nanos());}
         if let Some((id,generation,ticket,status))=completion{
+            assert!(live_mask&(1u64<<id)!=0);
+            live_mask&=!(1u64<<id);
             let mut f=slots[id].take().expect("completion without suspended world");
             assert_eq!((generation,ticket),(f.generation,f.ticket));
             if let Some(t)=f.armed.take(){sample(&mut phases.residence,t.elapsed().as_nanos());}
             let gone=f.closed();let ok=status==1&&!gone;
-            if profile&&mode=="tokio"{if let Some(age)=isekai_fixed32_readiness::isekai_ready_age_ns(){sample(&mut phases.ready_age,age);}}
+            if profile{if let Some(age)=broker.ready_age_ns(){sample(&mut phases.ready_age,age.into());}}
             let t=profile.then(Instant::now);
             let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
@@ -285,11 +297,12 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{assert!(ok);let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
-                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);},
+                    if let Some(t)=t{sample(&mut phases.arm,t.elapsed().as_nanos());f.armed=Some(t);}waits+=1;slots[id]=Some(f);live_mask|=1u64<<id;},
                 _=>panic!("bad scheduler resume")
             }
         }
     }
+    assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
     if reuse{
         assert_eq!(admitted,reused);

@@ -224,6 +224,7 @@ async fn restore_batch(io:&mut (impl AsyncRead+AsyncWrite+Unpin),frames:&[u8])->
         status=ok_status(scratch.body())?;
         if status&MORE!=0{return Err(invalid())}
     }
+    if status&1!=0{return Err(invalid())}
     Ok(status)
 }
 async fn restore(s:&mut Backend,db:&[u8],profile:Option<&Profile>)->Result<()>{
@@ -890,16 +891,34 @@ fn ffi_measure(s:&NativeStream,start:Option<Instant>,index:usize,n:usize){
         p.profile.ffi_bytes[index/2].fetch_add(n as u64,Ordering::Relaxed);
     }
 }
+// Return -2 with a borrowed FD only if a native receive actually got
+// EAGAIN. The C bridge suspends outside the Rust borrow and retries; all
+// fragmented frame state remains in the original exclusive lease.
 #[no_mangle]
-pub unsafe extern "C" fn pr_mysql_native_wait_target(handle:*mut std::ffi::c_void,fd:*mut i32,ms:*mut u64)->i32{
-    if handle.is_null()||fd.is_null()||ms.is_null(){return 0}
-    let s=unsafe{&*handle.cast::<NativeStream>()};
-    if s.failed{return 0}
-    match &s.io {
-        NativeIo::Physical(lease)=>match lease.wait_target(){
-            Some((f,t))=>{unsafe{*fd=f;*ms=t;}1},None=>0
-        },NativeIo::Duplex(_)=>0
+pub unsafe extern "C" fn pr_mysql_native_read_cooperative(handle:*mut std::ffi::c_void,buf:*mut u8,n:usize,fd:*mut i32,ms:*mut u64)->isize{
+    if n==0{return 0}
+    if handle.is_null()||buf.is_null()||fd.is_null()||ms.is_null()||n>MAX_PACKET+4{return -1}
+    let s=unsafe{&mut *handle.cast::<NativeStream>()};
+    if s.failed{return -1}
+    if !matches!(&s.io,NativeIo::Physical(lease) if lease.cooperative_supported()){
+        return unsafe{pr_mysql_native_read(handle,buf,n)};
     }
+    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+        let out=unsafe{std::slice::from_raw_parts_mut(buf,n)};
+        let start=s.profile.as_ref().map(|_|Instant::now());
+        let NativeIo::Physical(lease)=&mut s.io else{unreachable!()};
+        match lease.read_cooperative(out){
+            Ok(direct::CooperativeRead::Data(k))=>{ffi_measure(s,start,0,k);k as isize},
+            Ok(direct::CooperativeRead::Wait(f,t))=>{
+                unsafe{*fd=f;*ms=t;}
+                ffi_measure(s,start,1,0);
+                -2
+            },
+            Err(_)=>-1,
+        }
+    })).unwrap_or(-1);
+    if result==-1{s.failed=true;}
+    result
 }
 #[no_mangle]
 pub unsafe extern "C" fn pr_mysql_native_wait_cancel(handle:*mut std::ffi::c_void){

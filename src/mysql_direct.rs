@@ -14,10 +14,60 @@ struct PollReader{
     bytes:Box<[u8;16*1024]>,
     pos:usize,
     end:usize,
+    partial:Vec<u8>,
 }
 impl PollReader{
-    fn new()->Self{Self{bytes:Box::new([0;16*1024]),pos:0,end:0}}
+    fn new()->Self{Self{bytes:Box::new([0;16*1024]),pos:0,end:0,partial:Vec::new()}}
     fn empty(&self)->bool{self.pos==self.end}
+    // Receive first; only EAGAIN may become a scheduler wait. No poll or
+    // extra PHP/Rust call for already-buffered or immediately-ready data.
+    fn try_fill(&mut self,fd:std::os::fd::RawFd,deadline:Instant)->Result<bool>{
+        if !self.empty(){return Err(invalid())}
+        loop{
+            if Instant::now()>=deadline{return Err(timed_out())}
+            let n=unsafe{libc::recv(fd,self.bytes.as_mut_ptr().cast(),self.bytes.len(),libc::MSG_DONTWAIT)};
+            if n>0{self.pos=0;self.end=n as usize;return Ok(true)}
+            if n==0{return Err(io::Error::from(io::ErrorKind::UnexpectedEof))}
+            let e=io::Error::last_os_error();
+            if e.kind()==io::ErrorKind::Interrupted{continue}
+            if e.kind()==io::ErrorKind::WouldBlock{return Ok(false)}
+            return Err(e)
+        }
+    }
+    // A split packet is retained internally across EAGAIN; no frame or
+    // sequence number is published until the whole frame validates.
+    fn cooperative_frame(&mut self,fd:std::os::fd::RawFd,deadline:Instant,seq:&mut u8,reply:&mut Packet)->Result<bool>{
+        loop{
+            if Instant::now()>=deadline{return Err(timed_out())}
+            if self.empty()&&!self.try_fill(fd,deadline)?{return Ok(false)}
+            let available=&self.bytes[self.pos..self.end];
+            if self.partial.is_empty()&&available.len()>=4{
+                let total=frame_len(available)?;
+                if available[3]!=*seq{return Err(invalid())}
+                if available.len()>=total{
+                    reply.0.clear();reply.0.extend_from_slice(&available[..total]);
+                    self.pos+=total;*seq=seq.wrapping_add(1);
+                    return Ok(true)
+                }
+            }
+            if self.partial.len()<4{
+                let n=(4-self.partial.len()).min(self.end-self.pos);
+                self.partial.extend_from_slice(&self.bytes[self.pos..self.pos+n]);self.pos+=n;
+                if self.partial.len()<4{continue}
+            }
+            let total=frame_len(&self.partial)?;
+            if self.partial[3]!=*seq{return Err(invalid())}
+            let n=(total-self.partial.len()).min(self.end-self.pos);
+            self.partial.extend_from_slice(&self.bytes[self.pos..self.pos+n]);self.pos+=n;
+            if self.partial.len()==total{
+                std::mem::swap(&mut self.partial,&mut reply.0);
+                self.partial.clear();
+                if self.partial.capacity()>256*1024{self.partial=Vec::new();}
+                *seq=seq.wrapping_add(1);
+                return Ok(true)
+            }
+        }
+    }
     fn fill(&mut self,fd:std::os::fd::RawFd,deadline:Instant)->Result<bool>{
         if !self.empty(){return Err(invalid())}
         let mut waited=false;
@@ -57,6 +107,7 @@ impl PollReader{
         // Common path: an entire frame is already in read-ahead (or one
         // recv delivers it). Validate before copying; no separate header
         // copy, zero-fill, or fragmented-body loop in this case.
+        if !self.partial.is_empty(){return Err(invalid())}
         if Instant::now()>=deadline{return Err(timed_out())}
         let mut waited=false;
         if self.empty(){waited=self.fill(fd,deadline)?;}
@@ -85,7 +136,7 @@ impl PollReader{
 // owning thread (like libpq). No Tokio handoff, no application commands,
 // no unconfirmed release. The same absolute timeout covers all three replies.
 fn owner_reset_batch(fd:std::os::fd::RawFd,frames:&[u8],reader:&mut PollReader,reply:&mut Packet,deadline:Instant)->Result<u16>{
-    if !reader.empty(){return Err(invalid())}
+    if !reader.empty()||!reader.partial.is_empty(){return Err(invalid())}
     let mut rest=frames;
     while !rest.is_empty(){
         if Instant::now()>=deadline{return Err(timed_out())}
@@ -111,6 +162,8 @@ fn owner_reset_batch(fd:std::os::fd::RawFd,frames:&[u8],reader:&mut PollReader,r
     if !reader.empty()||status&1!=0{return Err(invalid())}
     Ok(status)
 }
+
+pub(super) enum CooperativeRead{Data(usize),Wait(i32,u64)}
 
 pub(super) struct Lease{
     back:Option<Backend>,
@@ -155,7 +208,7 @@ impl Lease{
         let remaining=self.remaining()?;
         let back=self.back.as_mut().ok_or_else(invalid)?;
         // No write may overtake an unread result. BufReader has no pending writes.
-        if !back.io.buffer().is_empty()||self.poll_reader.as_ref().is_some_and(|r|!r.empty()){return Err(invalid())}
+        if !back.io.buffer().is_empty()||self.poll_reader.as_ref().is_some_and(|r|!r.empty()||!r.partial.is_empty()){return Err(invalid())}
         let n=match back.io.get_ref().try_write(frame){
             Ok(n)=>n,Err(e) if e.kind()==io::ErrorKind::WouldBlock=>0,Err(e)=>return Err(e)
         };
@@ -260,26 +313,46 @@ impl Lease{
         if result.is_ok(){self.poisoned=false}
         (result,usize::from(waited))
     }
-    // Check readiness without consuming bytes or moving the exclusive lease.
-    pub(super) fn wait_target(&self)->Option<(i32,u64)>{
-        let reader=self.poll_reader.as_ref()?;
-        let back=self.back.as_ref()?;
-        if self.poisoned || self.phase==Phase::Idle || self.phase==Phase::Quit
-            || self.offset<self.reply.0.len() || !reader.empty() || !back.io.buffer().is_empty(){return None}
-        let remaining=self.deadline?.checked_duration_since(Instant::now())?;
-        if remaining.is_zero(){return None}
-        let fd=back.io.get_ref().as_raw_fd();
-        let mut p=libc::pollfd{fd,events:libc::POLLIN,revents:0};
-        // Round up the existing protocol deadline; never extend it on wake.
-        let ms=remaining.as_millis().saturating_add(1).min(30_000) as u64;
-        (unsafe{libc::poll(&mut p,1,0)}==0).then_some((fd,ms))
+    pub(super) fn cooperative_supported(&self)->bool{self.poll_reader.is_some()}
+    // The Rust borrow ends before returning an FD. C may suspend only on
+    // WouldBlock, then retry this same live lease without replaying SQL.
+    pub(super) fn read_cooperative(&mut self,out:&mut[u8])->Result<CooperativeRead>{
+        if self.poisoned{return Err(invalid())}
+        self.poisoned=true;
+        let result=(||{
+            if self.offset==self.reply.0.len(){
+                if self.phase==Phase::Idle||self.phase==Phase::Quit||!self.command.is_empty(){return Err(invalid())}
+                if self.reply.0.capacity()>256*1024{self.reply.0=Vec::with_capacity(2048);self.offset=0;}
+                let deadline=self.deadline.ok_or_else(timed_out)?;
+                let back=self.back.as_ref().ok_or_else(invalid)?;
+                if !back.io.buffer().is_empty(){return Err(invalid())}
+                let reader=self.poll_reader.as_mut().ok_or_else(invalid)?;
+                let fd=back.io.get_ref().as_raw_fd();
+                if !reader.cooperative_frame(fd,deadline,&mut self.seq,&mut self.reply)?{
+                    let left=deadline.checked_duration_since(Instant::now()).filter(|d|!d.is_zero()).ok_or_else(timed_out)?;
+                    return Ok(CooperativeRead::Wait(fd,left.as_millis().saturating_add(1).min(30_000) as u64));
+                }
+                self.phase=next_phase(self.phase,self.reply.body())?;
+                self.offset=0;
+                if self.phase==Phase::Idle{
+                    if !reader.empty()||!reader.partial.is_empty(){return Err(invalid())}
+                    self.finish_command();
+                }
+            }
+            let n=out.len().min(self.reply.0.len()-self.offset);
+            out[..n].copy_from_slice(&self.reply.0[self.offset..self.offset+n]);
+            self.offset+=n;
+            Ok(CooperativeRead::Data(n))
+        })();
+        if result.is_ok(){self.poisoned=false}
+        result
     }
     pub(super) fn close(mut self,rt:&tokio::runtime::Handle,failed:bool){
         if self.sampled{finish(Some(&self.pool.profile.phases[2]),self.session_start.take());}
         // Only a fully consumed, explicitly closed logical session can be reset
         // and reused. Do not attempt to recover an uncertain protocol stream.
         if failed||self.poisoned||self.phase!=Phase::Quit||!self.command.is_empty()||self.offset!=self.reply.0.len(){return}
-        if self.back.as_ref().is_some_and(|b|!b.io.buffer().is_empty())||self.poll_reader.as_ref().is_some_and(|r|!r.empty()){return}
+        if self.back.as_ref().is_some_and(|b|!b.io.buffer().is_empty())||self.poll_reader.as_ref().is_some_and(|r|!r.empty()||!r.partial.is_empty()){return}
         let Some(mut back)=self.back.take() else{return};
         let Some(slot)=self.slot.take() else{return};
         let Some(admission)=self.admission.take() else{return};
@@ -354,6 +427,30 @@ impl Drop for Lease{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn cooperative_frame_waits_only_for_missing_bytes(){
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        let(client,mut peer)=UnixStream::pair().unwrap();
+        let mut reader=PollReader::new();let mut seq=1;let mut reply=Packet(Vec::new());
+        let deadline=Instant::now()+Duration::from_secs(1);
+        let fd=client.as_raw_fd();
+        assert!(!reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).unwrap());
+        peer.write_all(&[3,0]).unwrap();
+        assert!(!reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).unwrap());
+        assert_eq!(seq,1);assert!(reply.0.is_empty());
+        peer.write_all(&[0,1,9]).unwrap();
+        assert!(!reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).unwrap());
+        assert_eq!(seq,1);assert!(reply.0.is_empty());
+        peer.write_all(&[8,7,1,0,0,2,6]).unwrap();
+        assert!(reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).unwrap());
+        assert_eq!(seq,2);assert_eq!(reply.0,[3,0,0,1,9,8,7]);
+        assert!(reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).unwrap());
+        assert_eq!(seq,3);assert_eq!(reply.0,[1,0,0,2,6]);
+        assert!(reader.empty()&&reader.partial.is_empty());
+        peer.write_all(&[1,0,0,9,5]).unwrap();
+        assert!(reader.cooperative_frame(fd,deadline,&mut seq,&mut reply).is_err());
+        assert_eq!(seq,3);
+    }
     #[test]fn owner_batch_requires_every_ack_and_no_extra_bytes(){
         use std::io::{Read,Write};
         use std::os::unix::net::UnixStream;

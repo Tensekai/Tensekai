@@ -1,14 +1,15 @@
 //! Exclusive libpq handle ownership. Each profile owns physical sessions,
 //! including in-flight connect/reset. No SQL or C pointers dereferenced here.
-use std::{collections::{HashMap,VecDeque},sync::{Arc,Condvar,Mutex,OnceLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
+use std::{os::fd::{AsRawFd,FromRawFd,OwnedFd},collections::{HashMap,VecDeque},sync::{Arc,Condvar,Mutex,OnceLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
 #[derive(Default)]
 struct State {
     idle:Vec<(usize,Instant,Option<Instant>)>,active:HashMap<usize,bool>,total:usize,
     created:u64,reused:u64,reset:u64,discarded:u64,saturated:u64,expired:u64,
     probe_ok:u64,probe_failed:u64,probe_reconnected:u64,
     reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,
+    capacity_armed:bool,
 }
-struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool}
+struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,capacity_fd:Option<OwnedFd>}
 static POOLS:OnceLock<Mutex<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
@@ -23,6 +24,52 @@ fn async_reset_enabled()->bool{
     std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
         &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
 }
+// Signal pool capacity only when a cooperative waiter armed the event FD
+// under the same state mutex. No timer allocation or repeated capacity
+// polling while saturated; no notification cost on ordinary checkouts.
+fn capacity_event()->std::io::Result<Option<OwnedFd>>{
+    if !FIXED32_FAIL_FAST.load(Ordering::Acquire)
+        ||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+        ||std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()!=Ok("1"){return Ok(None)}
+    let fd=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};
+    if fd<0{return Err(std::io::Error::last_os_error())}
+    Ok(Some(unsafe{OwnedFd::from_raw_fd(fd)}))
+}
+fn arm_capacity(p:&Pool,s:&mut State){
+    let Some(fd)=p.capacity_fd.as_ref()else{return};
+    if s.capacity_armed{return}
+    // The caller already proved that no capacity exists. Clear only
+    // stale notices at this point, never after a publication.
+    let mut value=0u64;
+    loop{
+        let n=unsafe{libc::read(fd.as_raw_fd(),(&mut value as *mut u64).cast(),8)};
+        if n==8{continue}
+        let e=std::io::Error::last_os_error();
+        if e.kind()==std::io::ErrorKind::Interrupted{continue}
+        if e.kind()!=std::io::ErrorKind::WouldBlock{std::process::abort()}
+        break
+    }
+    s.capacity_armed=true;
+}
+fn publish_capacity(p:&Pool,s:&mut State){
+    p.ready.notify_one();
+    if !s.capacity_armed{return}
+    let Some(fd)=p.capacity_fd.as_ref()else{return};
+    let value=1u64;
+    loop{
+        let n=unsafe{libc::write(fd.as_raw_fd(),(&value as *const u64).cast(),8)};
+        if n==8{break}
+        let e=std::io::Error::last_os_error();
+        if e.kind()==std::io::ErrorKind::Interrupted{continue}
+        // A saturated event counter is already readable.
+        if e.kind()!=std::io::ErrorKind::WouldBlock{std::process::abort()}
+        break
+    }
+    s.capacity_armed=false;
+}
+#[no_mangle] pub extern "C" fn pr_pg_capacity_fd(id:usize)->i32{
+    pool(id).and_then(|p|p.capacity_fd.as_ref().map(|f|f.as_raw_fd())).unwrap_or(-1)
+}
 fn registry()->&'static Mutex<Vec<Arc<Pool>>>{POOLS.get_or_init(||Mutex::new(Vec::new()))}
 fn pool(id:usize)->Option<Arc<Pool>>{registry().lock().ok()?.get(id.checked_sub(1)?).cloned()}
 fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.lock().ok().map(|v|v.clone())).unwrap_or_default()}
@@ -32,7 +79,8 @@ fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.lock().ok().map(|v|v.clone())
     if id!=pools.len()+1{return 0}
     let index=phrunner::db_profiles::multi().then_some(id);
     let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
-    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled()}));1
+    let Ok(capacity_fd)=capacity_event()else{return 0};
+    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),capacity_fd}));1
 }
 extern "C"{
     fn pr_pg_close_physical(conn:usize);
@@ -45,11 +93,14 @@ fn expire(p:&Pool,s:&mut State){
     // checkout can create a replacement before destruction of this socket.
     let before=s.idle.len();
     let mut surplus=before.saturating_sub(p.keepalive.map_or(0,|policy|policy.warm));
+    if surplus==0{return}
+    let now=Instant::now();
+    if !s.idle.iter().any(|(_,since,_)|now.saturating_duration_since(*since)>=p.ttl){return}
     s.idle.sort_by_key(|(_,since,_)|*since);
     s.idle.retain(|(conn,since,_)|{
-        if surplus>0&&since.elapsed()>=p.ttl{surplus-=1;unsafe{pr_pg_close_physical(*conn)};false}else{true}
+        if surplus>0&&now.saturating_duration_since(*since)>=p.ttl{surplus-=1;unsafe{pr_pg_close_physical(*conn)};false}else{true}
     });
-    let n=before-s.idle.len();s.total-=n;s.expired+=n as u64;if n>0{p.ready.notify_all();}
+    let n=before-s.idle.len();s.total-=n;s.expired+=n as u64;if n>0{p.ready.notify_all();publish_capacity(p,s);}
 }
 // Reserve an idle handle without reducing total: checkout cannot allocate
 // beyond max while a physical handle is being probed or reconnected.
@@ -74,7 +125,7 @@ fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
         if let Ok(mut s)=p.state.lock(){
             if ok{s.idle.push((conn,since,Some(Instant::now())));s.probe_ok+=1}
             else{s.total-=1;s.probe_failed+=1}
-            p.ready.notify_one();
+            publish_capacity(p,&mut s);
         }else{if ok{unsafe{pr_pg_close_physical(conn)};}return}
     }
     if STOP.load(Ordering::Acquire)||remaining_ms(deadline)==0||policy.warm==0{return}
@@ -90,7 +141,7 @@ fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
     if let Ok(mut s)=p.state.lock(){
         if conn==0{s.total-=1;}
         else{let now=Instant::now();s.idle.push((conn,now,Some(now)));s.created+=1;s.probe_reconnected+=1;}
-        p.ready.notify_one();
+        publish_capacity(p,&mut s);
     }else if conn!=0{unsafe{pr_pg_close_physical(conn)};}
 }
 // Reset jobs are bounded by the same physical capacity as active and idle
@@ -113,7 +164,7 @@ fn reset_worker(p:&Pool){
         if ok{s.idle.push((conn,Instant::now(),None));s.reset+=1}
         else{s.total-=1;s.discarded+=1}
         s.reset_inflight-=1;s.async_completed+=1;
-        p.ready.notify_one();
+        publish_capacity(p,&mut s);
     }
 }
 fn stop_resetters(){
@@ -191,6 +242,7 @@ pub fn start_reaper()->std::io::Result<()>{
     if let Some((conn,_,_))=s.idle.pop(){s.active.insert(conn,false);*out=conn;return 2}
     if s.total<p.max{s.total+=1;return 1}
     PG_COOP_SATURATED.fetch_add(1,Ordering::Relaxed);
+    arm_capacity(&p,&mut s);
     3
 }
 #[no_mangle] pub extern "C" fn pr_pg_note_saturated(id:usize){
@@ -212,12 +264,14 @@ pub fn start_reaper()->std::io::Result<()>{
 }
 #[no_mangle] pub extern "C" fn pr_pg_new_done(id:usize,conn:usize){
     if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){
-        if conn==0{s.total-=1;p.ready.notify_one()}else{s.active.insert(conn,false);s.created+=1}
+        if conn==0{s.total-=1;publish_capacity(&p,&mut s)}else{s.active.insert(conn,false);s.created+=1}
     }}
 }
 #[no_mangle] pub extern "C" fn pr_pg_reused(id:usize){if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){s.reused+=1;}}}
 #[no_mangle] pub extern "C" fn pr_pg_taint(conn:usize){
-    for p in all(){if let Ok(mut s)=p.state.lock(){if let Some(v)=s.active.get_mut(&conn){*v=true;return}}}
+    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.lock(){
+        for p in pools.iter(){if let Ok(mut s)=p.state.lock(){if let Some(v)=s.active.get_mut(&conn){*v=true;return}}}
+    }}
 }
 // This check does not pin the mutex through I/O. The active PGconn already
 // belongs exclusively to the calling request until PQfinish.
@@ -235,9 +289,11 @@ pub fn start_reaper()->std::io::Result<()>{
 // Zero = ordinary nonpooled handle. The caller retains the ID through reset,
 // even when the physical pointer has already been destroyed.
 #[no_mangle] pub extern "C" fn pr_pg_begin_release(conn:usize)->i32{
-    for (i,p) in all().into_iter().enumerate(){
-        if let Ok(mut s)=p.state.lock(){if let Some(taint)=s.active.remove(&conn){let id=(i+1) as i32;return if taint{-id}else{id}}}
-    }0
+    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.lock(){
+        for (i,p) in pools.iter().enumerate(){
+            if let Ok(mut s)=p.state.lock(){if let Some(taint)=s.active.remove(&conn){let id=(i+1) as i32;return if taint{-id}else{id}}}
+        }
+    }}0
 }
 // Release removed the handle from active; its physical capacity is still
 // held. A false return means C retains ownership for the synchronous path.
@@ -255,7 +311,7 @@ pub fn start_reaper()->std::io::Result<()>{
 #[no_mangle] pub extern "C" fn pr_pg_return(id:usize,conn:usize){
     if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){
         if conn==0{s.total-=1;s.discarded+=1}else{s.idle.push((conn,Instant::now(),None));s.reset+=1}
-        p.ready.notify_one();
+        publish_capacity(&p,&mut s);
     }}
 }
 pub fn shutdown(){
@@ -272,4 +328,30 @@ pub fn shutdown(){
         eprintln!("POSTGRES_LIBPQ_POOL_EXPIRED {}",s.expired);
         eprintln!("POSTGRES_LIBPQ_KEEPALIVE index={} ok={} failed={} reconnected={}",i+1,s.probe_ok,s.probe_failed,s.probe_reconnected);
     }}
+}
+
+
+#[cfg(test)]
+mod capacity_tests{
+    use super::*;
+    #[test]
+    fn armed_capacity_notification_is_level_triggered(){
+        let raw=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};
+        assert!(raw>=0);
+        let p=Pool{max:1,ttl:Duration::from_secs(1),keepalive:None,state:Mutex::new(State::default()),
+            ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:false,capacity_fd:Some(unsafe{OwnedFd::from_raw_fd(raw)})};
+        let readable=||{
+            let mut fd=libc::pollfd{fd:raw,events:libc::POLLIN,revents:0};
+            unsafe{libc::poll(&mut fd,1,0)==1&&fd.revents&libc::POLLIN!=0}
+        };
+        let mut s=p.state.lock().unwrap();
+        assert!(!readable());
+        publish_capacity(&p,&mut s);assert!(!readable()); // no waiter
+        arm_capacity(&p,&mut s);assert!(!readable());
+        arm_capacity(&p,&mut s);assert!(!readable());
+        publish_capacity(&p,&mut s);assert!(readable());
+        assert!(readable()); // observer/duplicate does not consume signal
+        arm_capacity(&p,&mut s);assert!(!readable()); // saturation re-arms
+        publish_capacity(&p,&mut s);assert!(readable());
+    }
 }

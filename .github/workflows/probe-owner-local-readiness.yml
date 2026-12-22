@@ -1,7 +1,7 @@
-name: Demand I/O, preborn Fiber and 32-world qualification
+name: Real 32-world framework SQL and scheduler qualification
 on:
   push:
-    branches: ['integration/combined-sql-pipeline-20261222', 'integration/isekai-demand-io-20261222']
+    branches: ['integration/combined-sql-pipeline-20261222', 'integration/isekai-demand-io-20261222', 'integration/isekai-demand-32-20261222']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,9 @@ jobs:
           bash -n scripts/probe-product-pgo.sh
           bash scripts/probe-product-pgo.sh
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::untouched_physical_lease_can_return_without_reset
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::cooperative_frame_waits_only_for_missing_bytes
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner local_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -40,7 +43,7 @@ jobs:
   scheduler:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +91,20 @@ jobs:
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
           if [[ "${{ matrix.backend }}" == preborn ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
+      - name: Four independent owners with 32 configured and K128-qualified worlds each
+        if: matrix.backend == 'wide'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: local
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+          TENSEKAI_CI_TEST_WORLD_WIDTH: "32"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-four-by-32 "${{ matrix.driver }}" 4
       - name: Saturate a single connection with two independent Fiber worlds
         if: matrix.backend == 'combined'
         env:
@@ -160,13 +177,14 @@ jobs:
           "$RUNNER_TEMP/cairo" php -m > results/cairo-modules.txt
       - name: Inject measured DB response-path delay only
         run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
-      - name: Matched serial, baseline, combined and isolated optimizations
+      - name: Matched serial, 4-world and configured 32-world framework SQL
         env:
           SQL_DELAY_US: ${{ matrix.latency_us }}
           SQL_DEDICATED_CPUS: "1"
           SQL_DEMAND_SWEEP: "1"
+          SQL_WIDE_SWEEP: "1"
           SQL_POOL_LIMIT: "64"
-          SQL_EPOCH_WARMUP: ${{ matrix.framework == 'symfony' && matrix.latency_us == 0 && '1' || '0' }}
+          SQL_EPOCH_WARMUP: "0"
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
       - name: Restore loopback and record delayed packet counts
         if: always()
