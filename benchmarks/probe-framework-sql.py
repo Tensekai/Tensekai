@@ -70,9 +70,13 @@ def verify(product=False, pool=False, scheduler=False):
         for _ in range(8):assert call('POST','/__db_pool_isolation')[0]['clean'] is True
     if scheduler:assert call('GET','/db/user')[1].get('x-tensei-world') is not None
     clean_db();return jit
-pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='32')
+pool_limit=os.getenv('SQL_POOL_LIMIT','32')
+assert pool_limit in ('32','64'),pool_limit
+epoch_warmup=os.getenv('SQL_EPOCH_WARMUP')=='1'
+if epoch_warmup:assert framework=='symfony' and driver in ('mysql','postgres') and latency_us==0
+pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit)
 engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
-pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':'32',prefix+'KEEPALIVE_SECONDS':'0'})
+pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':pool_limit,prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=cmd('docker','exec','saker-fixture-db','cat','/var/lib/mysql/public_key.pem').replace('\x00','').strip()
     assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key)
@@ -111,9 +115,9 @@ def launch(arm,folder,profile=False):
     e=base.copy();proc=None;stream=None
     docker=arm.startswith('franken') or arm=='nginx-fpm'
     product=arm.startswith('tensekai-worker')
-    variant=next((v for v in ('combined','buffers','stack','reset','acquire','adaptive','unused') if arm.endswith('-'+v)),None)
-    adaptive=variant in ('adaptive','combined','buffers','stack','reset','acquire')
-    unused=variant=='unused'
+    variant=next((v for v in ('combined','buffers','stack','reset','acquire','adaptive','unused','demand','preborn') if arm.endswith('-'+v)),None)
+    adaptive=variant in ('adaptive','combined','buffers','stack','reset','acquire','demand','preborn')
+    unused=variant in ('unused','demand')
     arm_base=arm.removesuffix('-'+variant) if variant else arm
     historic=arm_base.endswith('-historic')
     backend_arm=arm_base.removesuffix('-historic')
@@ -134,10 +138,12 @@ def launch(arm,folder,profile=False):
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if backend_arm.endswith('local4x4') else 'tokio')
                 if historic:e['TENSEKAI_PROBE_HISTORIC_SCHEDULER']='1'
                 if adaptive:e['TENSEKAI_CI_ADAPTIVE_READY']='1'
-                if variant in ('combined','buffers'):e['TENSEKAI_CI_REUSE_FRAMES']='1'
-                if variant in ('combined','stack'):e['TENSEKAI_CI_REUSE_FIBER_STACK']='1'
-                if variant in ('combined','reset'):e['TENSEKAI_CI_ASYNC_SQL_RESET']='1'
-                if variant in ('combined','acquire'):e['TENSEKAI_CI_COOPERATIVE_ACQUIRE']='1'
+                if variant in ('combined','buffers','demand','preborn'):e['TENSEKAI_CI_REUSE_FRAMES']='1'
+                if variant in ('combined','stack','demand','preborn'):e['TENSEKAI_CI_REUSE_FIBER_STACK']='1'
+                if variant in ('combined','reset','demand','preborn'):e['TENSEKAI_CI_ASYNC_SQL_RESET']='1'
+                if variant in ('combined','acquire','demand','preborn'):e['TENSEKAI_CI_COOPERATIVE_ACQUIRE']='1'
+                if variant=='demand':e['TENSEKAI_CI_DEMAND_IO_US']='250'
+                if variant=='preborn':e['TENSEKAI_CI_PREBORN_FIBER']='1'
                 if profile:e['SAKER_ISEKAI_PHASE_PROFILE']='1'
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if product or arm=='tensekai-classic':
@@ -209,27 +215,31 @@ def launch(arm,folder,profile=False):
             assert output.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==workers,(arm,output[-8000:])
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',output),(arm,'no native pool proof')
-            if variant in ('combined','reset'):
+            if variant in ('combined','reset','demand','preborn'):
                 marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
                 m=re.search(marker+r' submitted=(\d+) completed=(\d+)',output)
                 assert m and int(m[1])>0 and m[1]==m[2],(arm,'async reset missing/incomplete',output[-8000:])
-            if variant in ('combined','buffers'):
+            if variant in ('combined','buffers','demand','preborn'):
                 reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',output)
                 assert len(reuse)==workers and all(int(n)>0 and int(w)==4 for _,w,n in reuse),(arm,reuse)
-            if variant in ('combined','stack'):
+            if variant in ('combined','stack','demand','preborn'):
                 hits=re.findall(r'TENSEKAI_PROBE_STACK_REUSE owner=(\d+) slots=(\d+) hits=(\d+)',output)
-                assert len(hits)==workers and all(int(n)>0 and int(w)==4 for _,w,n in hits),(arm,hits)
+                assert len(hits)==workers and all((variant=='demand' or int(n)>0) and int(w)==4 for _,w,n in hits),(arm,hits)
             if sched:
                 drains=re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=4 admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+) peak=(\d+)',output)
                 assert len(drains)==workers,(arm,'missing drain records',drains)
                 records={}
                 for owner,admit,done,abandon,waits,cancel,peak in map(lambda row:map(int,row),drains):
-                    assert owner not in records and admit==done and abandon==cancel==0 and waits>0 and peak==4,(arm,drains)
+                    assert owner not in records and admit==done and abandon==cancel==0 and (variant=='demand' or (waits>0 and peak==4)),(arm,drains)
                     records[owner]=dict(admitted=admit,completed=done,waits=waits,peak=peak)
                 assert set(records)==set(range(workers)),records
                 worlds=[tuple(map(int,m)) for m in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)]
                 expected={(owner,slot) for owner in records for slot in range(4)}
-                assert len(worlds)==len(expected) and {(o,s) for o,s,n,k in worlds if n>=128 and k==n//128}==expected,worlds
+                assert len(worlds)==len(expected) and {(o,s) for o,s,n,k in worlds if (variant=='demand' or n>=128) and k==n//128}==expected,worlds
+                if variant=='demand':
+                    demand=re.findall(r'TENSEKAI_PROBE_DEMAND owner=(\d+) direct=(\d+) direct_wait=(\d+) wait_ns=(\d+) fiber=(\d+) fiber_suspended=(\d+) direct_cancelled=(\d+)',output)
+                    assert len(demand)==workers and sum(int(row[1]) for row in demand)>0,demand
+                    (folder/'demand.json').write_text(json.dumps(demand))
                 (folder/'scheduler.json').write_text(json.dumps(dict(owners=records,width=4,epoch=128,worlds=worlds)))
             else:
                 assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' not in output,(arm,'unexpected scheduler')
@@ -238,13 +248,13 @@ def measure(method,path,expect,c,seconds):
     raw=cmd('taskset','-c',loadcpu,os.environ['DRAINED_HTTP'],f'http://127.0.0.1:{port}'+path,method,expect,str(c),str(seconds),timeout=seconds+40)
     m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
     assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
-    n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw
+    n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,(method,path,c,raw)
     return dict(requests=n,rps=n*1e6/d,p50_ms=p50/1000,p95_ms=p95/1000,p99_ms=p99/1000,errors=0)
 arms=['tensekai-worker-serial4-historic','tensekai-worker-local4x4-historic-adaptive',
-      'tensekai-worker-local4x4-historic-combined','franken-worker']
+      'tensekai-worker-local4x4-historic-combined','tensekai-worker-local4x4-historic-demand','tensekai-worker-local4x4-historic-preborn','franken-worker']
 # Isolate individual changes in the zero-delay job, and exercise the combined
 # candidate across the full latency sweep. Every comparison stays within a job.
-if latency_us==0:
+if latency_us==0 and os.getenv('SQL_DEMAND_SWEEP')!='1':
     arms+=['tensekai-worker-local4x4-historic-'+v for v in ('buffers','stack','reset','acquire')]
 if framework=='laravel':arms+=['cairo-world']
 
@@ -258,6 +268,17 @@ for rep in range(3):
         try:
             clean_db()
             with launch(arm,folder) as (read_cpu,cpu_cost,product,scheduler):
+                if epoch_warmup and scheduler:
+                    delay=ROOT/'scripts/probe-db-delay.sh'
+                    m,route,expected=next(case for case in cases if case[1]=='/db/user')
+                    try:
+                        sp.run(['bash',str(delay),'apply',driver,'1000'],check=True,timeout=20)
+                        measure(m,route,expected,64,15)
+                    finally:
+                        sp.run(['bash',str(delay),'cleanup'],check=True,timeout=20)
+                    # Never include any of this shaped traffic in measured rows.
+                    assert 'netem' not in cmd('tc','qdisc','show','dev','lo'), 'warmup delay still active'
+                    clean_db()
                 jit=verify(product,product,scheduler)
                 print('FRAMEWORK_SQL_RUNTIME',arm,json.dumps(jit),flush=True)
                 (folder/'jit.json').write_text(json.dumps(jit))
@@ -299,7 +320,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Zero-delay jobs include individual optimization arms. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
+report=dict(framework=framework,driver=driver,pool_limit=int(pool_limit),epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Zero-delay jobs include individual optimization arms. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; local ready_age unavailable because no asynchronous observation thread.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

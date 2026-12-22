@@ -44,7 +44,7 @@ static _Thread_local unsigned active_leases;
 /* Scope zero preserves the original synchronous accounting. The scheduler
  * holds the physical lease in its original detached world, and may not
  * close another world's stream. Match identity, not just a global count. */
-enum { MYSQL_PROBE_SCOPE_COUNT=5, MYSQL_PROBE_SCOPE_LEASES=64 };
+enum { MYSQL_PROBE_SCOPE_COUNT=33, MYSQL_PROBE_SCOPE_LEASES=64 };
 static _Thread_local unsigned probe_scope;
 static _Thread_local void *probe_world_leases[MYSQL_PROBE_SCOPE_COUNT][MYSQL_PROBE_SCOPE_LEASES];
 void pr_mysqlnd_probe_scope(unsigned scope){
@@ -104,20 +104,18 @@ extern void pr_mysql_native_wait_cancel(void *);
 
 /* Scheduler-owned Fiber only. Never suspend a nested application Fiber,
  * Classic execution, bootstrap, or a cancellation unwind. */
-static _Thread_local zend_fiber *mysql_wait_owner;
 static _Thread_local int mysql_wait_enabled=-1;
 void pr_mysql_wait_scope(zend_fiber *owner){
     if(mysql_wait_enabled<0){
         const char *mode=getenv("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT");
         mysql_wait_enabled=mode && strcmp(mode,"1")==0;
     }
-    mysql_wait_owner=owner;
+    (void)owner;
 }
 
 static ssize_t native_read(php_stream *s,char *p,size_t n) {
     // The scheduler retains the world and its exclusive physical lease.
-    if(n && mysql_wait_enabled==1 && mysql_wait_owner && !EG(exception)
-        && EG(active_fiber)==mysql_wait_owner && !zend_fiber_switch_blocked()){
+    if(n && mysql_wait_enabled==1 && pr_isekai_wait_active()){
         int fd;uint64_t ms;
         while(pr_mysql_native_wait_target(s->abstract,&fd,&ms)){
             int ready=pr_isekai_wait_fd(fd,ms,PR_WAIT_READ);

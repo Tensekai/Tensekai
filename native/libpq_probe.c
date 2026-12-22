@@ -72,7 +72,7 @@ static _Thread_local unsigned probe_leases;
 /* The synchronous owner stays on scope zero. Only a qualified Fiber owner
  * selects nonzero scopes. Leases stay attached to their original world,
  * even while another world runs on this OS thread. */
-enum { PROBE_SCOPE_COUNT=5, PROBE_SCOPE_LEASES=64 };
+enum { PROBE_SCOPE_COUNT=33, PROBE_SCOPE_LEASES=64 };
 static _Thread_local unsigned probe_scope;
 static _Thread_local PGconn *probe_world_leases[PROBE_SCOPE_COUNT][PROBE_SCOPE_LEASES];
 void pr_pg_probe_tracking_enable(void){probe_tracking=1;}

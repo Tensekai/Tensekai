@@ -19,7 +19,7 @@ static void sched_wait_scope(zend_fiber *owner){
     pr_isekai_wait_scope(owner);
 }
 
-enum { PROBE_SCHED_CAP=4 };
+enum { PROBE_SCHED_CAP=32 };
 typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
@@ -43,6 +43,7 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         }
     }
     sched_db_scope(0);
+    fprintf(stderr,"TENSEKAI_PROBE_PREWARMED owner=%u worlds=%u preborn=%d\n",owner,width,!Z_ISUNDEF(worlds[0].standby_fiber));
     return 1;
 }
 
@@ -107,6 +108,10 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
     s->out=NULL;s->live=0;
     restore_world(id);
+    if(!Z_ISUNDEF(worlds[id].standby_fiber)){
+        zend_fiber *f=(zend_fiber *)Z_OBJ(worlds[id].standby_fiber);
+        CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(worlds[id].standby_fiber))==1,"preborn restored boundary");
+    }
     ++http_requests;
     sched_root();
     return 0;
@@ -126,8 +131,17 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         add_next_index_zval(&params[3],&pair);
     }
     zend_first_try{
-        object_init_ex(&s->fiber,zend_ce_fiber);
-        zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"__construct",&ignored,&worlds[id].callable);
+        if(!Z_ISUNDEF(worlds[id].standby_fiber)){
+            /* Borrow the single baseline reference. Ordinary destruction
+             * releases all live native state; the sealed image restores
+             * the unstarted object (never a live continuation). */
+            ZVAL_COPY_VALUE(&s->fiber,&worlds[id].standby_fiber);
+            zend_fiber *f=(zend_fiber *)Z_OBJ(s->fiber);
+            CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(s->fiber))==1,"preborn reuse boundary");
+        }else{
+            object_init_ex(&s->fiber,zend_ce_fiber);
+            zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"__construct",&ignored,&worlds[id].callable);
+        }
         CHECK(!EG(exception),"scheduler Fiber constructor");
         zend_function *start=zend_hash_str_find_ptr(&zend_ce_fiber->function_table,"start",5);
         CHECK(start,"Fiber start method");
@@ -141,6 +155,21 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
     for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
     return sched_step_complete(id,1,0,&result);
+}
+/* Slot zero is the historical non-Fiber path. The owner guarantees that
+ * no other world is suspended, so direct SQL cannot starve a sibling.
+ * DB lease accounting remains scoped and restore runs before publication. */
+uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_header *headers,size_t n,
+        http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+    CHECK(sched_width&&!sched_slots[0].live&&Z_ISUNDEF(sched_slots[0].fiber),"direct slot vacant");
+    for(unsigned i=1;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
+    sched_db_scope(1);
+    sched_wait_scope(NULL);
+    pr_isekai_direct_begin(cancel,context);
+    CHECK(tensei_http_request(method,uri,body,headers,n,out,0)==1,"direct request");
+    uint64_t wait=pr_isekai_direct_end();
+    sched_db_scope(0);
+    return wait;
 }
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){

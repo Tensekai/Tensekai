@@ -47,7 +47,43 @@ extern "C" {
     fn tensei_scheduler_owner_end();
     fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
+    fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
+        cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
+}
+// An owner-local, fixed-size performance hint. It contains no response,
+// credentials, PHP state or SQL text. Unknown/colliding/conditional routes
+// are safe: the direct path can still perform and cancel native I/O once.
+const HINTS:usize=1024;
+#[derive(Clone,Copy,Default)]
+struct Hint { key:u64, score:u8 }
+struct Demand { entries:[Hint;HINTS], hash:std::collections::hash_map::RandomState, threshold:u64 }
+impl Demand {
+    fn new(threshold:u64)->Self{Self{entries:[Hint::default();HINTS],hash:Default::default(),threshold}}
+    fn key(&self,job:&Job)->u64{
+        use std::hash::{BuildHasher,Hasher};
+        let mut h=self.hash.build_hasher();
+        h.write(job.method.as_bytes());h.write_u8(0);
+        // Query/body may select different behavior; learning never changes
+        // semantics, and ignores unbounded user-provided parameter values.
+        h.write(job.uri.split('?').next().unwrap_or("").as_bytes());h.finish()
+    }
+    fn slow(&mut self,key:u64)->bool{
+        let e=&mut self.entries[key as usize%HINTS];
+        if e.key!=key||e.score==0{return false}
+        e.score-=1;true
+    }
+    fn observe(&mut self,key:u64,slow:bool){
+        let e=&mut self.entries[key as usize%HINTS];
+        if e.key!=key{*e=Hint{key,score:0};}
+        if slow{e.score=32;}else{e.score=e.score.saturating_sub(1);}
+    }
+}
+extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
+    // The native call is synchronous and owns no Rust references beyond
+    // its return. The Job remains bound and only its reply is inspected.
+    let job=unsafe{&*context.cast::<Job>()};
+    i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
 }
 struct Frame {
     job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
@@ -75,7 +111,7 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize)->i32{
+    fn start(&mut self,id:usize,direct:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
         let fields:Vec<_>=job.vars.iter().filter_map(|(k,v)|{
             let name=match k.as_ref(){
@@ -87,8 +123,13 @@ impl Frame {
             (!v.is_empty()).then_some((name,v))
         }).collect();
         let hs:Vec<_>=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
-        unsafe{tensei_scheduler_begin(id as u32,Span::of(job.method.as_bytes()),
-            Span::of(job.uri.as_bytes()),Span::of(&job.body),hs.as_ptr(),hs.len(),&mut self.output)}
+        let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
+        if direct{
+            assert_eq!(id,0);
+            let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())};
+            (0,wait)
+        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)}
     }
     fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
@@ -131,11 +172,16 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let mode=std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").unwrap_or_else(|_|"tokio".to_owned());
     let mut broker=match mode.as_str(){
         "tokio"=>{assert_eq!(broker::isekai_ready_init(),1);Waits::Tokio},
-        "local"=>Waits::Local(local_wait::LocalWait::new()),
+        "local"=>Waits::Local(local_wait::LocalWait::new(width)),
         _=>panic!("invalid readiness backend")
     };
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let adaptive=mode=="local"&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
+    let mut demand=std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
+        assert_eq!(mode,"local");let us:u64=v.parse().expect("valid demand threshold");
+        assert!((1..=10000).contains(&us));Demand::new(us*1000)
+    });
+    let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
@@ -183,9 +229,30 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let mut f=match idle[id].take(){
                 Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate()}
             };
+            let key=demand.as_ref().map(|d|d.key(&job));
+            // Only an entirely idle owner may execute on its root stack.
+            // Never block sibling suspended worlds or retry a request.
+            let idle_owner=id==0&&slots.iter().all(Option::is_none);
+            let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
-            let start=f.start(id);
+            let(start,wait_ns)=f.start(id,direct);
+            if let Some((d,k))=demand.as_mut().zip(key){
+                if direct{
+                    direct_jobs+=1;
+                    if wait_ns>0{direct_wait_jobs+=1;direct_wait_ns=direct_wait_ns.saturating_add(wait_ns);}
+                    if f.closed(){direct_cancelled+=1;}
+                    d.observe(k,wait_ns>=d.threshold);
+                    if trace{println!("TENSEKAI_PROBE_DIRECT owner={owner} wait_ns={wait_ns}");}
+                }else{
+                    fiber_jobs+=1;
+                    if start==1{fiber_suspended+=1;}
+                    // Do not refresh a slow hint indefinitely: the next
+                    // idle owner periodically re-evaluates direct latency.
+                    if start==0{d.observe(k,false);}
+                    else if !idle_owner&&d.entries[k as usize%HINTS].key!=k{d.observe(k,true);}
+                }
+            }
             if let Some(t)=t{sample(&mut phases.start,t.elapsed().as_nanos());}
             match start{
                 0=>{
@@ -231,6 +298,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     if profile{println!("TENSEKAI_PROBE_WAIT_PHASE owner={owner} backend={mode} samples={} ns_p50_p95_p99 arm={} take={} start={} resume={} wait_residence={} ready_age={}",
         phases.arm.len(),summarize(&mut phases.arm),summarize(&mut phases.take),summarize(&mut phases.start),summarize(&mut phases.resume),summarize(&mut phases.residence),summarize(&mut phases.ready_age));}
+    if demand.is_some(){
+        assert_eq!(admitted,direct_jobs+fiber_jobs);
+        println!("TENSEKAI_PROBE_DEMAND owner={owner} direct={direct_jobs} direct_wait={direct_wait_jobs} wait_ns={direct_wait_ns} fiber={fiber_jobs} fiber_suspended={fiber_suspended} direct_cancelled={direct_cancelled}");
+    }
     assert_eq!(admitted,completed+abandoned);
     unsafe{tensei_scheduler_owner_end()};
     println!("TENSEKAI_PROBE_SCHEDULER_DRAINED owner={owner} width={width} admitted={admitted} completed={completed} abandoned={abandoned} waits={waits} cancelled={cancelled} peak={peak} backend={mode}");

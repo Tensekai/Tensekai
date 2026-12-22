@@ -3,13 +3,13 @@
 //! ticket on cancellation, and remove the watch before resuming Zend.
 use std::{os::fd::{AsRawFd,FromRawFd,OwnedFd},time::{Duration,Instant}};
 
-const CAP:usize=4;
+const CAP:usize=32;
 struct Watch { fd:OwnedFd, generation:u64, ticket:u64, deadline:Instant, events:i16 }
-pub(super) struct LocalWait { slots:[Option<Watch>;CAP], last:[u64;CAP], next:u64, cursor:usize }
+pub(super) struct LocalWait { slots:[Option<Watch>;CAP], last:[u64;CAP], next:u64, cursor:usize, width:usize }
 impl LocalWait {
-    pub(super) fn new()->Self{Self{slots:std::array::from_fn(|_|None),last:[0;CAP],next:1,cursor:0}}
+    pub(super) fn new(width:usize)->Self{assert!((2..=CAP).contains(&width));Self{slots:std::array::from_fn(|_|None),last:[0;CAP],next:1,cursor:0,width}}
     pub(super) fn submit(&mut self,id:usize,generation:u64,fd:i32,ms:u64,interest:i32)->u64{
-        if id>=CAP||generation<=self.last[id]||self.slots[id].is_some()||ms==0||ms>30_000||!matches!(interest,1|2){return 0}
+        if id>=self.width||generation<=self.last[id]||self.slots[id].is_some()||ms==0||ms>30_000||!matches!(interest,1|2){return 0}
         let flags=unsafe{libc::fcntl(fd,libc::F_GETFL)};
         if flags<0||flags&libc::O_NONBLOCK==0{return 0}
         let dup=unsafe{libc::fcntl(fd,libc::F_DUPFD_CLOEXEC,0)};
@@ -38,14 +38,14 @@ impl LocalWait {
         let ts=libc::timespec{tv_sec:timeout.as_secs() as _,tv_nsec:timeout.subsec_nanos() as _};
         // ppoll supports sub-millisecond sleeps without spin or rounding. Each
         // owner has at most four descriptors, so a fixed stack array suffices.
-        let n=unsafe{libc::ppoll(fds.as_mut_ptr(),CAP as _,&ts,std::ptr::null())};
+        let n=unsafe{libc::ppoll(fds.as_mut_ptr(),self.width as _,&ts,std::ptr::null())};
         if n<0{
             if std::io::Error::last_os_error().raw_os_error()==Some(libc::EINTR){return None}
             panic!("owner readiness ppoll: {}",std::io::Error::last_os_error());
         }
         let now=Instant::now();
-        for offset in 0..CAP{
-            let id=(self.cursor+offset)%CAP;
+        for offset in 0..self.width{
+            let id=(self.cursor+offset)%self.width;
             let Some(w)=self.slots[id].as_ref()else{continue};
             let r=fds[id].revents;
             // HUP/ERR wake the original driver to observe EOF/error; invalid
@@ -54,7 +54,7 @@ impl LocalWait {
                 else if now>=w.deadline{0}
                 else if r&(w.events|libc::POLLERR|libc::POLLHUP)!=0{1}
                 else{continue};
-            let w=self.slots[id].take().unwrap();self.cursor=(id+1)%CAP;
+            let w=self.slots[id].take().unwrap();self.cursor=(id+1)%self.width;
             return Some((id,w.generation,w.ticket,status))
         }
         None
@@ -66,7 +66,7 @@ mod tests{
     use std::{io::Write,os::unix::net::UnixStream};
     #[test]fn readiness_deadline_cancel_generation(){
         let(a,mut b)=UnixStream::pair().unwrap();a.set_nonblocking(true).unwrap();
-        let mut q=LocalWait::new();let fd=a.as_raw_fd();
+        let mut q=LocalWait::new(4);let fd=a.as_raw_fd();
         let t=q.submit(0,1,fd,100,1);assert_ne!(t,0);
         assert_eq!(q.submit(0,2,fd,100,1),0);
         assert!(!q.cancel(0,2,t));assert!(q.cancel(0,1,t));

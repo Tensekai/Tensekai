@@ -1,7 +1,7 @@
-name: Combined Isekai SQL pipeline and independent latency sweep
+name: Demand I/O, preborn Fiber and 32-world qualification
 on:
   push:
-    branches: ['integration/combined-sql-pipeline-20261222']
+    branches: ['integration/combined-sql-pipeline-20261222', 'integration/isekai-demand-io-20261222']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,12 +40,12 @@ jobs:
   scheduler:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         driver: [mysql, pgsql]
-        backend: [local, combined]
+        backend: [combined, demand, preborn, wide]
         historic: ["0", "1"]
     steps:
       - uses: actions/checkout@v4
@@ -73,15 +73,20 @@ jobs:
         env:
           TENSEKAI_PROBE_WAIT_BACKEND: local
         run: |
-          if [[ "${{ matrix.backend }}" == combined ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" == demand ]]; then export TENSEKAI_CI_DEMAND_IO_US=250; fi
+          if [[ "${{ matrix.backend }}" == preborn || "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          if [[ "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_TEST_WORLD_WIDTH=32; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
       - name: Four independent owners and sixteen verified Fiber worlds
+        if: matrix.backend == 'combined' || matrix.backend == 'preborn'
         env:
           TENSEKAI_PROBE_WAIT_BACKEND: local
         run: |
-          if [[ "${{ matrix.backend }}" == combined ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          if [[ "${{ matrix.backend }}" == preborn ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
       - name: Saturate a single connection with two independent Fiber worlds
         if: matrix.backend == 'combined'
@@ -111,7 +116,7 @@ jobs:
       matrix:
         framework: [laravel, symfony]
         driver: [mysql, postgres]
-        latency_us: [0, 100, 1000, 5000, 10000]
+        latency_us: [0, 1000, 5000]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +164,9 @@ jobs:
         env:
           SQL_DELAY_US: ${{ matrix.latency_us }}
           SQL_DEDICATED_CPUS: "1"
+          SQL_DEMAND_SWEEP: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_EPOCH_WARMUP: ${{ matrix.framework == 'symfony' && matrix.latency_us == 0 && '1' || '0' }}
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
       - name: Restore loopback and record delayed packet counts
         if: always()

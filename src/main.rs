@@ -1272,13 +1272,29 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             && std::env::var("TENSEI_RESET_MODE").as_deref()==Ok("tracked")=>true,
         Some(_)=>return Err("historical scheduler profile is CI qualification only".into())
     };
+    if let Some(threshold)=std::env::var_os("TENSEKAI_CI_DEMAND_IO_US"){
+        if !probe_owner||managed_probe||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+            ||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none()
+            ||std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()!=Ok("local")
+            ||!threshold.to_str().and_then(|s|s.parse::<u64>().ok()).is_some_and(|v|(1..=10000).contains(&v)){
+            return Err("demand I/O requires qualified local scheduler and bounded threshold".into());
+        }
+    }
+    if let Some(flag)=std::env::var_os("TENSEKAI_CI_PREBORN_FIBER"){
+        if flag!="1"||!probe_owner||managed_probe||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+            ||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none(){
+            return Err("preborn Fiber requires qualified scheduler".into());
+        }
+    }
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
         let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
         let pg=pg_count.as_ref().is_some_and(|v|v=="1");
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
-        let valid_topology=if multi_scheduler {threads==4&&width.to_str()==Some("4")}
-            else {threads==1&&matches!(width.to_str(),Some("2"|"3"|"4"))};
+        let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("local");
+        let valid_topology=if multi_scheduler {threads==4&&(width.to_str()==Some("4")||local32)}
+            else {threads==1&&(matches!(width.to_str(),Some("2"|"3"|"4"))||local32)};
         if !probe_owner||!valid_topology||
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
             (!historic_scheduler&&std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified"))||

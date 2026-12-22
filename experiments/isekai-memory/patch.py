@@ -482,13 +482,13 @@ typedef struct {
     size_t size;
     bool active;
 } isekai_fiber_raw_stack;
-ZEND_TLS isekai_fiber_raw_stack isekai_fiber_stacks[4];
+ZEND_TLS isekai_fiber_raw_stack isekai_fiber_stacks[32];
 ZEND_TLS zend_fiber_context *isekai_fiber_expected;
 ZEND_TLS unsigned isekai_fiber_expected_slot;
 ZEND_TLS uint64_t isekai_fiber_stack_hits;
 ZEND_API int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *expected)
 {
-    if(slot>=4||!expected||isekai_fiber_expected||isekai_fiber_stacks[slot].active)return 0;
+    if(slot>=32||!expected||isekai_fiber_expected||isekai_fiber_stacks[slot].active)return 0;
     isekai_fiber_expected_slot=slot;isekai_fiber_expected=expected;
     return 1;
 }
@@ -500,12 +500,12 @@ ZEND_API int isekai_fiber_stack_disarm(void)
 }
 ZEND_API int isekai_fiber_stack_idle(unsigned slot)
 {
-    return slot<4&&!isekai_fiber_expected&&!isekai_fiber_stacks[slot].active;
+    return slot<32&&!isekai_fiber_expected&&!isekai_fiber_stacks[slot].active;
 }
 ZEND_API int isekai_fiber_stack_drain(uint64_t *hits)
 {
     if(isekai_fiber_expected)return 0;
-    for(unsigned i=0;i<4;i++){
+    for(unsigned i=0;i<32;i++){
         isekai_fiber_raw_stack *e=&isekai_fiber_stacks[i];
         if(e->active)return 0;
         if(e->base&&munmap(e->base,e->size)!=0)return 0;
@@ -564,7 +564,7 @@ old='\n#ifdef ZEND_WIN32\n\tVirtualFree(pointer, 0, MEM_RELEASE);'
 assert part.count(old)==1
 part=part.replace(old,r'''
 #ifdef ISEKAI_STACK_CACHE
-    for(unsigned i=0;i<4;i++){
+    for(unsigned i=0;i<32;i++){
         isekai_fiber_raw_stack *cache=&isekai_fiber_stacks[i];
         if(cache->active&&cache->base==pointer){
             if(cache->size!=stack->size+ZEND_FIBER_GUARD_PAGES*page_size)abort();

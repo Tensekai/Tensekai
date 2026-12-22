@@ -8,8 +8,9 @@ driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')
 owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
 assert owners in (1,4)
-width=2 if owners==1 else 4
-pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (8 if owners==1 else 32)
+width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
+demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else max(width,8 if owners==1 else 32)
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -66,7 +67,21 @@ with tempfile.TemporaryDirectory() as tmp:
             def dirty_wait(path):
                 marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
                 wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
-            if owners==1:
+            if demand:
+                assert owners==1 and width==2
+                for _ in range(140):assert call('/ready')[0]==0
+                assert log.read_text().count('TENSEKAI_PROBE_DIRECT owner=0 wait_ns=0')>=140
+                assert call('/slow')[1]['done']
+                assert call('/short')[1]['done']
+                # Unlearned SQL path: direct cancellation must still discard
+                # its lease and restore the world, without waiting 5 seconds.
+                conn=socket.create_connection(('127.0.0.1',port))
+                conn.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+                wait(lambda s:'PROBE_SCHEDULER_FIXTURE_DIRTY /cancel' in s)
+                time.sleep(.1);conn.shutdown(socket.SHUT_RDWR);conn.close()
+                start=time.monotonic();assert call('/db')[1]['marker'] is None
+                assert time.monotonic()-start<2
+            if owners==1 and width==2:
                 assert call('/db')[0]==0
                 # Synchronize on an actual native readiness ticket, not a sleep.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -89,9 +104,9 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
-                with concurrent.futures.ThreadPoolExecutor(max_workers=48) as pool:
-                    for _ in range(120):
-                        for slot,data in pool.map(call,['/short']*48):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max(48,width*2)) as pool:
+                    for _ in range(240 if width==32 else 120):
+                        for slot,data in pool.map(call,['/short']*max(48,width*2)):
                             key=(data['owner'],slot)
                             assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
                             worlds[key]+=1
@@ -101,7 +116,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 print('PROBE_MULTI_OWNER_WORLD_COUNTS',worlds,flush=True)
             # Disconnect with an outstanding actual SQL lease. Its driver
             # must unwind and discard the session; no reuse after cancellation.
+            before_cancel=log.read_text().count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')
             c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            wait(lambda s:s.count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')>before_cancel)
             dirty_wait('/cancel')
             c.shutdown(socket.SHUT_RDWR);c.close()
             wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
