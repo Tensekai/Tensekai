@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One real HTTP/Zend owner, concurrent native SQL readiness, K128 and cancellation."""
-import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, time
+import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, threading, time
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
@@ -114,13 +114,38 @@ with tempfile.TemporaryDirectory() as tmp:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
                 clients=owners*width if config_width else max(48,width*2)
-                with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
-                    for _ in range(384 if config_width else (240 if width==32 else 120)):
-                        for slot,data in pool.map(call,['/short']*clients):
+                if config_width and owners==8 and driver=='mysql':
+                    # Slot zero/low indices are intentionally preferred on the hot path.
+                    # A closed wave of 256 clients drains before the next wave and
+                    # under-exercises high slots with only 64 physical connections.
+                    # Keep a bounded backlog below the existing 512 admission limit.
+                    # This is a coverage workload, not a throughput benchmark.
+                    clients=owners*width+owners*width//2
+                    assert clients<2*owners*width
+                    barrier=threading.Barrier(clients,timeout=60)
+                    lock=threading.Lock()
+                    complete=threading.Event()
+                    def exercise(_):
+                        barrier.wait()
+                        for _ in range(256):
+                            if complete.is_set():break
+                            slot,data=call('/short')
                             key=(data['owner'],slot)
-                            assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
-                            worlds[key]+=1
-                        if min(worlds.values())>=128:break
+                            with lock:
+                                assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
+                                worlds[key]+=1
+                                if min(worlds.values())>=128:complete.set()
+                    print('PROBE_WIDE_COVERAGE_CONTINUOUS clients=',clients,flush=True)
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+                        list(pool.map(exercise,range(clients)))
+                else:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+                        for _ in range(384 if config_width else (240 if width==32 else 120)):
+                            for slot,data in pool.map(call,['/short']*clients):
+                                key=(data['owner'],slot)
+                                assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
+                                worlds[key]+=1
+                            if min(worlds.values())>=128:break
                 assert min(worlds.values())>=128 and len(set(boots.values()))==owners*width,worlds
                 elapsed=None
                 print('PROBE_MULTI_OWNER_WORLD_COUNTS',worlds,flush=True)
