@@ -1,6 +1,6 @@
 //! Exclusive libpq handle ownership. Each profile owns physical sessions,
 //! including in-flight connect/reset. No SQL or C pointers dereferenced here.
-use std::{os::fd::{AsRawFd,FromRawFd,OwnedFd},collections::{HashMap,VecDeque},sync::{Arc,Condvar,Mutex,OnceLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
+use std::{os::fd::{AsRawFd,FromRawFd,OwnedFd},collections::{HashMap,VecDeque},sync::{Arc,Condvar,Mutex,OnceLock,RwLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
 #[derive(Default)]
 struct State {
     idle:Vec<(usize,Instant,Option<Instant>)>,active:HashMap<usize,bool>,total:usize,
@@ -10,7 +10,7 @@ struct State {
     capacity_armed:bool,
 }
 struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,capacity_fd:Option<OwnedFd>}
-static POOLS:OnceLock<Mutex<Vec<Arc<Pool>>>>=OnceLock::new();
+static POOLS:OnceLock<RwLock<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
 // wait for a sibling Fiber to release a session while blocking its owner.
@@ -72,12 +72,12 @@ fn publish_capacity(p:&Pool,s:&mut State){
 #[no_mangle] pub extern "C" fn pr_pg_capacity_fd(id:usize)->i32{
     pool(id).and_then(|p|p.capacity_fd.as_ref().map(|f|f.as_raw_fd())).unwrap_or(-1)
 }
-fn registry()->&'static Mutex<Vec<Arc<Pool>>>{POOLS.get_or_init(||Mutex::new(Vec::new()))}
-fn pool(id:usize)->Option<Arc<Pool>>{registry().lock().ok()?.get(id.checked_sub(1)?).cloned()}
-fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.lock().ok().map(|v|v.clone())).unwrap_or_default()}
+fn registry()->&'static RwLock<Vec<Arc<Pool>>>{POOLS.get_or_init(||RwLock::new(Vec::new()))}
+fn pool(id:usize)->Option<Arc<Pool>>{registry().read().ok()?.get(id.checked_sub(1)?).cloned()}
+fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.read().ok().map(|v|v.clone())).unwrap_or_default()}
 #[no_mangle] pub extern "C" fn pr_pg_configure(id:usize,max:usize,idle_seconds:usize)->i32{
     if !(1..=16).contains(&id)||!(1..=256).contains(&max)||!(1..=3600).contains(&idle_seconds){return 0}
-    let Ok(mut pools)=registry().lock()else{return 0};
+    let Ok(mut pools)=registry().write()else{return 0};
     if id!=pools.len()+1{return 0}
     let index=phrunner::db_profiles::multi().then_some(id);
     let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
@@ -273,14 +273,14 @@ pub fn start_reaper()->std::io::Result<()>{
 }
 #[no_mangle] pub extern "C" fn pr_pg_reused(id:usize){if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){s.reused+=1;}}}
 #[no_mangle] pub extern "C" fn pr_pg_taint(conn:usize){
-    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.lock(){
+    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.read(){
         for p in pools.iter(){if let Ok(mut s)=p.state.lock(){if let Some(v)=s.active.get_mut(&conn){*v=true;return}}}
     }}
 }
 // This check does not pin the mutex through I/O. The active PGconn already
 // belongs exclusively to the calling request until PQfinish.
 #[no_mangle] pub extern "C" fn pr_pg_wait_lease(conn:usize)->i32{
-    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.lock(){
+    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.read(){
         for p in pools.iter(){
             if let Ok(s)=p.state.lock(){if let Some(tainted)=s.active.get(&conn){
                 return if *tainted{0}else{1};
@@ -293,7 +293,7 @@ pub fn start_reaper()->std::io::Result<()>{
 // Zero = ordinary nonpooled handle. The caller retains the ID through reset,
 // even when the physical pointer has already been destroyed.
 #[no_mangle] pub extern "C" fn pr_pg_begin_release(conn:usize)->i32{
-    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.lock(){
+    if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.read(){
         for (i,p) in pools.iter().enumerate(){
             if let Ok(mut s)=p.state.lock(){if let Some(taint)=s.active.remove(&conn){let id=(i+1) as i32;return if taint{-id}else{id}}}
         }

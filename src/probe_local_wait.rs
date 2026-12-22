@@ -58,7 +58,11 @@ impl LocalWait {
             timeout=timeout.min(w.deadline.saturating_duration_since(now));
         }
         let ts=libc::timespec{tv_sec:timeout.as_secs() as _,tv_nsec:timeout.subsec_nanos() as _};
-        let n=unsafe{libc::ppoll(fds.as_mut_ptr(),self.width as _,&ts,std::ptr::null())};
+        // Do not pass unused trailing worlds into the kernel when only a
+        // handful are waiting. All live descriptors remain in this poll.
+        let nfds=(u64::BITS-self.live.leading_zeros()) as usize;
+        debug_assert!(nfds>0&&nfds<=self.width);
+        let n=unsafe{libc::ppoll(fds.as_mut_ptr(),nfds as _,&ts,std::ptr::null())};
         if n<0{
             if std::io::Error::last_os_error().raw_os_error()==Some(libc::EINTR){return None}
             panic!("owner readiness ppoll: {}",std::io::Error::last_os_error());

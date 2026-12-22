@@ -186,8 +186,9 @@ pub(super) struct Lease{
 }
 impl Lease{
     pub(super) fn new(back:Backend,pool:Arc<Pool>,slot:OwnedSemaphorePermit,admission:OwnedSemaphorePermit,sampled:bool)->Self{
-        let poll_reader=pool.poll_read.then(PollReader::new);
-        Self{back:Some(back),pool,slot:Some(slot),admission:Some(admission),phase:Phase::Idle,command:Vec::with_capacity(512),reply:Packet(Vec::with_capacity(2048)),offset:0,seq:1,deadline:None,started:None,cmd:0,session_start:sampled.then(Instant::now),sampled,poisoned:false,sent_command:false,poll_reader}
+        // Allocate request-private buffers only when a physical command needs them.
+        let poll_reader=None;
+        Self{back:Some(back),pool,slot:Some(slot),admission:Some(admission),phase:Phase::Idle,command:Vec::new(),reply:Packet(Vec::new()),offset:0,seq:1,deadline:None,started:None,cmd:0,session_start:sampled.then(Instant::now),sampled,poisoned:false,sent_command:false,poll_reader}
     }
     fn remaining(&self)->Result<Duration>{
         self.deadline.and_then(|d|d.checked_duration_since(Instant::now())).filter(|d|!d.is_zero()).ok_or_else(timed_out)
@@ -259,7 +260,8 @@ impl Lease{
         if self.phase==Phase::Idle||self.phase==Phase::Quit||!self.command.is_empty(){return Err(invalid())}
         let remaining=self.remaining()?;
         let back=self.back.as_mut().ok_or_else(invalid)?;
-        if let Some(reader)=self.poll_reader.as_mut(){
+        if self.pool.poll_read{
+            let reader=self.poll_reader.get_or_insert_with(PollReader::new);
             // Never discard or overtake bytes buffered by the async path.
             if !back.io.buffer().is_empty(){return Err(invalid())}
             let waited=reader.frame(back.io.get_ref().as_raw_fd(),self.deadline.ok_or_else(timed_out)?,&mut self.seq,&mut self.reply)?;
@@ -313,7 +315,7 @@ impl Lease{
         if result.is_ok(){self.poisoned=false}
         (result,usize::from(waited))
     }
-    pub(super) fn cooperative_supported(&self)->bool{self.poll_reader.is_some()}
+    pub(super) fn cooperative_supported(&self)->bool{self.pool.poll_read}
     // The Rust borrow ends before returning an FD. C may suspend only on
     // WouldBlock, then retry this same live lease without replaying SQL.
     pub(super) fn read_cooperative(&mut self,out:&mut[u8])->Result<CooperativeRead>{
@@ -326,7 +328,8 @@ impl Lease{
                 let deadline=self.deadline.ok_or_else(timed_out)?;
                 let back=self.back.as_ref().ok_or_else(invalid)?;
                 if !back.io.buffer().is_empty(){return Err(invalid())}
-                let reader=self.poll_reader.as_mut().ok_or_else(invalid)?;
+                if !self.pool.poll_read{return Err(invalid())}
+                let reader=self.poll_reader.get_or_insert_with(PollReader::new);
                 let fd=back.io.get_ref().as_raw_fd();
                 if !reader.cooperative_frame(fd,deadline,&mut self.seq,&mut self.reply)?{
                     let left=deadline.checked_duration_since(Instant::now()).filter(|d|!d.is_zero()).ok_or_else(timed_out)?;
@@ -380,7 +383,8 @@ impl Lease{
             if pool.owner_reset{
                 let result=(||{
                     let frames=pool.batch_frames.as_ref().ok_or_else(invalid)?;
-                    let reader=self.poll_reader.as_mut().ok_or_else(invalid)?;
+                    if !self.pool.poll_read{return Err(invalid())}
+                    let reader=self.poll_reader.get_or_insert_with(PollReader::new);
                     let status=owner_reset_batch(back.io.get_ref().as_raw_fd(),frames,reader,&mut self.reply,Instant::now()+Duration::from_secs(5))?;
                     if !back.idle_healthy(){return Err(invalid())}
                     back.meta.status=status;
@@ -569,7 +573,11 @@ mod tests{
     #[test]fn untouched_physical_lease_can_return_without_reset(){
         let rt=tokio::runtime::Runtime::new().unwrap();
         let (mut lease,pool,admission,actor)=fault_lease(&rt,vec![],false,false,true);
+        assert!(lease.poll_reader.is_none());
+        assert_eq!(lease.reply.0.capacity(),0);
+        assert_eq!(lease.command.capacity(),0);
         lease.write(rt.handle(),&[1,0,0,0,1]).unwrap(); // logical QUIT only
+        assert!(lease.poll_reader.is_none());
         lease.close(rt.handle(),false);
         assert_eq!(pool.unused_returns.load(Ordering::Relaxed),1);
         assert_eq!(pool.reset.load(Ordering::Relaxed),0);

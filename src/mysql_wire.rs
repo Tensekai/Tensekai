@@ -5,7 +5,7 @@
 use sha2::{Digest,Sha256};
 use subtle::ConstantTimeEq;
 use rsa::{RsaPublicKey,Oaep,pkcs8::DecodePublicKey,pkcs1::DecodeRsaPublicKey,traits::PublicKeyParts,rand_core::OsRng};
-use std::{io,net::SocketAddr,os::fd::AsRawFd,sync::{Arc,Mutex,atomic::{AtomicBool,AtomicU32,AtomicU64,Ordering}},time::{Duration,Instant}};
+use std::{io,net::SocketAddr,os::fd::AsRawFd,sync::{Arc,Mutex,RwLock,atomic::{AtomicBool,AtomicU32,AtomicU64,Ordering}},time::{Duration,Instant}};
 use tokio::{io::{AsyncRead,AsyncWrite,AsyncReadExt,AsyncWriteExt,BufReader,ReadBuf},net::{TcpListener,TcpStream},sync::{Semaphore,OwnedSemaphorePermit},task::JoinSet,time::timeout};
 
 #[path="mysql_direct.rs"]
@@ -265,13 +265,20 @@ impl Pool{
         Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into()}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
-        let mut idle=self.idle.lock().map_err(|_|invalid())?;
-        while let Some((backend,since))=idle.pop(){
-            if self.idle_timeout.is_some_and(|ttl|since.elapsed()>=ttl)&&idle.len()>=self.keepalive.map_or(0,|p|p.warm){drop(backend);self.expired.fetch_add(1,Ordering::Relaxed);continue}
+        loop{
+            // Pop under the lock, then inspect the exclusively owned socket
+            // without blocking other owners or acknowledged reset publication.
+            let (backend,expired)={
+                let mut idle=self.idle.lock().map_err(|_|invalid())?;
+                let Some((backend,since))=idle.pop()else{return Ok(None)};
+                let expired=self.idle_timeout.is_some_and(|ttl|since.elapsed()>=ttl)
+                    &&idle.len()>=self.keepalive.map_or(0,|p|p.warm);
+                (backend,expired)
+            };
+            if expired{drop(backend);self.expired.fetch_add(1,Ordering::Relaxed);continue}
             if !backend.idle_healthy(){drop(backend);self.idle_dead.fetch_add(1,Ordering::Relaxed);continue}
             self.reused.fetch_add(1,Ordering::Relaxed);return Ok(Some(backend))
         }
-        Ok(None)
     }
     fn expire_idle(&self){
         if let (Some(ttl),Ok(mut idle))=(self.idle_timeout,self.idle.lock()){
@@ -514,7 +521,7 @@ struct NativeService {
     physical:bool,
     keepalive_tasks:Vec<tokio::task::JoinHandle<()>>,
 }
-static NATIVE:Mutex<Option<NativeService>>=Mutex::new(None);
+static NATIVE:RwLock<Option<NativeService>>=RwLock::new(None);
 // A synchronous checkout must never wait for a sibling suspended PHP
 // world on the same OS thread. Enabled only by the Fixed32 startup gate.
 static FIXED32_FAIL_FAST:AtomicBool=AtomicBool::new(false);
@@ -600,13 +607,13 @@ pub fn start_native_from_env()->Result<()> {
         pools.push((scheme,pool));
     }
     if multi{let reaper=pools.iter().map(|(_,p)|p.clone()).collect::<Vec<_>>();runtime.spawn(async move{loop{tokio::time::sleep(Duration::from_secs(1)).await;for p in &reaper{p.expire_idle();}}});}
-    let mut guard=NATIVE.lock().map_err(|_|invalid())?;
+    let mut guard=NATIVE.write().map_err(|_|invalid())?;
     if guard.is_some(){return Err(config_error())}
     *guard=Some(NativeService{runtime,pools,multi,mysqli_scoped,admission:Arc::new(Semaphore::new(128)),ids:AtomicU32::new(1),direct_handshake,physical,keepalive_tasks});
     Ok(())
 }
 pub fn stop_native(){
-    let service=NATIVE.lock().ok().and_then(|mut s|s.take());
+    let service=NATIVE.write().ok().and_then(|mut s|s.take());
     if let Some(s)=service {
         for task in &s.keepalive_tasks{task.abort();}
         s.runtime.block_on(async{for task in s.keepalive_tasks{let _=task.await;}});
@@ -643,20 +650,20 @@ pub fn stop_native(){
 // thread. Panics must never unwind into C. Opaque handles are not shared.
 #[no_mangle]
 pub extern "C" fn pr_mysql_native_enabled()->i32 {
-    NATIVE.lock().map(|s|i32::from(s.is_some())).unwrap_or(0)
+    NATIVE.read().map(|s|i32::from(s.is_some())).unwrap_or(0)
 }
 #[no_mangle]
 pub unsafe extern "C" fn pr_mysql_native_matches(p:*const u8,n:usize)->i32 {
     if p.is_null()||n>1024{return 0}
     std::panic::catch_unwind(||{
         let bytes=unsafe{std::slice::from_raw_parts(p,n)};
-        NATIVE.lock().ok().and_then(|s|s.as_ref().map(|v|i32::from(!v.multi&&v.pools.first().is_some_and(|(scheme,_)|scheme.as_slice()==bytes)))).unwrap_or(0)
+        NATIVE.read().ok().and_then(|s|s.as_ref().map(|v|i32::from(!v.multi&&v.pools.first().is_some_and(|(scheme,_)|scheme.as_slice()==bytes)))).unwrap_or(0)
     }).unwrap_or(0)
 }
 #[no_mangle]
 pub extern "C" fn pr_mysql_native_open()->*mut std::ffi::c_void {
     std::panic::catch_unwind(||{
-        let guard=NATIVE.lock().ok()?;
+        let guard=NATIVE.read().ok()?;
         let s=guard.as_ref()?;
         let permit=s.admission.clone().try_acquire_owned().ok()?;
         let (local,remote)=tokio::io::duplex(64*1024);
@@ -674,11 +681,11 @@ pub extern "C" fn pr_mysql_native_open()->*mut std::ffi::c_void {
 // scalar metadata crosses FFI, no PHP allocations or pointers enter tasks.
 #[no_mangle]
 pub extern "C" fn pr_mysql_native_direct_enabled()->i32{
-    NATIVE.lock().ok().and_then(|s|s.as_ref().map(|v|i32::from(v.direct_handshake))).unwrap_or(0)
+    NATIVE.read().ok().and_then(|s|s.as_ref().map(|v|i32::from(v.direct_handshake))).unwrap_or(0)
 }
 #[no_mangle]
 pub extern "C" fn pr_mysql_native_mysqli_scoped()->i32{
-    NATIVE.lock().ok().and_then(|s|s.as_ref().map(|v|i32::from(v.mysqli_scoped))).unwrap_or(0)
+    NATIVE.read().ok().and_then(|s|s.as_ref().map(|v|i32::from(v.mysqli_scoped))).unwrap_or(0)
 }
 // Profile selection by endpoint + account + schema; password is checked
 // separately by open_authenticated, so a wrong password cannot bypass a pool.
@@ -687,7 +694,7 @@ pub unsafe extern "C" fn pr_mysql_native_select(scheme:*const u8,n:usize,user:*c
     if scheme.is_null()||n>1024{return 0}
     std::panic::catch_unwind(||{
         let scheme=unsafe{std::slice::from_raw_parts(scheme,n)};
-        let guard=NATIVE.lock().ok()?;let s=guard.as_ref()?;
+        let guard=NATIVE.read().ok()?;let s=guard.as_ref()?;
         if !s.multi{return s.pools.iter().position(|(k,_)|k.as_slice()==scheme)}
         if user.is_null()||db.is_null()||ul>64||dl>64{return None}
         let (u,d)=unsafe{(std::slice::from_raw_parts(user,ul),std::slice::from_raw_parts(db,dl))};
@@ -782,7 +789,7 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
         let (pool,rt,global,id,physical,mysqli_scoped)={
-            let guard=NATIVE.lock().ok()?;
+            let guard=NATIVE.read().ok()?;
             let s=guard.as_ref()?;
             if !s.direct_handshake{return None}
             (s.pools.get(profile_id.checked_sub(1)?)?.1.clone(),s.runtime.handle().clone(),s.admission.clone(),s.ids.fetch_add(1,Ordering::Relaxed),s.physical,s.mysqli_scoped)

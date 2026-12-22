@@ -196,7 +196,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
         if(readable==1)sched_wait_scope(fiber);
-        if(sched_reuse_stacks&&!Z_ISUNDEF(worlds[id].standby_fiber)){
+        if(sched_reuse_stacks){
             /* Stock Zend API, same transfer/exception propagation as
              * Fiber::resume after checks above; no userland method frame. */
             zend_fiber_resume(fiber,&arg,&result);
