@@ -68,7 +68,9 @@ def verify(product=False, pool=False, scheduler=False):
     assert call('POST','/__db_rollback')[0]['rollback'] is True
     jit=call('GET','/__jit')[0];assert jit['opcache'] and jit['jit']['on'] and jit['jit']['kind']==5,jit
     assert jit['realpath_limit'] in ('4M','4194304') and not jit['open_basedir'],jit
-    assert jit['realpath_resolved'] and 0 <= jit['realpath_before'] <= jit['realpath_after'] <= 4*1024*1024,jit
+    # PHP expires stale realpath entries during lookup. Occupancy is bounded,
+    # not monotonic; the resolved target and populated cache are still required.
+    assert jit['realpath_resolved'] and all(0 <= jit[k] <= 4*1024*1024 for k in ('realpath_before','realpath_after')),jit
     assert jit['realpath_after'] > 0,jit
     # The pinned Isekai probe intentionally clears external Zend path entries
     # at capture/restore; zero at entry is expected, unlike persistent peers.
@@ -146,6 +148,7 @@ def launch(arm,folder,profile=False):
             if unused and driver=='mysql':e['TENSEKAI_CI_UNUSED_MYSQL_RESET']='1'
             # Only neutral bootstrap metadata may be created before observer admission.
             pre=dict(e)
+            if wide_sweep:e['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='1'
             if sched:
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')
@@ -227,6 +230,7 @@ def launch(arm,folder,profile=False):
             assert proc.returncode==0,(arm,proc.returncode,log.read_text()[-6000:])
         if product and started and log.exists():
             output=log.read_text();print(arm,output[-6500:],flush=True)
+            if wide_sweep:assert 'TENSEKAI_PROBE_HTTP_ADMISSION configured=128 effective=256' in output,(arm,'missing bounded HTTP admission proof')
             assert output.count('TENSEI_HTTP_OWNER_DRAINED')==workers,(arm,output[-8000:])
             assert output.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==workers,(arm,output[-8000:])
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
@@ -346,7 +350,7 @@ for arm in arms:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
             if arm in failures or len(group)!=3:continue
             summary.append(dict(arm=arm,route=path,workload=workloads[path],worlds_per_owner=arm_width(arm),c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
-report=dict(framework=framework,driver=driver,concurrencies=concurrencies,owners=4,worlds_per_arm={a:arm_width(a) for a in arms},pool_limit=int(pool_limit),epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms; actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
+report=dict(framework=framework,driver=driver,concurrencies=concurrencies,owners=4,http_admission_budget=256 if wide_sweep else 128,worlds_per_arm={a:arm_width(a) for a in arms},pool_limit=int(pool_limit),epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Tensekai arms use four owners, identical K128 sampled full verification policy and SQL pool. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms; actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')

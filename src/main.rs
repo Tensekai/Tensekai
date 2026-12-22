@@ -1332,6 +1332,19 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             return Err("probe scheduler requires a qualified CI topology, verified K128 and one indexed native database pool".into())
         }
     }
+    // Keep the configured world topology (count/prewarm) independent of
+    // the benchmark HTTP admission budget. A completed response can still
+    // hold its permit in the transport when the next request arrives.
+    let http_admission_limit=match std::env::var_os("TENSEKAI_CI_HTTP_ADMISSION_HEADROOM"){
+        None=>inflight,
+        Some(v) if v=="1"&&probe_owner&&!managed_probe&&threads==4&&inflight==128
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")=>256,
+        Some(_)=>return Err("HTTP admission headroom requires the restricted four-owner CI probe".into())
+    };
+    std::env::remove_var("TENSEKAI_CI_HTTP_ADMISSION_HEADROOM");
+    if http_admission_limit!=inflight{
+        println!("TENSEKAI_PROBE_HTTP_ADMISSION configured={} effective={}",inflight,http_admission_limit);
+    }
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){
@@ -1688,8 +1701,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
         return Err("Fixed32 requires disabled PHP execution/input timers and either disabled OPcache or the explicit immutable Warm accelerator policy".into())
     }
-    let (tx,rx)=crossbeam_channel::bounded::<Job>(inflight);
-    let admission=Arc::new(Semaphore::new(inflight));
+    let (tx,rx)=crossbeam_channel::bounded::<Job>(http_admission_limit);
+    let admission=Arc::new(Semaphore::new(http_admission_limit));
     let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
     // Immutable startup opt-in; disabled by default, no scheduler change for normal requests.
