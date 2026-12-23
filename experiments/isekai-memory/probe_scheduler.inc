@@ -22,6 +22,7 @@ static void sched_wait_scope(zend_fiber *owner){
 
 enum { PROBE_SCHED_CAP=32 };
 typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
+typedef struct { uint64_t timeout_ms; int fd,interest; } probe_sched_wait;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
 static _Thread_local int sched_reuse_stacks;
@@ -98,7 +99,7 @@ static void sched_marshal(zval *retval,http_reply *out){
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
 }
-static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval *result){
+static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval *result,probe_sched_wait *wait){
     probe_sched_slot *s=&sched_slots[id];
     zend_fiber *f=(zend_fiber *)Z_OBJ(s->fiber);
     if(f->context.status==ZEND_FIBER_STATUS_SUSPENDED){
@@ -106,6 +107,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
               "scheduler only accepts trusted native waits");
         zval_ptr_dtor(result);
         sched_root();
+        if(wait)CHECK(pr_isekai_wait_take(&wait->fd,&wait->timeout_ms,&wait->interest)==1,"untrusted Fiber suspension");
         return 1;
     }
     CHECK(f->context.status==ZEND_FIBER_STATUS_DEAD,"scheduler terminated fiber");
@@ -129,7 +131,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out){
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,probe_sched_wait *wait){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;
@@ -167,7 +169,7 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
     for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
-    return sched_step_complete(id,1,0,&result);
+    return sched_step_complete(id,1,0,&result,wait);
 }
 /* Slot zero is the historical non-Fiber path. The owner guarantees that
  * no other world is suspended, so direct SQL cannot starve a sibling.
@@ -185,7 +187,7 @@ uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_heade
     return wait;
 }
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
-int tensei_scheduler_resume(unsigned id,int readable){
+int tensei_scheduler_resume(unsigned id,int readable,probe_sched_wait *wait){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(s->live,"scheduler live slot");
     zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->fiber);
@@ -205,7 +207,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
         }
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
-    return sched_step_complete(id,readable==1,readable==-1,&result);
+    return sched_step_complete(id,readable==1,readable==-1,&result,wait);
 }
 void tensei_scheduler_owner_end(void){
     for(unsigned i=0;i<sched_width;i++){

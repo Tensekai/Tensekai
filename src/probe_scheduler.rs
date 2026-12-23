@@ -43,11 +43,14 @@ fn summarize(v:&mut Vec<u64>)->String{
     format!("{}/{}/{}",v[n*50/100],v[n*95/100],v[n*99/100])
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct NativeWait { timeout_ms:u64, fd:c_int, interest:c_int }
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_owner_end();
-    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
-    fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
+    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,wait:*mut NativeWait)->i32;
+    fn tensei_scheduler_resume(id:u32,outcome:i32,wait:*mut NativeWait)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn pr_isekai_grace_owner_idle(idle:i32);
@@ -90,13 +93,15 @@ extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
 }
 struct Frame {
     job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    fused_wait:bool,native_wait:NativeWait,
 }
 impl Frame {
-    fn allocate()->Box<Self>{
+    fn allocate(fused_wait:bool)->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None,
+            fused_wait,native_wait:NativeWait::default()})
     }
     fn bind(&mut self,job:Job){
         assert!(self.job.is_none());
@@ -147,15 +152,26 @@ impl Frame {
             let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
                 direct_cancel,(job as *const Job).cast())};
             (0,wait)
-        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
+        }else{
+            let wait=if self.fused_wait{&mut self.native_wait}else{std::ptr::null_mut()};
+            (unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output,wait)},0)
+        };
         self.spans.clear();self.names.fill(0);self.names.clear();result
+    }
+    fn resume(&mut self,id:usize,outcome:i32)->i32{
+        let wait=if self.fused_wait{&mut self.native_wait}else{std::ptr::null_mut()};
+        unsafe{tensei_scheduler_resume(id as u32,outcome,wait)}
     }
     fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
         *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
-        let(mut fd,mut ms,mut interest)=(-1,0,0);
-        assert_eq!(unsafe{pr_isekai_wait_take(&mut fd,&mut ms,&mut interest)},1,"untrusted Fiber suspension");
-        self.ticket=broker.submit(id,self.generation,fd,ms,interest);
+        // Native dispatch published the descriptor only after restoring the
+        // owner root. The broker still owns registration and duplication.
+        let mut wait=std::mem::take(&mut self.native_wait);
+        if !self.fused_wait{
+            assert_eq!(unsafe{pr_isekai_wait_take(&mut wait.fd,&mut wait.timeout_ms,&mut wait.interest)},1,"untrusted Fiber suspension");
+        }
+        self.ticket=broker.submit(id,self.generation,wait.fd,wait.timeout_ms,wait.interest);
         assert_ne!(self.ticket,0,"readiness registration");
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
@@ -238,7 +254,9 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
     let reuse=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_REUSE_FRAMES").as_deref()==Ok("1");
-    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(Frame::allocate)).collect();
+    let fused_wait=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_FUSED_WAIT_HANDOFF").as_deref()==Ok("1");
+    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(||Frame::allocate(fused_wait))).collect();
     let mut reused=0u64;
     let mut seq=vec![0u64;width];let mut closed=false;
     // Readiness and vacant-world bookkeeping is constant time at 32 worlds.
@@ -262,7 +280,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let mut f=slots[id].take().unwrap();
                 assert!(broker.cancel(id,f.generation,f.ticket));
                 if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(0)};}
-                assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
+                assert_eq!(f.resume(id,-1),0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}else{drop(f);}
                 abandoned+=1;cancelled+=1;
@@ -295,7 +313,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
             }
             let mut f=match idle[id].take(){
-                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate()}
+                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate(fused_wait)}
             };
             let key=demand.as_ref().map(|d|d.key(&job));
             // Only an entirely idle owner may execute on its root stack.
@@ -358,7 +376,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if profile{if let Some(age)=broker.ready_age_ns(){sample(&mut phases.ready_age,age.into());}}
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0&&ok))};}
-            let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
+            let resumed=f.resume(id,if gone {-1} else {i32::from(ok)});
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
             match resumed{
                 0=>{
@@ -373,6 +391,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    if fused_wait{println!("TENSEKAI_PROBE_FUSED_WAIT_HANDOFF owner={owner} waits={waits}");}
     let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);
     unsafe{pr_isekai_grace_stats(&mut attempts,&mut hits,&mut elapsed)};
     if attempts>0||adaptive_grace{println!("TENSEKAI_PROBE_GRACE owner={owner} attempts={attempts} ready={hits} wait_ns={elapsed}");}
