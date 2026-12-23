@@ -178,7 +178,7 @@ def launch(arm,folder,profile=False):
             e['PHRUNNER_DB_POOL_MAX_TOTAL']=str(arm_pool_limit(arm))
             e[prefix+'MAX']=str(arm_pool_limit(arm))
             if unused and driver=='mysql':e['TENSEKAI_CI_UNUSED_MYSQL_RESET']='1'
-            if 'routecache' in modifiers:
+            if 'routecache' in modifiers and framework=='laravel':
                 assert framework=='laravel' and 'reference' not in modifiers
                 # Laravel memoizes routes.cached during boot. Check the new
                 # artifact in a fresh PHP process before Isekai prewarm.
@@ -198,6 +198,39 @@ if (!is_file($path) || !$app->routesAreCached()) throw new \RuntimeException('Mi
 if (!($app->make('router')->getRoutes() instanceof \Illuminate\Routing\CompiledRouteCollection)) throw new \RuntimeException('Laravel did not load the compiled route collection');
 $hash=hash_file('sha256',$path);
 if ($hash===false || preg_match('/\A[0-9a-f]{64}\z/',$hash)!==1) throw new \RuntimeException('Invalid route cache SHA-256: '.$path);
+printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
+                cache_result=sp.check_output(php+[verify_code],cwd=app,env=e,text=True,timeout=90)
+                assert re.fullmatch(r'ROUTE_CACHE_COMPILED [0-9a-f]{64}',cache_result.strip()),cache_result
+                (folder/'route-cache.txt').write_text(cache_result)
+            if 'routecache' in modifiers and framework=='symfony':
+                assert 'reference' not in modifiers
+                php=[str(runtime/'php'),'-c',str(ini),'-r']
+                compile_code = r"""require 'vendor/autoload.php';
+require 'Kernel.php';
+$console=new \Symfony\Bundle\FrameworkBundle\Console\Application(new FixtureKernel('route-cache'));
+$console->setAutoExit(false);
+$input=new \Symfony\Component\Console\Input\ArrayInput(['command'=>'cache:warmup']);
+$input->setInteractive(false);
+exit($console->run($input));"""
+                with (folder/'route-cache-compile.log').open('w') as output:
+                    sp.run(php+[compile_code],cwd=app,env=e,stdout=output,stderr=sp.STDOUT,check=True,timeout=90)
+                verify_code = r"""require 'vendor/autoload.php';
+require 'Kernel.php';
+$kernel=new FixtureKernel('route-cache');
+$kernel->boot();
+$router=$kernel->getContainer()->get('router');
+$directory=$router->getOption('cache_dir');
+if (!is_string($directory)) throw new \RuntimeException('Symfony routing cache is disabled');
+$path=realpath($directory.'/url_matching_routes.php');
+if ($path===false || !is_file($path)) throw new \RuntimeException('Missing deploy-time Symfony route cache');
+$hash=hash_file('sha256',$path);
+if ($hash===false || preg_match('/\A[0-9a-f]{64}\z/',$hash)!==1) throw new \RuntimeException('Invalid Symfony route cache SHA-256');
+$matcher=$router->getMatcher();
+if (!($matcher instanceof \Symfony\Component\Routing\Matcher\CompiledUrlMatcher) ||
+    !in_array($path,get_included_files(),true) || hash_file('sha256',$path)!==$hash) {
+    throw new \RuntimeException('Symfony did not load the deploy-time compiled route cache');
+}
+if (($matcher->match('/probe')['_route']??null)!=='probe') throw new \RuntimeException('Compiled Symfony probe route is missing');
 printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
                 cache_result=sp.check_output(php+[verify_code],cwd=app,env=e,text=True,timeout=90)
                 assert re.fullmatch(r'ROUTE_CACHE_COMPILED [0-9a-f]{64}',cache_result.strip()),cache_result
@@ -414,7 +447,7 @@ elif official_sweep:
         arms.insert(4,'tensekai-worker-local4x32-historic-pressure')
         arms.insert(5,'tensekai-worker-local4x32-historic-demand-p32')
         if driver=='postgres':arms.insert(6,'tensekai-worker-local4x32-historic-demand-p128')
-        if framework=='laravel' and os.getenv('SQL_ROUTE_CACHE_SWEEP')=='1':
+        if os.getenv('SQL_ROUTE_CACHE_SWEEP')=='1':
             arms.insert(4,'tensekai-worker-local4x32-historic-demand-routecache')
 
 if os.getenv('SQL_ROUTE_CACHE_RETRY')=='1':
