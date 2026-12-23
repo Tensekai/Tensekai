@@ -75,7 +75,25 @@ if framework=='laravel':
 });
 
 """+needle)
+    # route:cache boots a fresh application in the same PHP process and
+    # cached routes bypass routes/database.php on later boot. Keep helper
+    # declarations in a require_once file loaded by bootstrap in both modes.
+    start=s.index('function fixtureRawRead(')
+    end=s.index("Route::get('/db/user-raw'",start)
+    helper=s[start:end]
+    assert helper.rstrip().endswith('}')
+    (path.parent/'database-raw-read.php').write_text('<?php\nuse Illuminate\\Support\\Facades\\DB;\n'+helper)
+    s=s[:start]+s[end:]
     path.write_text(s)
+    boot=Path(root)/'bootstrap/app.php'
+    source=boot.read_text()
+    needle='$builder=Application::configure(basePath: dirname(__DIR__));'
+    assert source.count(needle)==1
+    boot.write_text(source.replace(needle,"""if (getenv('SAKER_FIXTURE_DB')==='1') {
+    require_once dirname(__DIR__).'/routes/database-author.php';
+    require_once dirname(__DIR__).'/routes/database-raw-read.php';
+}
+"""+needle))
 else:
     path=Path(root)/'Kernel.php'
     s=path.read_text()
@@ -113,6 +131,8 @@ else:
 PYROUTES
 if [[ "$framework" == laravel ]]; then
  "$php" -n -l "$RUNNER_TEMP/framework-app/routes/database.php"
+ "$php" -n -l "$RUNNER_TEMP/framework-app/routes/database-raw-read.php"
+ "$php" -n -l "$RUNNER_TEMP/framework-app/bootstrap/app.php"
 else
  "$php" -n -l "$RUNNER_TEMP/framework-app/Kernel.php"
 fi

@@ -1,7 +1,7 @@
-name: Matched Isekai adapter, pool capacity and route cache qualification
+name: Retry Laravel MySQL Isekai route cache qualification
 on:
   push:
-    branches: ['optimization/paired-adapter-corrected-20261223']
+    branches: ['ci/laravel-routecache-fixture-mysql-20261223']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        framework: [laravel, symfony]
-        driver: [mysql, postgres]
+        framework: [laravel]
+        driver: [mysql]
         mode: [isekai]
         latency_us: [0]
     steps:
