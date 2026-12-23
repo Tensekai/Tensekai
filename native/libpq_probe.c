@@ -57,13 +57,14 @@ void __real_PQfinish(PGconn *);
 PQnoticeProcessor __real_PQsetNoticeProcessor(PGconn *,PQnoticeProcessor,void *);
 extern int pr_pg_configure(size_t,size_t,size_t);
 extern int pr_pg_checkout(size_t,uintptr_t *);
-extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
+extern int pr_pg_checkout_cooperative(size_t,uintptr_t *,uint64_t *,int *);
 extern void pr_pg_note_saturated(size_t);
 extern int pr_pg_waiter_register(size_t,uint64_t *);
 extern int pr_pg_waiter_checkout(size_t,uint64_t,uintptr_t *);
 extern void pr_pg_waiter_cancel(size_t,uint64_t);
 extern void pr_pg_new_done(size_t,uintptr_t);
 extern void pr_pg_reused(size_t);
+extern void pr_pg_reject_fast_reuse(size_t);
 extern void pr_pg_taint(uintptr_t);
 extern int pr_pg_begin_release(uintptr_t);
 extern void pr_pg_return(size_t,uintptr_t);
@@ -354,10 +355,12 @@ PGconn *__wrap_PQconnectdb(const char *info) {
     int cooperative=pr_isekai_cooperative_acquire();
     int64_t deadline=monotonic_ms()+3000;
     for(int attempts=0;attempts<257;attempts++){
-        uintptr_t ptr=0;int kind=cooperative?pr_pg_checkout_cooperative(id,&ptr):pr_pg_checkout(id,&ptr);
+        uintptr_t ptr=0;
+        uint64_t ticket=0;
+        int fd=-1;
+        int kind=cooperative?pr_pg_checkout_cooperative(id,&ptr,&ticket,&fd):pr_pg_checkout(id,&ptr);
         if(kind==3){
-            uint64_t ticket=0;
-            int fd=pr_pg_waiter_register(id,&ticket);
+            if(fd<0)fd=pr_pg_waiter_register(id,&ticket);
             if(fd<0){pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");}
             do{
                 int64_t now=monotonic_ms();
@@ -389,9 +392,11 @@ PGconn *__wrap_PQconnectdb(const char *info) {
             PQnoticeProcessor original=atomic_load(&original_processor);
             if(original)__real_PQsetNoticeProcessor(conn,original,NULL);
             probe_pg_acquired(conn);
-            pr_pg_reused(id);return conn;
+            if(kind!=4)pr_pg_reused(id);
+            return conn;
         }
-        pr_pg_begin_release(ptr);__real_PQfinish(conn);pr_pg_return(id,0);
+        pr_pg_begin_release(ptr);__real_PQfinish(conn);
+        if(kind==4)pr_pg_reject_fast_reuse(id);else pr_pg_return(id,0);
     }
     return __real_PQconnectdb("phrunner_pool_unavailable=1");
 }
