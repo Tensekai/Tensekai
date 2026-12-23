@@ -9,7 +9,10 @@ source=pathlib.Path(__file__).with_name("probe-framework-sql.py")
 names={"arm_config","arm_workers","arm_pool_limit","arm_width"}
 parsed=ast.parse(source.read_text())
 module=ast.Module(body=[n for n in parsed.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[])
-scope={"re":re,"pool_limit":"64"}
+flags=next(ast.literal_eval(n.value) for n in parsed.body if isinstance(n,ast.Assign) and any(
+    isinstance(target,ast.Name) and target.id=="optimization_flags" for target in n.targets
+))
+scope={"re":re,"pool_limit":"64","optimization_flags":flags}
 exec(compile(module,str(source),"exec"),scope)
 
 class ArmConfigTest(unittest.TestCase):
@@ -25,6 +28,17 @@ class ArmConfigTest(unittest.TestCase):
     def test_serial_reference(self):
         self.assertEqual(scope["arm_config"]("tensekai-worker-serial4-historic-reference"),("tensekai-worker-serial4-historic",{"reference"}))
         self.assertEqual(scope["arm_width"]("tensekai-worker-serial4-historic-reference"),1)
+    def test_optimizations_keep_the_baseline_and_change_one_flag(self):
+        base="tensekai-worker-local4x32-historic-demand"
+        for flag in flags:
+            arm=base+"-"+flag
+            with self.subTest(flag=flag):
+                self.assertEqual(scope["arm_config"](arm),(base,{flag}))
+                self.assertEqual(scope["arm_pool_limit"](arm),64)
+                self.assertEqual(scope["arm_width"](arm),32)
+        with self.assertRaises(AssertionError):
+            scope["arm_config"](base+"-handoff-arena")
+
     def test_conflicting_pool_sizes(self):
         with self.assertRaises(AssertionError):
             scope["arm_config"]("tensekai-worker-local4x32-historic-demand-p32-p128")

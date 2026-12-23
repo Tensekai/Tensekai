@@ -25,6 +25,14 @@ combined_sweep=os.environ.get('SQL_COMBINED_REACTOR_SWEEP')=='1'
 classic_sweep=os.environ.get('SQL_CLASSIC_SWEEP')=='1'
 official_sweep=os.environ.get('SQL_OFFICIAL_SWEEP')=='1'
 final_sweep=os.environ.get('SQL_FINAL_SWEEP')=='1'
+optimization_sweep=os.environ.get('SQL_OPTIMIZATION_SWEEP')=='1'
+optimization_flags={
+    'handoff':'TENSEKAI_CI_FUSED_WAIT_HANDOFF',
+    'arena':'TENSEKAI_CI_REUSE_HEADER_ARENA',
+    'checkout':'TENSEKAI_CI_PDO_CHECKOUT_FAST',
+    'pooldemand':'TENSEKAI_CI_POOL_DEMAND',
+    'fiberwait':'TENSEKAI_CI_MEASURE_FIBER_WAIT',
+}
 dedicated=os.environ.get('SQL_DEDICATED_CPUS')=='1'
 if dedicated:
     # Four-core runners: two service CPUs (four owners unchanged), one load,
@@ -55,12 +63,13 @@ def arm_config(arm):
     modifiers = set()
     while True:
         stem, sep, suffix = config.rpartition('-')
-        if not sep or suffix not in {'reference','routecache','p32','p128','w8'}:
+        if not sep or (suffix not in optimization_flags and suffix not in {'reference','routecache','p32','p128','w8'}):
             break
         assert suffix not in modifiers, arm
         modifiers.add(suffix)
         config = stem
     assert not {'p32','p128'} <= modifiers, arm
+    assert len(modifiers & optimization_flags.keys())<=1, arm
     return config, modifiers
 
 def arm_workers(arm):return 8 if 'w8' in arm_config(arm)[1] else 4
@@ -241,6 +250,7 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             if sched:
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')
+                for name in modifiers & optimization_flags.keys():e[optimization_flags[name]]='1'
                 if variant in ('reactor','pressure','pressure1000','pressuregrace25'):e['TENSEKAI_PROBE_WAIT_BACKEND']='reactor'
                 if variant in ('pressure','pressure1000','pressuregrace25'):e['TENSEKAI_CI_REACTOR_PRESSURE']='1'
                 if width!=32:e['TENSEKAI_PROBE_FIBER_SLOTS']=str(width)
@@ -333,6 +343,10 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',log.read_text()),(arm,'missing Classic native pool proof')
         if product and started and log.exists():
             output=log.read_text();print(arm,output[-6500:],flush=True)
+            if 'fiberwait' in modifiers:
+                measured=re.findall(r'TENSEKAI_PROBE_FIBER_WAIT owner=\d+ measured=(\d+) slow=(\d+)',output)
+                assert len(measured)==workers and sum(int(n) for n,_ in measured)>0,(arm,measured)
+                if latency_us==5000:assert sum(int(n) for _,n in measured)>0,(arm,measured)
             if wide_sweep:assert f'TENSEKAI_PROBE_HTTP_ADMISSION configured={workers*32} effective={512 if worker_sweep else workers*64}' in output,(arm,'missing bounded HTTP admission proof')
             assert output.count('TENSEI_HTTP_OWNER_DRAINED')==workers,(arm,output[-8000:])
             assert output.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==workers,(arm,output[-8000:])
@@ -455,6 +469,13 @@ if os.getenv('SQL_ROUTE_CACHE_RETRY')=='1':
               'tensekai-worker-local4x32-historic-demand-routecache','franken-worker','cairo-world']
     assert framework=='laravel' and all(arm in arms for arm in controls),arms
     arms=controls
+
+if optimization_sweep and not classic_sweep:
+    control='tensekai-worker-local4x32-historic-demand'
+    arms=[control]+[control+'-'+name for name in optimization_flags]
+    if framework=='symfony' or latency_us>0:arms.append(control+'-routecache')
+    arms.append('franken-worker')
+    if framework=='laravel':arms.append('cairo-world')
 
 rows=[];failures={}
 for rep in range(3):
