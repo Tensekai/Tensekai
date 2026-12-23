@@ -1,7 +1,7 @@
-name: Retry Laravel MySQL Isekai route cache qualification
+name: Retry Laravel PostgreSQL Isekai route cache qualification
 on:
   push:
-    branches: ['ci/laravel-routecache-fixture-mysql-20261223']
+    branches: ['ci/laravel-routecache-fixture-pg-20261223']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         framework: [laravel]
-        driver: [mysql]
+        driver: [postgres]
         mode: [isekai]
         latency_us: [0]
     steps:
