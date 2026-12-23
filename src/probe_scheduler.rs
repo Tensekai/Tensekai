@@ -82,6 +82,23 @@ impl Demand {
         if slow{e.score=32;}else{e.score=e.score.saturating_sub(1);}
     }
 }
+// The ticket interval includes broker observation latency and excludes PHP execution.
+struct FiberWaitSample {
+    key: u64,
+    since: Instant,
+    elapsed: Duration,
+    valid: bool,
+}
+impl FiberWaitSample {
+    fn new(key: u64) -> Self {
+        Self { key, since: Instant::now(), elapsed: Duration::ZERO, valid: true }
+    }
+
+    fn ready(&mut self, ok: bool) {
+        self.valid &= ok;
+        if ok { self.elapsed = self.elapsed.saturating_add(self.since.elapsed()); }
+    }
+}
 extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     // The native call is synchronous and owns no Rust references beyond
     // its return. The Job remains bound and only its reply is inspected.
@@ -232,6 +249,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
     });
+    let mut fiber_waits = (demand.is_some() && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var("TENSEKAI_CI_MEASURE_FIBER_WAIT").as_deref() == Ok("1"))
+        .then(|| (0..width).map(|_| None::<FiberWaitSample>).collect::<Vec<_>>());
+    let (mut measured_waits, mut measured_slow) = (0u64, 0u64);
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
@@ -261,6 +282,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 live_mask&=!(1u64<<id);
                 let mut f=slots[id].take().unwrap();
                 assert!(broker.cancel(id,f.generation,f.ticket));
+                if let Some(samples) = &mut fiber_waits { samples[id] = None; }
                 if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(0)};}
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
@@ -319,10 +341,15 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                     // Do not refresh a slow hint indefinitely: the next
                     // idle owner periodically re-evaluates direct latency.
                     if start==0{d.observe(k,false);}
-                    else if !idle_owner&&d.entries[k as usize%HINTS].key!=k{d.observe(k,true);}
+                    else if fiber_waits.is_none()&&!idle_owner&&d.entries[k as usize%HINTS].key!=k{d.observe(k,true);}
                 }
             }
             if let Some(t)=t{sample(&mut phases.start,t.elapsed().as_nanos());}
+            if start == 1 {
+                if let (Some(samples), Some(key)) = (&mut fiber_waits, key) {
+                    assert!(samples[id].replace(FiberWaitSample::new(key)).is_none());
+                }
+            }
             match start{
                 0=>{
                     if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
@@ -355,11 +382,25 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             assert_eq!((generation,ticket),(f.generation,f.ticket));
             if let Some(t)=f.armed.take(){sample(&mut phases.residence,t.elapsed().as_nanos());}
             let gone=f.closed();let ok=status==1&&!gone;
+            let mut wait_sample = fiber_waits.as_mut().and_then(|samples| samples[id].take());
+            if let Some(sample) = &mut wait_sample { sample.ready(ok); }
             if profile{if let Some(age)=broker.ready_age_ns(){sample(&mut phases.ready_age,age.into());}}
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0&&ok))};}
             let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
+            if let Some(mut sample) = wait_sample {
+                if resumed == 1 {
+                    sample.since = Instant::now();
+                    fiber_waits.as_mut().unwrap()[id] = Some(sample);
+                } else if sample.valid && !f.closed() {
+                    let demand = demand.as_mut().unwrap();
+                    let slow = sample.elapsed >= Duration::from_nanos(demand.threshold);
+                    demand.observe(sample.key, slow);
+                    measured_waits += 1;
+                    measured_slow += u64::from(slow);
+                }
+            }
             match resumed{
                 0=>{
                     if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
@@ -387,6 +428,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     if demand.is_some(){
         assert_eq!(admitted,direct_jobs+fiber_jobs);
         println!("TENSEKAI_PROBE_DEMAND owner={owner} direct={direct_jobs} direct_wait={direct_wait_jobs} wait_ns={direct_wait_ns} fiber={fiber_jobs} fiber_suspended={fiber_suspended} direct_cancelled={direct_cancelled}");
+    }
+    if let Some(samples) = fiber_waits {
+        assert!(samples.iter().all(Option::is_none));
+        println!("TENSEKAI_PROBE_FIBER_WAIT owner={owner} measured={measured_waits} slow={measured_slow}");
     }
     assert_eq!(admitted,completed+abandoned);
     unsafe{tensei_scheduler_owner_end()};
