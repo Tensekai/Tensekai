@@ -4,8 +4,7 @@
 use super::*;
 use isekai_fixed32_readiness as broker;
 use std::time::{Duration,Instant};
-#[path="probe_local_wait.rs"]
-mod local_wait;
+use crate::owner_wait as local_wait;
 enum Waits { Tokio, Local(local_wait::LocalWait) }
 impl Waits {
     fn submit(&mut self,id:usize,g:u64,fd:i32,ms:u64,interest:i32)->u64{match self{

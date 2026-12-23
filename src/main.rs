@@ -61,6 +61,9 @@ mod ini_portable;
 mod isekai_io;
 #[cfg(feature="experimental-fixed32")]
 mod fixed32;
+#[cfg(feature="experimental-fixed32")]
+#[path="probe_local_wait.rs"]
+mod owner_wait;
 use axum::{body::{Body, Bytes, to_bytes}, extract::{Request, State, ConnectInfo}, http::{header, HeaderName, HeaderValue, Method, Response, StatusCode}, Router};
 use std::{collections::HashMap, ffi::{CString, c_char, c_int}, net::SocketAddr, path::{Path, PathBuf}, sync::{Arc,atomic::{AtomicU64,Ordering}}, time::{Duration,Instant}};
 use tokio::sync::{oneshot, Semaphore, OwnedSemaphorePermit};

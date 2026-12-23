@@ -3,6 +3,7 @@ set -euo pipefail
 framework="$1"; driver="$2"; runtime="$3"; out="$4"
 php="$runtime/php"
 export SAKER_FIXTURE_DB=1
+if [[ "$driver" == none ]]; then export SAKER_FIXTURE_DB=0; fi
 export SAKER_FIXTURE_DB_ENGINE="$driver"
 mkdir -p "$RUNNER_TEMP/vendor" "$out"
 case "$framework" in
@@ -159,11 +160,16 @@ adapter=(r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
 path.write_text(source.replace(anchor,adapter+anchor))
 PYOFFICIAL
  "$php" -n -l "$RUNNER_TEMP/framework-app/public/index.php"
-else
+fi
+if [[ "${SQL_RELEASE_MATRIX:-0}" != 1 || "${SQL_COMPARE_OWNERS:-0}" == 1 ]]; then
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
-grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+if [[ "$driver" == none ]]; then
+ cp "experiments/isekai-memory/$framework.php" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+else
+ grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+fi
 if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
  cp "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/framework-sql-reference.php"
  python3 - "$framework" "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PYDISPATCH'
@@ -187,7 +193,7 @@ p.write_text(s)
 PYDISPATCH
  "$php" -n -l "$RUNNER_TEMP/vendor/vendor/tensekai/adapter-$framework/src/SnapshotDispatcher.php"
 fi
-if [[ "$framework" == laravel ]]; then
+if [[ "$framework" == laravel && "$driver" != none ]]; then
  # Keep the application's established, explicit SQL lifecycle (including
  # nested rollback, PDO release, purge), not just the engine lease assertion.
  cp benchmarks/fixtures/laravel-sql-lifecycle.php "$RUNNER_TEMP/laravel-sql-lifecycle.php"
@@ -216,6 +222,7 @@ fi
 "$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"
 fi
 case "$driver" in
+ none) exit 0;;
  mysql)
   docker run -d --name saker-fixture-db --network host -e MYSQL_ROOT_PASSWORD=phrunner-ci-root-only -e MYSQL_DATABASE=phrunner_ci -e MYSQL_USER=phrunner_ci -e MYSQL_PASSWORD=phrunner-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
   for i in {1..90}; do docker exec saker-fixture-db mysql -N -B -h127.0.0.1 -P13306 -uphrunner_ci -pphrunner-ci-test-only phrunner_ci -e 'SELECT 1' && break; sleep 1; done

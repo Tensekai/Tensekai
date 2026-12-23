@@ -1,7 +1,7 @@
-name: Unified Tensekai release qualification
+name: Unified Tensekai Isekai fast-path qualification
 on:
   push:
-    branches: ['release/unified-runtime-20261224']
+    branches: ['perf/unified-isekai-fast-path']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
           cp target/master/release/phrunner-master "$runtime/"
           (cd "$runtime"; sha256sum phrunner-master >> SHA256SUMS)
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests
-          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner local_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner owner_wait::tests
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner probe_wake::tests
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner pressure_tests
@@ -73,7 +73,12 @@ jobs:
         framework: [laravel, symfony]
         driver: [mysql, postgres]
         mode: [classic, isekai]
-        latency_us: [0, 5000]
+        latency_us: [0, 500, 1000, 2000, 5000]
+        include:
+          - {framework: laravel, driver: none, mode: classic, latency_us: 0}
+          - {framework: laravel, driver: none, mode: isekai, latency_us: 0}
+          - {framework: symfony, driver: none, mode: classic, latency_us: 0}
+          - {framework: symfony, driver: none, mode: isekai, latency_us: 0}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,9 +96,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: probe-owner-pgo-runtime
-          run-id: 51305064185
+          run-id: 51365627209
           github-token: ${{ github.token }}
           path: baseline
+      - uses: actions/download-artifact@v4
+        if: matrix.driver == 'none' && matrix.mode == 'isekai'
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 50703564905
+          github-token: ${{ github.token }}
+          path: historic
       - name: Build the drained HTTP load client
         run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
       - name: Verify exact runtime
@@ -102,8 +114,13 @@ jobs:
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd baseline; sha256sum -c SHA256SUMS)
-          test "$(cat baseline/core-sha.txt)" = "3d13c514c6df01778f23a92eb4fb79ee7440a898"
+          test "$(cat baseline/core-sha.txt)" = "26a1224fc69b169b521018775d9ee7e631d06504"
           chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
+          if [[ -d historic ]]; then
+            (cd historic; sha256sum -c SHA256SUMS)
+            test "$(cat historic/core-sha.txt)" = "e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249"
+            chmod +x historic/phrunner historic/php
+          fi
           baseline/php -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);' 
           runtime/php -n -r 'if (!PHP_ZTS) exit(1);'
           python3 -m py_compile benchmarks/probe-framework-sql.py
@@ -121,6 +138,7 @@ jobs:
         env:
           SQL_PG_MAX_CONNECTIONS: "300"
           SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
           SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
         run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
       - name: Prepare pinned competitor
@@ -134,15 +152,18 @@ jobs:
           docker run --rm --entrypoint frankenphp saker-competitive-franken version | tee results/franken-version.txt
           docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
       - name: Inject measured DB response-path delay only
+        if: matrix.driver != 'none'
         run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
       - name: Matched release, baseline and competitors (four workers, C64)
         env:
           SQL_DELAY_US: ${{ matrix.latency_us }}
           SQL_DEDICATED_CPUS: "1"
           SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
           SQL_POOL_LIMIT: "64"
           SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
         run: |
+          if [[ -d historic ]]; then export SQL_HISTORIC_RUNTIME="$PWD/historic"; fi
           SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
             python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
       - name: Restore loopback and record delayed packet counts
