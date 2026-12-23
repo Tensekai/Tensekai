@@ -136,6 +136,30 @@ if [[ "$framework" == laravel ]]; then
 else
  "$php" -n -l "$RUNNER_TEMP/framework-app/Kernel.php"
 fi
+if [[ "${SQL_RELEASE_MATRIX:-0}" == 1 ]]; then
+ test -n "${SQL_ADAPTER_SOURCE:-}"
+ python3 - "$framework" "$RUNNER_TEMP/framework-app" <<'PYOFFICIAL'
+from pathlib import Path
+import sys
+framework, root=sys.argv[1:]
+path=Path(root)/'public/index.php'
+source=path.read_text()
+anchor='$warm=phrunner_run_once(static function(){'
+assert source.count(anchor)==1
+adapter=(r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
+    require_once dirname(__DIR__).'/vendor/autoload.php';
+    if (\Tensekai\Adapters\Laravel\Laravel::serve(static fn()=>fixture_application('official'))) return;
+}
+''' if framework=='laravel' else r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
+    require_once dirname(__DIR__).'/vendor/autoload.php';
+    require_once dirname(__DIR__).'/Kernel.php';
+    if (\Tensekai\Adapters\Symfony\Symfony::serve(static fn()=>new FixtureKernel('official'))) return;
+}
+''')
+path.write_text(source.replace(anchor,adapter+anchor))
+PYOFFICIAL
+ "$php" -n -l "$RUNNER_TEMP/framework-app/public/index.php"
+else
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
@@ -190,6 +214,7 @@ p.write_text(s.replace(a,b))
 INNER
 fi
 "$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"
+fi
 case "$driver" in
  mysql)
   docker run -d --name saker-fixture-db --network host -e MYSQL_ROOT_PASSWORD=phrunner-ci-root-only -e MYSQL_DATABASE=phrunner_ci -e MYSQL_USER=phrunner_ci -e MYSQL_PASSWORD=phrunner-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
