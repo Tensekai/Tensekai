@@ -54,9 +54,12 @@ fn request_header_fields(job:&Job)->impl Iterator<Item=(String,&String)>+ '_{
         (!v.is_empty()).then_some((name,v))
     })
 }
-fn reuse_header_arena()->bool{
+fn legacy_dispatch_control()->bool{
     std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-        &&std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
+        &&std::env::var("TENSEKAI_CI_LEGACY_DISPATCH").as_deref()==Ok("1")
+}
+fn reuse_header_arena()->bool{
+    !legacy_dispatch_control()||std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
 }
 #[repr(C)]
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }

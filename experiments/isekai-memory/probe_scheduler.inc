@@ -26,6 +26,9 @@ typedef struct { uint64_t timeout_ms; int fd,interest; } probe_sched_wait;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
 static _Thread_local int sched_reuse_stacks;
+static _Thread_local bool sched_profile;
+static _Thread_local uint64_t sched_input_calls,sched_input_values,sched_input_ns;
+static _Thread_local uint64_t sched_marshal_calls,sched_marshal_bytes,sched_marshal_ns,sched_restore_ns,sched_restore_calls;
 
 int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
@@ -36,6 +39,8 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
           !literal_plan_len,"scheduler requires fully checked neutral K128");
     const char *ci=getenv("GITHUB_ACTIONS"),*stack_mode=getenv("TENSEKAI_CI_REUSE_FIBER_STACK");
     sched_reuse_stacks=ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1");
+    const char *profile=getenv("SAKER_ISEKAI_PHASE_PROFILE");
+    sched_profile=profile&&!strcmp(profile,"1");
     sched_width=width;
     for(unsigned i=0;i<width;i++){
         ZVAL_UNDEF(&sched_slots[i].fiber);
@@ -117,12 +122,22 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     CHECK(!EG(exception),"scheduler uncaught application exception");
     /* A disconnected client cannot receive a reply. Still require a clean
      * Fiber unwind and run the same world restore and native lease checks. */
-    if(!discard_reply)sched_marshal(&f->result,s->out);
+    if(!discard_reply){
+        uint64_t start=sched_profile?ns():0;
+        sched_marshal(&f->result,s->out);
+        if(sched_profile){
+            sched_marshal_ns+=ns()-start;
+            sched_marshal_bytes+=s->out->body_len+s->out->header_len;
+            sched_marshal_calls++;
+        }
+    }
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
     s->out=NULL;s->live=0;
+    uint64_t restore_start=sched_profile?ns():0;
     restore_world(id);
+    if(sched_profile){sched_restore_ns+=ns()-restore_start;sched_restore_calls++;}
     if(!Z_ISUNDEF(worlds[id].standby_fiber)){
         zend_fiber *f=(zend_fiber *)Z_OBJ(worlds[id].standby_fiber);
         CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(worlds[id].standby_fiber))==1,"preborn restored boundary");
@@ -136,6 +151,7 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;
     zval params[4],ignored,result;
+    uint64_t input_start=sched_profile?ns():0;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
@@ -145,6 +161,7 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+    if(sched_profile){sched_input_ns+=ns()-input_start;sched_input_values+=4+3*n;sched_input_calls++;}
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
             /* Borrow the single baseline reference. Ordinary destruction
@@ -218,6 +235,14 @@ void tensei_scheduler_owner_end(void){
                 owner_rank,i,(unsigned long long)worlds[i].restore_seq,(unsigned long long)(worlds[i].restore_seq/epoch_k));
     }
     sched_db_scope(0);
+    if(sched_profile){
+        fprintf(stderr,"ISEKAI_PHASE_PROFILE owner=%u phase=fiber_input calls=%llu ns=%llu values=%llu\n",
+                owner_rank,(unsigned long long)sched_input_calls,(unsigned long long)sched_input_ns,(unsigned long long)sched_input_values);
+        fprintf(stderr,"ISEKAI_PHASE_PROFILE owner=%u phase=fiber_marshal calls=%llu ns=%llu bytes=%llu\n",
+                owner_rank,(unsigned long long)sched_marshal_calls,(unsigned long long)sched_marshal_ns,(unsigned long long)sched_marshal_bytes);
+        fprintf(stderr,"ISEKAI_PHASE_PROFILE owner=%u phase=fiber_restore calls=%llu ns=%llu\n",
+                owner_rank,(unsigned long long)sched_restore_calls,(unsigned long long)sched_restore_ns);
+    }
     if(sched_reuse_stacks){
         uint64_t hits=0;
         CHECK(isekai_fiber_stack_drain(&hits),"scheduler stack mappings drained");

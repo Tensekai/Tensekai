@@ -17,8 +17,10 @@
 #include <errno.h>
 #include "isekai_wait.h"
 
-static int enabled,phase_enabled,async_reset_candidate;
+static int enabled,async_reset_candidate;
+int pr_pg_phase_enabled;
 static atomic_ullong pg_reset_wall,pg_reset_cpu,pg_reset_count;
+static atomic_ullong pg_statement_ns[2],pg_statement_count[2];
 static uint64_t phase_clock(clockid_t clock){
     struct timespec ts;
     if(clock_gettime(clock,&ts)!=0)return 0;
@@ -27,6 +29,18 @@ static uint64_t phase_clock(clockid_t clock){
 static void phase_summary(void){
     fprintf(stderr,"POSTGRES_RESET_PHASE calls=%llu wall_ns=%llu cpu_ns=%llu\n",
         atomic_load(&pg_reset_count),atomic_load(&pg_reset_wall),atomic_load(&pg_reset_cpu));
+    static const char *const names[]={"prepare","execute_prepared"};
+    for(unsigned i=0;i<2;i++)
+        fprintf(stderr,"POSTGRES_STATEMENT_PROFILE phase=%s calls=%llu wall_ns=%llu\n",
+                names[i],atomic_load(&pg_statement_count[i]),atomic_load(&pg_statement_ns[i]));
+}
+uint64_t pr_pg_statement_start(void){return phase_clock(CLOCK_MONOTONIC);}
+void pr_pg_statement_end(unsigned phase,uint64_t start){
+    uint64_t end=phase_clock(CLOCK_MONOTONIC);
+    if(start&&end>=start){
+        atomic_fetch_add_explicit(&pg_statement_ns[phase],end-start,memory_order_relaxed);
+        atomic_fetch_add_explicit(&pg_statement_count[phase],1,memory_order_relaxed);
+    }
 }
 static atomic_ulong sync_calls, params_calls, start_calls, start_params_calls;
 static atomic_ulong finish_calls, reset_calls, notice_processor_calls, notice_receiver_calls;
@@ -42,8 +56,8 @@ __attribute__((constructor)) static void init_trace(void) {
     enabled=flag && strcmp(flag,"1")==0;
     if(enabled) atexit(summary);
     flag=getenv("SAKER_ISEKAI_PHASE_PROFILE");
-    phase_enabled=flag&&strcmp(flag,"1")==0;
-    if(phase_enabled) atexit(phase_summary);
+    pr_pg_phase_enabled=flag&&strcmp(flag,"1")==0;
+    if(pr_pg_phase_enabled) atexit(phase_summary);
     flag=getenv("TENSEKAI_CI_ASYNC_SQL_RESET");
     const char *ci=getenv("GITHUB_ACTIONS");
     async_reset_candidate=flag&&!strcmp(flag,"1")&&ci&&!strcmp(ci,"true")&&PQisthreadsafe();
@@ -417,10 +431,10 @@ PGconn *__wrap_PQconnectStartParams(const char *const *keys,const char *const *v
 // same ACK, baseline and socket-health checks as the synchronous path.
 int pr_pg_reset_physical(uintptr_t ptr){
     PGconn *conn=(PGconn *)ptr;
-    uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
-    uint64_t cpu=phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
+    uint64_t wall=pr_pg_phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
+    uint64_t cpu=pr_pg_phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
     int clean=reset_session(conn);
-    if(phase_enabled){
+    if(pr_pg_phase_enabled){
         uint64_t wall_end=phase_clock(CLOCK_MONOTONIC),cpu_end=phase_clock(CLOCK_THREAD_CPUTIME_ID);
         if(wall&&wall_end>=wall)atomic_fetch_add_explicit(&pg_reset_wall,wall_end-wall,memory_order_relaxed);
         if(cpu&&cpu_end>=cpu)atomic_fetch_add_explicit(&pg_reset_cpu,cpu_end-cpu,memory_order_relaxed);

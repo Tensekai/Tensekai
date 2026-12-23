@@ -8,6 +8,9 @@
 
 extern int pr_pg_wait_lease(uintptr_t);
 extern void pr_pg_taint(uintptr_t);
+extern int pr_pg_phase_enabled;
+extern uint64_t pr_pg_statement_start(void);
+extern void pr_pg_statement_end(unsigned,uint64_t);
 extern PGresult *__real_PQexec(PGconn *, const char *);
 extern PGresult *__real_PQexecParams(PGconn *, const char *, int, const Oid *,
     const char *const *, const int *, const int *, int);
@@ -96,13 +99,19 @@ PGresult *__wrap_PQexecParams(PGconn *c, const char *sql, int n, const Oid *type
 }
 PGresult *__wrap_PQprepare(PGconn *c, const char *name, const char *sql, int n, const Oid *types)
 {
-    if (!pg_can_wait(c) || PQsetnonblocking(c, 1)) return __real_PQprepare(c, name, sql, n, types);
-    return pg_finish(c, PQsendPrepare(c, name, sql, n, types));
+    uint64_t start=pr_pg_phase_enabled?pr_pg_statement_start():0;
+    PGresult *result=(!pg_can_wait(c) || PQsetnonblocking(c, 1))
+        ?__real_PQprepare(c, name, sql, n, types):pg_finish(c, PQsendPrepare(c, name, sql, n, types));
+    if(start)pr_pg_statement_end(0,start);
+    return result;
 }
 PGresult *__wrap_PQexecPrepared(PGconn *c, const char *name, int n,
     const char *const *values, const int *lengths, const int *formats, int result_format)
 {
-    if (!pg_can_wait(c) || PQsetnonblocking(c, 1))
-        return __real_PQexecPrepared(c, name, n, values, lengths, formats, result_format);
-    return pg_finish(c, PQsendQueryPrepared(c, name, n, values, lengths, formats, result_format));
+    uint64_t start=pr_pg_phase_enabled?pr_pg_statement_start():0;
+    PGresult *result=(!pg_can_wait(c) || PQsetnonblocking(c, 1))
+        ?__real_PQexecPrepared(c, name, n, values, lengths, formats, result_format)
+        :pg_finish(c, PQsendQueryPrepared(c, name, n, values, lengths, formats, result_format));
+    if(start)pr_pg_statement_end(1,start);
+    return result;
 }
