@@ -54,12 +54,9 @@ fn request_header_fields(job:&Job)->impl Iterator<Item=(String,&String)>+ '_{
         (!v.is_empty()).then_some((name,v))
     })
 }
-fn legacy_dispatch_control()->bool{
-    std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-        &&std::env::var("TENSEKAI_CI_LEGACY_DISPATCH").as_deref()==Ok("1")
-}
 fn reuse_header_arena()->bool{
-    !legacy_dispatch_control()||std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
+    std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
 }
 
 fn response_body_capacity()->usize{

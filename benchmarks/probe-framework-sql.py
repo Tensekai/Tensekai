@@ -267,7 +267,6 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')
                 for modifier in modifiers & optimization_flags.keys():e[optimization_flags[modifier]]='1'
-                if 'control' in modifiers or optimization_sweep:e['TENSEKAI_CI_LEGACY_DISPATCH']='1'
                 if modifiers & {'zendfiber','nextcombined'}:e['TENSEKAI_CI_ZEND_FIBER_SUSPEND']='1'
                 if modifiers & {'ownedbody','nextcombined'}:e['TENSEKAI_CI_OWNED_RESPONSE_BODY']='1'
                 if variant in ('reactor','pressure','pressure1000','pressuregrace25'):e['TENSEKAI_PROBE_WAIT_BACKEND']='reactor'
@@ -289,7 +288,8 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             (folder/'arm-config.json').write_text(json.dumps(dict(base=config_arm,modifiers=sorted(modifiers),variant=variant,historic=historic,workers=workers,width=width,pool_limit=arm_pool_limit(arm),flags={k:v for k,v in e.items() if k.startswith(('TENSEKAI_CI_','TENSEKAI_PROBE_','TENSEI_RESET_MODE','TENSEI_TRACKED_EPOCH'))}),indent=2))
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if promoted:
-            e.update(pool,TENSEKAI_BENCH_OFFICIAL='1')
+            e.update(pool)
+            if not classic:e['TENSEKAI_BENCH_OFFICIAL']='1'
             (folder/'runtime-sha.txt').write_text((selected_runtime/'core-sha.txt').read_text())
         if product or classic or promoted:
             if classic:
@@ -627,6 +627,9 @@ for item in summary:
         if len(values)==repetitions:item[key]=statistics.median(values)
 report=dict(classic_sweep=classic_sweep,official_sweep=official_sweep,combined_sweep=combined_sweep,local_sweep=local_sweep,reactor_sweep=reactor_sweep,framework=framework,driver=driver,concurrencies=concurrencies,owners_per_arm={a:arm_workers(a) for a in arms},http_admission_budget_per_arm={a:(512 if a.startswith('tensekai-classic') or worker_sweep else arm_workers(a)*(64 if wide_sweep else 32)) for a in arms if a.startswith('tensekai-classic') or a.startswith("tensekai-worker")},worlds_per_arm={a:arm_width(a) for a in arms},pool_limit_per_arm={a:arm_pool_limit(a) for a in arms if a.startswith("tensekai-worker") or a=="tensekai-classic-pool"},pg_reset_workers=int(os.getenv('SQL_PG_RESET_WORKERS','4')) if driver=='postgres' else None,epoch_warmup=epoch_warmup,added_db_server_packet_delay_us=latency_us,arms=arms,failures=failures,summary=summary,affinity=dict(service=service,load=loadcpu,database=dbcpu,shared=bool(set(service.split(','))&set(loadcpu.split(',')))),limitations=['Isekai clears native realpath entries on reset; the probe reports occupancy before and after an in-request lookup.','Cairo is an internal performance diagnostic, not equivalent Zend/K128 isolation.','Symfony Cairo worker has no qualified framework adapter; not reported.','All Isekai arms use identical K128 sampled full verification policy; pool size and Classic pool opt-in are explicit independent arms. Worker sweep compares four and eight owners on the same assigned CPUs; eight owners are not necessarily eight cores. Wide sweep uses a matched serial, 4-world demand and 32-world combined/preborn/demand arms (plus matched demand without eager Fiber when enabled); actual occupied/K128-covered counts are separate from startup world count. PDO checkout issues no application SQL but a driver may send setup/reset commands. DB counters include server activity and the measurement client itself. Added delay applies to database server TCP packets only, not HTTP or PHP computation. Diagnostic phase samples are separate from timed runs; Local ready_age measures poll observation-to-resume, not the kernel FD readiness instant.'])
 if release_sweep:
+    report['pool_limit_per_arm'].update({arm:int(pool_limit) for arm in arms[:2]})
+    report['http_admission_budget_per_arm'].update({arm:512 if classic_sweep else arm_workers(arm)*32 for arm in arms[:2]})
+    report['profile']={'php':'8.5.13-zts','opcache_jit':'tracing','realpath_cache_bytes':4194304,'k128':not classic_sweep,'fixed32':not classic_sweep}
     report['runtime_shas']={arm:(folder/'core-sha.txt').read_text().strip() for arm,folder in (
         ('tensekai-release-baseline',baseline_runtime),('tensekai-release-candidate',runtime))}
     pairs={(r['arm'],r['route'],r['repeat']):r for r in rows}

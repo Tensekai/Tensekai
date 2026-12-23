@@ -273,7 +273,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
     let reuse=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_REUSE_FRAMES").as_deref()==Ok("1");
-    let fused_wait=!legacy_dispatch_control()||std::env::var("TENSEKAI_CI_FUSED_WAIT_HANDOFF").as_deref()==Ok("1");
+    let fused_wait=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_FUSED_WAIT_HANDOFF").as_deref()==Ok("1");
     let reuse_headers=reuse_header_arena();
     let body_cap=response_body_capacity();
     let mut body_pool=ResponseBodyPool::new(width,body_cap);
