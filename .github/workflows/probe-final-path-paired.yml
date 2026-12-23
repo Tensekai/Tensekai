@@ -1,7 +1,7 @@
-name: Retry Laravel PostgreSQL Isekai route cache qualification
+name: Retry Laravel Isekai route cache qualification (MySQL and PostgreSQL)
 on:
   push:
-    branches: ['ci/laravel-routecache-fixture-pg-20261223']
+    branches: ['ci/laravel-routecache-fresh-process-20261223']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         framework: [laravel]
-        driver: [postgres]
+        driver: [mysql, postgres]
         mode: [isekai]
         latency_us: [0]
     steps:
@@ -85,6 +85,7 @@ jobs:
           SQL_OFFICIAL_SWEEP: "1"
           SQL_FINAL_SWEEP: "1"
           SQL_ROUTE_CACHE_SWEEP: "1"
+          SQL_ROUTE_CACHE_RETRY: "1"
           SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
           SQL_EPOCH_WARMUP: "0"
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"

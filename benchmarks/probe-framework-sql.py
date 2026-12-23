@@ -180,16 +180,27 @@ def launch(arm,folder,profile=False):
             if unused and driver=='mysql':e['TENSEKAI_CI_UNUSED_MYSQL_RESET']='1'
             if 'routecache' in modifiers:
                 assert framework=='laravel' and 'reference' not in modifiers
-                # Laravel's supported deploy-time route compiler, not a custom
-                # URL fast path: normal routing, middleware and bindings remain.
-                cache_code = r"""require 'vendor/autoload.php';
+                # Laravel memoizes routes.cached during boot. Check the new
+                # artifact in a fresh PHP process before Isekai prewarm.
+                php=[str(runtime/'php'),'-c',str(ini),'-r']
+                compile_code = r"""require 'vendor/autoload.php';
 $app=require 'bootstrap/app.php';
 $kernel=$app->make(\Illuminate\Contracts\Console\Kernel::class);
-if ($kernel->call('route:cache')!==0 || !$app->routesAreCached())
-    throw new \RuntimeException('Route cache compilation failed: '.$kernel->output());
-printf("ROUTE_CACHE_COMPILED %s\n", hash_file('sha256',$app->getCachedRoutesPath()));"""
-                cache_result=sp.check_output([str(runtime/'php'),'-c',str(ini),'-r',cache_code],cwd=app,env=e,text=True,timeout=90)
-                assert re.search(r'ROUTE_CACHE_COMPILED [0-9a-f]{64}',cache_result),cache_result
+if ($kernel->call('route:cache')!==0) throw new \RuntimeException('Route cache compilation failed: '.$kernel->output());
+echo $kernel->output();"""
+                compile_result=sp.check_output(php+[compile_code],cwd=app,env=e,text=True,timeout=90)
+                (folder/'route-cache-compile.log').write_text(compile_result)
+                verify_code = r"""require 'vendor/autoload.php';
+$app=require 'bootstrap/app.php';
+$app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$path=$app->getCachedRoutesPath();
+if (!is_file($path) || !$app->routesAreCached()) throw new \RuntimeException('Missing route cache: '.$path);
+if (!($app->make('router')->getRoutes() instanceof \Illuminate\Routing\CompiledRouteCollection)) throw new \RuntimeException('Laravel did not load the compiled route collection');
+$hash=hash_file('sha256',$path);
+if ($hash===false || preg_match('/\A[0-9a-f]{64}\z/',$hash)!==1) throw new \RuntimeException('Invalid route cache SHA-256: '.$path);
+printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
+                cache_result=sp.check_output(php+[verify_code],cwd=app,env=e,text=True,timeout=90)
+                assert re.fullmatch(r'ROUTE_CACHE_COMPILED [0-9a-f]{64}',cache_result.strip()),cache_result
                 (folder/'route-cache.txt').write_text(cache_result)
             # Only neutral bootstrap metadata may be created before observer admission.
             pre=dict(e)
@@ -405,6 +416,12 @@ elif official_sweep:
         if driver=='postgres':arms.insert(6,'tensekai-worker-local4x32-historic-demand-p128')
         if framework=='laravel' and os.getenv('SQL_ROUTE_CACHE_SWEEP')=='1':
             arms.insert(4,'tensekai-worker-local4x32-historic-demand-routecache')
+
+if os.getenv('SQL_ROUTE_CACHE_RETRY')=='1':
+    controls=['tensekai-worker-local4x32-historic-demand',
+              'tensekai-worker-local4x32-historic-demand-routecache','franken-worker','cairo-world']
+    assert framework=='laravel' and all(arm in arms for arm in controls),arms
+    arms=controls
 
 rows=[];failures={}
 for rep in range(3):
