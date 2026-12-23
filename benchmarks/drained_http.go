@@ -75,9 +75,22 @@ func bench(client *http.Client, url, method string, expected []byte, parallel in
 }
 
 func main() {
+	expectedFile := len(os.Args) > 1 && os.Args[1] == "--expected-file"
+	if expectedFile {
+		os.Args = os.Args[1:]
+	}
 	if len(os.Args) != 6 {
-		fmt.Fprintln(os.Stderr, "usage: drained-http URL METHOD EXPECTED CONCURRENCY SECONDS")
+		fmt.Fprintln(os.Stderr, "usage: drained-http [--expected-file] URL METHOD EXPECTED CONCURRENCY SECONDS")
 		os.Exit(2)
+	}
+	expected := []byte(os.Args[3])
+	if expectedFile {
+		var err error
+		expected, err = os.ReadFile(os.Args[3])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	}
 	parallel, err := strconv.Atoi(os.Args[4])
 	window, err2 := time.ParseDuration(os.Args[5] + "s")
@@ -89,7 +102,7 @@ func main() {
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	lat, bad, elapsed, first := bench(client, os.Args[1], os.Args[2], []byte(os.Args[3]), parallel, window)
+	lat, bad, elapsed, first := bench(client, os.Args[1], os.Args[2], expected, parallel, window)
 	if len(lat) == 0 {
 		fmt.Fprintln(os.Stderr, "no requests completed")
 		os.Exit(1)

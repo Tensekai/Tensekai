@@ -58,6 +58,96 @@ fn reuse_header_arena()->bool{
     std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
 }
+
+fn response_body_capacity()->usize{
+    if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_BODY_BENCH").as_deref()==Ok("1") {256*1024}else{64*1024}
+}
+
+struct ResponseBodyPool {
+    available: crossbeam_channel::Receiver<Vec<u8>>,
+    returned: crossbeam_channel::Sender<Vec<u8>>,
+    capacity: usize,
+    reused: u64,
+    allocated: u64,
+}
+impl ResponseBodyPool {
+    fn new(slots:usize,capacity:usize)->Option<Self>{
+        if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")
+            ||std::env::var("TENSEKAI_CI_OWNED_RESPONSE_BODY").as_deref()!=Ok("1"){return None}
+        let (returned,available)=crossbeam_channel::bounded(slots);
+        Some(Self{available,returned,capacity,reused:0,allocated:0})
+    }
+
+    fn acquire(&mut self)->Vec<u8>{
+        if let Ok(data)=self.available.try_recv(){self.reused+=1;data}
+        else{self.allocated+=1;vec![0;self.capacity]}
+    }
+
+    fn report(&self,owner:usize){
+        println!("TENSEKAI_PROBE_BODY_POOL owner={owner} reused={} allocated={}",self.reused,self.allocated);
+    }
+}
+
+struct PooledResponseBody {
+    data: Vec<u8>,
+    len: usize,
+    returned: crossbeam_channel::Sender<Vec<u8>>,
+    _permit: Arc<OwnedSemaphorePermit>,
+}
+impl AsRef<[u8]> for PooledResponseBody {
+    fn as_ref(&self)->&[u8]{&self.data[..self.len]}
+}
+impl Drop for PooledResponseBody {
+    fn drop(&mut self){
+        // This is the final Bytes owner, including transport slices. Return
+        // the allocation while the response still owns its admission permit.
+        self.data[..self.len].fill(0);
+        let _=self.returned.try_send(std::mem::take(&mut self.data));
+    }
+}
+
+fn isekai_response_body(data:&mut Vec<u8>,len:usize,pool:Option<&ResponseBodyPool>,permit:&Arc<OwnedSemaphorePermit>)->Body{
+    if len==0{return Body::empty()}
+    let Some(pool)=pool else{return admitted_body(data[..len].to_vec(),permit.clone())};
+    // C has finished marshaling and restoring the world. This Vec belongs
+    // to Rust throughout and is independent of Zend's request memory.
+    Body::from(Bytes::from_owner(PooledResponseBody{
+        data:std::mem::take(data),len,returned:pool.returned.clone(),_permit:permit.clone(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn owned_body_holds_admission_until_last_slice_and_returns_clean_storage(){
+        let admission=Arc::new(Semaphore::new(1));
+        let permit=Arc::new(admission.clone().try_acquire_owned().unwrap());
+        let (returned,available)=crossbeam_channel::bounded(1);
+        let pool=ResponseBodyPool{available,returned,capacity:16,reused:0,allocated:0};
+        let mut data=vec![0;16];
+        data[..3].copy_from_slice(b"abc");
+        let pointer=data.as_ptr();
+        let http=isekai_response_body(&mut data,3,Some(&pool),&permit);
+        assert!(data.is_empty());
+        drop(permit);
+        let bytes=to_bytes(http,16).await.unwrap();
+        assert_eq!(bytes.as_ptr(),pointer);
+        let slice=bytes.slice(1..);
+        drop(bytes);
+        assert_eq!(slice.as_ref(),b"bc");
+        assert_eq!(admission.available_permits(),0);
+        assert!(pool.available.is_empty());
+        drop(slice);
+        assert_eq!(admission.available_permits(),1);
+        let returned=pool.available.try_recv().unwrap();
+        assert_eq!(returned.as_ptr(),pointer);
+        assert_eq!(returned,[0;16]);
+    }
+}
+
 #[repr(C)]
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }
 extern "C" {
@@ -94,7 +184,9 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     assert_eq!(unsafe{tensei_owner_init(id as u32)},1);
     let buffered=unsafe{tensei_owner_buffered_ready()}==1;
     assert_eq!(p.generation().ok(),Some(generation));
-    let mut body=vec![0u8;65536];let mut headers=vec![0u8;16384];
+    let body_cap=response_body_capacity();
+    let mut body_pool=ResponseBodyPool::new(4,body_cap);
+    let mut body=if body_pool.is_some(){Vec::new()}else{vec![0;body_cap]};let mut headers=vec![0u8;16384];
     let reuse=reuse_header_arena();
     let mut scratch=RequestHeaderScratch::default();
     let mut server_scratch=Vec::new();
@@ -123,6 +215,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             hs_owned=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect::<Vec<_>>();
             &hs_owned
         };
+        if body.is_empty(){body=body_pool.as_mut().unwrap().acquire();}
         let mut out=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),header_cap:headers.len(),body_len:0,header_len:0,status:0};
         admitted+=1;
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
@@ -153,11 +246,12 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             lines.extend_from_slice(name.as_str().as_bytes());lines.extend_from_slice(b": ");
             lines.extend_from_slice(value.as_bytes());lines.push(b'\n');
         }
-        let mut r=response_headers(status,&lines,admitted_body(body[..out.body_len].to_vec(),job._admission.clone()));
+        let mut r=response_headers(status,&lines,isekai_response_body(&mut body,out.body_len,body_pool.as_ref(),&job._admission));
         r.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&id.to_string()).unwrap());
         if tx.send(r).is_ok(){completed+=1}else{abandoned+=1}
     }
     assert_eq!(admitted,completed+abandoned);
+    if let Some(pool)=body_pool.as_ref(){pool.report(id);}
     if reuse{println!("TENSEKAI_PROBE_HEADER_ARENA owner={id} requests={admitted}");}
     unsafe{tensei_owner_end()};
     println!("TENSEKAI_PRODUCT_PROBE_OWNER_DRAINED owner={id} admitted={admitted} completed={completed} abandoned={abandoned}");

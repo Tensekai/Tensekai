@@ -114,16 +114,21 @@ struct Frame {
     reuse_headers:bool,
 }
 impl Frame {
-    fn allocate(fused_wait:bool,reuse_headers:bool)->Box<Self>{
-        let mut body=vec![0;65536];let mut headers=vec![0;16384];
+    fn allocate(fused_wait:bool,reuse_headers:bool,body_cap:usize,pooled_body:bool)->Box<Self>{
+        let mut body=if pooled_body{Vec::new()}else{vec![0;body_cap]};let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
         Box::new(Self{job:None,body,headers,request_headers:RequestHeaderScratch::default(),output,generation:0,ticket:0,armed:None,
             fused_wait,native_wait:NativeWait::default(),reuse_headers})
     }
-    fn bind(&mut self,job:Job){
+    fn bind(&mut self,job:Job,body_pool:Option<&mut ResponseBodyPool>){
         assert!(self.job.is_none());
         self.job=Some(job);
+        if self.body.is_empty(){
+            self.body=body_pool.unwrap().acquire();
+            self.output.body=self.body.as_mut_ptr();
+            self.output.body_cap=self.body.len();
+        }
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
@@ -174,14 +179,24 @@ impl Frame {
         assert_ne!(self.ticket,0,"readiness registration");
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
-    fn publish(&mut self,id:usize,owner:usize,optimized:bool)->bool{
-        if self.closed(){return false}
+    fn publish(&mut self,id:usize,owner:usize,optimized:bool,body_pool:Option<&ResponseBodyPool>)->bool{
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
+        if self.closed(){
+            if body_pool.is_some(){self.body[..self.output.body_len].fill(0);}
+            return false
+        }
         let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
         let mut lines=Vec::new();let mut pos=0;
         if !optimized{lines.reserve(self.output.header_len);}
         let job=self.job.as_mut().expect("bound scheduler frame");
-        let body=admitted_body(self.body[..self.output.body_len].to_vec(),job._admission.clone());
+        let body=isekai_response_body(&mut self.body,self.output.body_len,body_pool,&job._admission);
+        if self.body.is_empty(){
+            // The response now owns the allocation. The next bind installs
+            // a fresh buffer before this Frame can enter C again.
+            self.output.body=std::ptr::null_mut();
+            self.output.body_cap=0;
+            self.output.body_len=0;
+        }
         let mut r=Response::new(body);*r.status_mut()=status;
         while pos<self.output.header_len{
             assert!(self.output.header_len-pos>=4);
@@ -260,7 +275,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let fused_wait=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_FUSED_WAIT_HANDOFF").as_deref()==Ok("1");
     let reuse_headers=reuse_header_arena();
-    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(||Frame::allocate(fused_wait,optimized||reuse_headers))).collect();
+    let body_cap=response_body_capacity();
+    let mut body_pool=ResponseBodyPool::new(width,body_cap);
+    let body_pool_enabled=body_pool.is_some();
+    let allocate=||Frame::allocate(fused_wait,optimized||reuse_headers,body_cap,body_pool_enabled);
+    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(allocate)).collect();
     let mut reused=0u64;
     let mut seq=vec![0u64;width];let mut closed=false;
     // Readiness and vacant-world bookkeeping is constant time at 32 worlds.
@@ -318,14 +337,14 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
             }
             let mut f=match idle[id].take(){
-                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate(fused_wait,optimized||reuse_headers)}
+                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);allocate()}
             };
             let key=demand.as_ref().map(|d|d.key(&job));
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
             let idle_owner=id==0&&live_mask==0;
             let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
-            f.bind(job);admitted+=1;
+            f.bind(job,body_pool.as_mut());admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
             let(start,wait_ns)=f.start(id,direct);
@@ -353,7 +372,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             }
             match start{
                 0=>{
-                    if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
+                    if f.publish(id,owner,optimized,body_pool.as_ref()){completed+=1}else{abandoned+=1}
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
@@ -404,7 +423,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             }
             match resumed{
                 0=>{
-                    if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
+                    if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized,body_pool.as_ref()){completed+=1}else{abandoned+=1}
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{assert!(ok);let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);
@@ -415,6 +434,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    if let Some(pool)=body_pool.as_ref(){pool.report(owner);}
     if reuse_headers{println!("TENSEKAI_PROBE_HEADER_ARENA owner={owner} requests={admitted}");}
     if fused_wait{println!("TENSEKAI_PROBE_FUSED_WAIT_HANDOFF owner={owner} waits={waits}");}
     let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);
