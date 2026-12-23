@@ -204,6 +204,7 @@ jobs:
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd runtime; sha256sum -c SHA256SUMS)
           chmod +x runtime/phrunner runtime/php runtime/phrunner-master
+          install -m 0755 scripts/sakerserver runtime/tensekai
           ldd runtime/phrunner | tee libraries.log
           ! grep -q 'not found' libraries.log
           mkdir -p results
@@ -251,21 +252,6 @@ jobs:
                 SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-pg-client.py "$bin" "$owners" tracing | tee "results/pg-$owners.log"
                 grep -q "ISEKAI_SYNC_PG_GATE_OK owners=$owners jit=tracing" "results/pg-$owners.log"
               done
-              ;;
-          esac
-              mkdir -p "$RUNNER_TEMP/framework-vendor"
-              printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/framework-vendor/composer.json"
-              runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/framework-vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
-              runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/framework-vendor" check-platform-reqs --no-dev
-              cp "$RUNNER_TEMP/framework-vendor/composer.lock" results/composer.lock
-              python3 "tests/${GATE}_native_lifecycle.py" --vendor "$RUNNER_TEMP/framework-vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output results/fixture
-              python3 benchmarks/competitive_suite.py "$GATE" "$RUNNER_TEMP/framework-suite.json"
-              SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/holdout --tracing | tee results/framework.log
-              grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=32" results/framework.log
-              if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
-                env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_DEFAULT_GATE=1 "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/hot-holdout --tracing | tee results/framework-hot.log
-                grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=1" results/framework-hot.log
-              fi
               ;;
           esac
       - uses: actions/upload-artifact@v4

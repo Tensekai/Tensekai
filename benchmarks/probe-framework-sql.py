@@ -289,7 +289,23 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if promoted:
             e.update(pool)
-            if not classic:e['TENSEKAI_BENCH_OFFICIAL']='1'
+            if not classic:
+                e['TENSEKAI_BENCH_OFFICIAL']='1'
+                if framework=='laravel':
+                    # Laravel writes its package/service manifests on the first
+                    # kernel boot. Prepare them as deployment metadata, before
+                    # the observer watches this fresh fixture. No route cache,
+                    # HTTP request, DB prewarm or scheduler override.
+                    neutral_boot=r"""require 'vendor/autoload.php';
+$app=require 'bootstrap/app.php';
+$app->instance('request',\Illuminate\Http\Request::create('/'));
+$app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
+                    with (folder/'laravel-manifests.log').open('w') as output:
+                        sp.run([str(selected_runtime/'php'),'-c',str(ini),'-r',neutral_boot],
+                               cwd=app,env=e,stdout=output,stderr=sp.STDOUT,check=True,timeout=90)
+                    for manifest in ('packages.php','services.php'):
+                        assert (app/'bootstrap/cache'/manifest).is_file(),manifest
+                    assert not list((app/'bootstrap/cache').glob('routes*.php'))
             (folder/'runtime-sha.txt').write_text((selected_runtime/'core-sha.txt').read_text())
         if product or classic or promoted:
             if classic:
