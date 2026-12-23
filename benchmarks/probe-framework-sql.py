@@ -364,6 +364,9 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             if modifiers & {'zendfiber','nextcombined'}:
                 native=re.findall(r'TENSEKAI_PROBE_ZEND_SUSPEND owner=\d+ waits=(\d+)',output)
                 assert len(native)==workers and sum(map(int,native))>0,(arm,native)
+            if modifiers & {'ownedbody','nextcombined'}:
+                body_pools=re.findall(r'TENSEKAI_PROBE_BODY_POOL owner=\d+ reused=(\d+) allocated=(\d+)',output)
+                assert len(body_pools)==workers and sum(int(n) for n,_ in body_pools)>0,(arm,body_pools)
             if 'arena' in modifiers:
                 arenas=re.findall(r'TENSEKAI_PROBE_HEADER_ARENA owner=\d+ requests=([1-9]\d*)',output)
                 assert len(arenas)==workers,(arm,arenas)
@@ -504,7 +507,6 @@ if optimization_sweep and not classic_sweep:
 if candidate_sweep and not classic_sweep:
     control='tensekai-worker-local4x32-historic-demand'
     arms=[control+'-control',control,control+'-zendfiber',control+'-ownedbody',control+'-nextcombined','franken-worker']
-    if framework=='laravel':arms.append('cairo-world')
 
 rows=[];failures={}
 for rep in range(0 if profile_only else 3):
@@ -554,7 +556,7 @@ for rep in range(0 if profile_only else 3):
             traceback.print_exc()
             failures[arm]=str(exc);print('FRAMEWORK_SQL_ARM_FAILED',arm,repr(exc),flush=True)
 # Profile a fresh process per backend; never mix diagnostic samples into the medians.
-diagnostic_arms=[a for a in arms if arm_width(a) is not None and arm_width(a)>1]
+diagnostic_arms=[] if candidate_sweep else [a for a in arms if arm_width(a) is not None and arm_width(a)>1]
 if profile_only:
     diagnostic_arms=(['tensekai-classic-pool','franken-classic'] if classic_sweep else
                      ['tensekai-worker-local4x32-historic-demand','franken-worker'])
