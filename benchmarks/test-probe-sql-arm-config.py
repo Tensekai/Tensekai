@@ -4,6 +4,7 @@ import ast
 import pathlib
 import re
 import unittest
+import symtable
 
 source=pathlib.Path(__file__).with_name("probe-framework-sql.py")
 names={"arm_config","arm_workers","arm_pool_limit","arm_width"}
@@ -38,6 +39,11 @@ class ArmConfigTest(unittest.TestCase):
                 self.assertEqual(scope["arm_width"](arm),32)
         with self.assertRaises(AssertionError):
             scope["arm_config"](base+"-handoff-arena")
+
+    def test_docker_reference_name_is_module_global(self):
+        table=symtable.symtable(source.read_text(),str(source),'exec')
+        launch=next(child for child in table.get_children() if child.get_name()=='launch')
+        self.assertTrue(launch.lookup('name').is_global(), 'Docker reference name must not be shadowed by an arm modifier')
 
     def test_conflicting_pool_sizes(self):
         with self.assertRaises(AssertionError):

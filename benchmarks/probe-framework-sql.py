@@ -250,7 +250,7 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             if sched:
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')
-                for name in modifiers & optimization_flags.keys():e[optimization_flags[name]]='1'
+                for modifier in modifiers & optimization_flags.keys():e[optimization_flags[modifier]]='1'
                 if variant in ('reactor','pressure','pressure1000','pressuregrace25'):e['TENSEKAI_PROBE_WAIT_BACKEND']='reactor'
                 if variant in ('pressure','pressure1000','pressuregrace25'):e['TENSEKAI_CI_REACTOR_PRESSURE']='1'
                 if width!=32:e['TENSEKAI_PROBE_FIBER_SLOTS']=str(width)
