@@ -92,16 +92,17 @@ extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
 }
 struct Frame {
-    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,request_headers:RequestHeaderScratch,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
     fused_wait:bool,native_wait:NativeWait,
+    reuse_headers:bool,
 }
 impl Frame {
-    fn allocate(fused_wait:bool)->Box<Self>{
+    fn allocate(fused_wait:bool,reuse_headers:bool)->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None,
-            fused_wait,native_wait:NativeWait::default()})
+        Box::new(Self{job:None,body,headers,request_headers:RequestHeaderScratch::default(),output,generation:0,ticket:0,armed:None,
+            fused_wait,native_wait:NativeWait::default(),reuse_headers})
     }
     fn bind(&mut self,job:Job){
         assert!(self.job.is_none());
@@ -119,33 +120,14 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
-        let mut fields=Vec::new();let mut hs=Vec::new();
-        if optimized{
-            self.names.reserve(job.vars.iter().map(|(k,_)|k.len().max(14)).sum());
-            for (k,v) in &job.vars{
-                if v.is_empty(){continue}
-                let offset=self.names.len();
-                match k.as_ref(){
-                    "CONTENT_TYPE"=>self.names.extend_from_slice(b"content-type"),
-                    "CONTENT_LENGTH"=>self.names.extend_from_slice(b"content-length"),
-                    k if k.starts_with("HTTP_")=>self.names.extend(k.as_bytes()[5..].iter().map(|&b|if b==b'_'{b'-'}else{b.to_ascii_lowercase()})),
-                    _=>continue
-                }
-                self.spans.push(Header{name:Span::of(&self.names[offset..]),value:Span::of(v.as_bytes())});
-            }
-        }else{fields.extend(job.vars.iter().filter_map(|(k,v)|{
-            let name=match k.as_ref(){
-                "CONTENT_TYPE"=>"content-type".to_owned(),
-                "CONTENT_LENGTH"=>"content-length".to_owned(),
-                k if k.starts_with("HTTP_")=>k[5..].to_ascii_lowercase().replace('_',"-"),
-                _=>return None,
-            };
-            (!v.is_empty()).then_some((name,v))
-        }));
-        hs.extend(fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));}
-        let hs=if optimized{&self.spans}else{&hs};
+        let (fields,hs_owned);
+        let hs=if self.reuse_headers{self.request_headers.prepare(job)}else{
+            fields=request_header_fields(job).collect::<Vec<_>>();
+            hs_owned=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect::<Vec<_>>();
+            &hs_owned
+        };
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
         let result=if direct{
             assert_eq!(id,0);
@@ -153,13 +135,13 @@ impl Frame {
                 direct_cancel,(job as *const Job).cast())};
             (0,wait)
         }else{
-            let wait=if self.fused_wait{&mut self.native_wait}else{std::ptr::null_mut()};
+            let wait=if self.fused_wait{&raw mut self.native_wait}else{std::ptr::null_mut()};
             (unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output,wait)},0)
         };
-        self.spans.clear();self.names.fill(0);self.names.clear();result
+        self.request_headers.clear();result
     }
     fn resume(&mut self,id:usize,outcome:i32)->i32{
-        let wait=if self.fused_wait{&mut self.native_wait}else{std::ptr::null_mut()};
+        let wait=if self.fused_wait{&raw mut self.native_wait}else{std::ptr::null_mut()};
         unsafe{tensei_scheduler_resume(id as u32,outcome,wait)}
     }
     fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
@@ -256,7 +238,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         &&std::env::var("TENSEKAI_CI_REUSE_FRAMES").as_deref()==Ok("1");
     let fused_wait=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         &&std::env::var("TENSEKAI_CI_FUSED_WAIT_HANDOFF").as_deref()==Ok("1");
-    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(||Frame::allocate(fused_wait))).collect();
+    let reuse_headers=reuse_header_arena();
+    let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(||Frame::allocate(fused_wait,optimized||reuse_headers))).collect();
     let mut reused=0u64;
     let mut seq=vec![0u64;width];let mut closed=false;
     // Readiness and vacant-world bookkeeping is constant time at 32 worlds.
@@ -313,7 +296,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
             }
             let mut f=match idle[id].take(){
-                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate(fused_wait)}
+                Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate(fused_wait,optimized||reuse_headers)}
             };
             let key=demand.as_ref().map(|d|d.key(&job));
             // Only an entirely idle owner may execute on its root stack.
@@ -323,7 +306,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
-            let(start,wait_ns)=f.start(id,direct,optimized);
+            let(start,wait_ns)=f.start(id,direct);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;
@@ -391,6 +374,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    if reuse_headers{println!("TENSEKAI_PROBE_HEADER_ARENA owner={owner} requests={admitted}");}
     if fused_wait{println!("TENSEKAI_PROBE_FUSED_WAIT_HANDOFF owner={owner} waits={waits}");}
     let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);
     unsafe{pr_isekai_grace_stats(&mut attempts,&mut hits,&mut elapsed)};

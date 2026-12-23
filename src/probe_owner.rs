@@ -10,6 +10,54 @@ struct Span { ptr:*const u8, len:usize }
 impl Span { fn of(v:&[u8])->Self{Self{ptr:v.as_ptr(),len:v.len()}} }
 #[repr(C)]
 struct Header { name:Span, value:Span }
+#[derive(Default)]
+struct RequestHeaderScratch { names:Vec<u8>, headers:Vec<Header> }
+impl RequestHeaderScratch {
+    fn prepare(&mut self,job:&Job)->&[Header]{
+        let name_bytes=job.vars.iter().filter_map(|(k,v)|{
+            if v.is_empty(){return None}
+            k.strip_prefix("HTTP_").map(str::len)
+        }).sum();
+        // Reserve before taking spans, so growing the arena cannot relocate
+        // a previously published name. Values only borrow the bound Job.
+        self.names.reserve(name_bytes);
+        for (k,v) in &job.vars{
+            if v.is_empty(){continue}
+            let name=match k.as_ref(){
+                "CONTENT_TYPE"=>Span::of(b"content-type"),
+                "CONTENT_LENGTH"=>Span::of(b"content-length"),
+                k if k.starts_with("HTTP_")=>{
+                    let offset=self.names.len();
+                    self.names.extend(k.as_bytes()[5..].iter().map(|&b|if b==b'_'{b'-'}else{b.to_ascii_lowercase()}));
+                    Span::of(&self.names[offset..])
+                },
+                _=>continue,
+            };
+            self.headers.push(Header{name,value:Span::of(v.as_bytes())});
+        }
+        &self.headers
+    }
+    fn clear(&mut self){
+        self.headers.clear();
+        self.names.fill(0);
+        self.names.clear();
+    }
+}
+fn request_header_fields(job:&Job)->impl Iterator<Item=(String,&String)>+ '_{
+    job.vars.iter().filter_map(|(k,v)|{
+        let name=match k.as_ref(){
+            "CONTENT_TYPE"=>"content-type".to_owned(),
+            "CONTENT_LENGTH"=>"content-length".to_owned(),
+            k if k.starts_with("HTTP_")=>k[5..].to_ascii_lowercase().replace('_',"-"),
+            _=>return None,
+        };
+        (!v.is_empty()).then_some((name,v))
+    })
+}
+fn reuse_header_arena()->bool{
+    std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_REUSE_HEADER_ARENA").as_deref()==Ok("1")
+}
 #[repr(C)]
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }
 extern "C" {
@@ -47,6 +95,9 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     let buffered=unsafe{tensei_owner_buffered_ready()}==1;
     assert_eq!(p.generation().ok(),Some(generation));
     let mut body=vec![0u8;65536];let mut headers=vec![0u8;16384];
+    let reuse=reuse_header_arena();
+    let mut scratch=RequestHeaderScratch::default();
+    let mut server_scratch=Vec::new();
     let(mut admitted,mut completed,mut abandoned)=(0u64,0u64,0u64);
     println!("TENSEKAI_PRODUCT_PROBE_OWNER_READY owner={id}");
     ready.send(()).expect("probe readiness receiver");
@@ -66,25 +117,26 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
             let _=tx.send(plain(StatusCode::UNSUPPORTED_MEDIA_TYPE,"Multipart requires the full SAPI handler"));continue
         }
         // Only canonical headers surviving the product's ingress policy.
-        let fields:Vec<_>=job.vars.iter().filter_map(|(k,v)|{
-            let name=match k.as_ref(){
-                "CONTENT_TYPE"=>"content-type".to_owned(),
-                "CONTENT_LENGTH"=>"content-length".to_owned(),
-                k if k.starts_with("HTTP_")=>k[5..].to_ascii_lowercase().replace('_',"-"),
-                _=>return None,
-            };
-            (!v.is_empty()).then_some((name,v))
-        }).collect();
-        let hs:Vec<_>=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+        let (fields,hs_owned);
+        let hs=if reuse{scratch.prepare(&job)}else{
+            fields=request_header_fields(&job).collect::<Vec<_>>();
+            hs_owned=fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect::<Vec<_>>();
+            &hs_owned
+        };
         let mut out=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),header_cap:headers.len(),body_len:0,header_len:0,status:0};
         admitted+=1;
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
         // Do not synthesize CGI metadata from untrusted HTTP headers. The
         // actual ingress constructs and canonicalizes this separate map.
         let result=if buffered{
-            let server:Vec<_>=job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
-            unsafe{tensei_http_request_buffered(m,u,b,hs.as_ptr(),hs.len(),server.as_ptr(),server.len(),&mut out,0)}
+            let mut fresh_server=Vec::new();
+            let server=if reuse{&mut server_scratch}else{&mut fresh_server};
+            server.extend(job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));
+            let result=unsafe{tensei_http_request_buffered(m,u,b,hs.as_ptr(),hs.len(),server.as_ptr(),server.len(),&mut out,0)};
+            server.clear();
+            result
         }else{unsafe{tensei_http_request(m,u,b,hs.as_ptr(),hs.len(),&mut out,0)}};
+        scratch.clear();
         assert_eq!(result,1);
         // The original engine has finished restore before returning here.
         assert!(out.body_len<=body.len()&&out.header_len<=headers.len());
@@ -106,6 +158,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
         if tx.send(r).is_ok(){completed+=1}else{abandoned+=1}
     }
     assert_eq!(admitted,completed+abandoned);
+    if reuse{println!("TENSEKAI_PROBE_HEADER_ARENA owner={id} requests={admitted}");}
     unsafe{tensei_owner_end()};
     println!("TENSEKAI_PRODUCT_PROBE_OWNER_DRAINED owner={id} admitted={admitted} completed={completed} abandoned={abandoned}");
 }
