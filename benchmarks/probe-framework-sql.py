@@ -48,10 +48,27 @@ workloads={'/probe?bench=1':'no_sql','/db/get-pdo':'pdo_checkout_no_application_
            '/db/search-raw':'pdo_search','/db/crud':'transactional_crud'}
 wide_sweep=os.environ.get('SQL_WIDE_SWEEP')=='1'
 concurrencies=(1,64,128) if reactor_sweep else (1,64,128,256) if worker_sweep else ((1,64,128) if wide_sweep else (1,64))
-def arm_workers(arm):return 8 if arm.removesuffix("-p128").endswith("-w8") else 4
-def arm_pool_limit(arm):return 32 if arm.endswith("-p32") else 128 if arm.endswith("-p128") else int(pool_limit)
+# Variant selection must ignore comparison-only suffixes. Otherwise a
+# reference or smaller pool silently selects a different reset/scheduler.
+def arm_config(arm):
+    config = arm
+    modifiers = set()
+    while True:
+        stem, sep, suffix = config.rpartition('-')
+        if not sep or suffix not in {'reference','routecache','p32','p128','w8'}:
+            break
+        assert suffix not in modifiers, arm
+        modifiers.add(suffix)
+        config = stem
+    assert not {'p32','p128'} <= modifiers, arm
+    return config, modifiers
+
+def arm_workers(arm):return 8 if 'w8' in arm_config(arm)[1] else 4
+def arm_pool_limit(arm):
+    mods=arm_config(arm)[1]
+    return 32 if 'p32' in mods else 128 if 'p128' in mods else int(pool_limit)
 def arm_width(arm):
-    arm=arm.removesuffix('-reference').removesuffix('-p32').removesuffix('-p128').removesuffix('-w8')
+    arm=arm_config(arm)[0]
     match=re.search(r'(?:local|scheduler)4x(4|32)-',arm)
     return int(match[1]) if match else (1 if arm.startswith('tensekai-worker') else None)
 def cmd(*args,timeout=60): return sp.check_output(args,text=True,timeout=timeout)
@@ -141,7 +158,7 @@ def launch(arm,folder,profile=False):
     product=arm.startswith('tensekai-worker')
     classic=arm.startswith('tensekai-classic')
     pooled=product or arm=='tensekai-classic-pool'
-    config_arm=arm.removesuffix('-p128').removesuffix('-w8')
+    config_arm, modifiers=arm_config(arm)
     variant=next((v for v in ('combined','buffers','stack','reset','acquire','adaptive','unused','demand','preborn','lazy','reactor','pressure','grace25','grace75','demand1000','pressure1000','pressuregrace25') if config_arm.endswith('-'+v)),None)
     width=arm_width(arm)
     adaptive=variant in ('adaptive','combined','buffers','stack','reset','acquire','demand','preborn','lazy','reactor','pressure','grace25','grace75','demand1000','pressure1000','pressuregrace25')
@@ -154,13 +171,26 @@ def launch(arm,folder,profile=False):
     log=folder/'server.log'; started=False
     try:
         if product:
-            e.update(pool,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(bootstrap.with_name('framework-sql-reference.php') if arm.endswith('-reference') else bootstrap),
+            e.update(pool,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(bootstrap.with_name('framework-sql-reference.php') if 'reference' in modifiers else bootstrap),
                 TENSEI_RESET_MODE='tracked' if historic else 'tracked-verified',TENSEI_TRACKED_EPOCH='128',
                 TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_PHASE_TELEMETRY='0',TENSEI_NEUTRAL_BOOT='1',
                 TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0')
             e['PHRUNNER_DB_POOL_MAX_TOTAL']=str(arm_pool_limit(arm))
             e[prefix+'MAX']=str(arm_pool_limit(arm))
             if unused and driver=='mysql':e['TENSEKAI_CI_UNUSED_MYSQL_RESET']='1'
+            if 'routecache' in modifiers:
+                assert framework=='laravel' and 'reference' not in modifiers
+                # Laravel's supported deploy-time route compiler, not a custom
+                # URL fast path: normal routing, middleware and bindings remain.
+                cache_code = r"""require 'vendor/autoload.php';
+$app=require 'bootstrap/app.php';
+$kernel=$app->make(\Illuminate\Contracts\Console\Kernel::class);
+if ($kernel->call('route:cache')!==0 || !$app->routesAreCached())
+    throw new \RuntimeException('Route cache compilation failed: '.$kernel->output());
+printf("ROUTE_CACHE_COMPILED %s\n", hash_file('sha256',$app->getCachedRoutesPath()));"""
+                cache_result=sp.check_output([str(runtime/'php'),'-c',str(ini),'-r',cache_code],cwd=app,env=e,text=True,timeout=90)
+                assert re.search(r'ROUTE_CACHE_COMPILED [0-9a-f]{64}',cache_result),cache_result
+                (folder/'route-cache.txt').write_text(cache_result)
             # Only neutral bootstrap metadata may be created before observer admission.
             pre=dict(e)
             if wide_sweep:e['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2' if worker_sweep else '1'
@@ -183,6 +213,7 @@ def launch(arm,folder,profile=False):
                 if variant=='pressuregrace25':e['TENSEKAI_CI_READY_GRACE_ADAPTIVE']='1'
                 if variant=='preborn' or (width==32 and variant in ('demand','reactor','pressure','grace25','grace75','demand1000','pressure1000','pressuregrace25')):e['TENSEKAI_CI_PREBORN_FIBER']='1'
                 if profile:e['SAKER_ISEKAI_PHASE_PROFILE']='1'
+            (folder/'arm-config.json').write_text(json.dumps(dict(base=config_arm,modifiers=sorted(modifiers),variant=variant,historic=historic,workers=workers,width=width,pool_limit=arm_pool_limit(arm),flags={k:v for k,v in e.items() if k.startswith(('TENSEKAI_CI_','TENSEKAI_PROBE_','TENSEI_RESET_MODE','TENSEI_TRACKED_EPOCH'))}),indent=2))
             sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env=pre,check=True,timeout=90)
         if product or classic:
             if classic:
@@ -372,6 +403,8 @@ elif official_sweep:
         arms.insert(4,'tensekai-worker-local4x32-historic-pressure')
         arms.insert(5,'tensekai-worker-local4x32-historic-demand-p32')
         if driver=='postgres':arms.insert(6,'tensekai-worker-local4x32-historic-demand-p128')
+        if framework=='laravel' and os.getenv('SQL_ROUTE_CACHE_SWEEP')=='1':
+            arms.insert(4,'tensekai-worker-local4x32-historic-demand-routecache')
 
 rows=[];failures={}
 for rep in range(3):

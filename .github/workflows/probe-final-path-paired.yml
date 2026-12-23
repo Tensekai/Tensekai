@@ -1,7 +1,7 @@
-name: Paired official adapter and Classic native pool recovery
+name: Matched Isekai adapter, pool capacity and route cache qualification
 on:
   push:
-    branches: ['optimization/final-path-20261223']
+    branches: ['optimization/paired-adapter-corrected-20261223']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
       matrix:
         framework: [laravel, symfony]
         driver: [mysql, postgres]
-        mode: [classic, isekai]
+        mode: [isekai]
         latency_us: [0]
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +42,7 @@ jobs:
           test "$(cat runtime/core-sha.txt)" = "88a4bcaceada6c7a0e0c6d6d97eff4ab66f6e4f3"
           chmod +x runtime/phrunner runtime/php
           python3 -m py_compile benchmarks/probe-framework-sql.py
+          python3 benchmarks/test-probe-sql-arm-config.py
           bash -n scripts/probe-framework-sql-fixture.sh
           mkdir -p results
           cp runtime/core-sha.txt runtime/SHA256SUMS results/
@@ -83,6 +84,7 @@ jobs:
           SQL_REACTOR_SWEEP: "1"
           SQL_OFFICIAL_SWEEP: "1"
           SQL_FINAL_SWEEP: "1"
+          SQL_ROUTE_CACHE_SWEEP: "1"
           SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
           SQL_EPOCH_WARMUP: "0"
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
