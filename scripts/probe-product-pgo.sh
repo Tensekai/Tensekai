@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Train the probe-derived product executable on actual Symfony HTTP and Classic.
-# Never train on the held-out Laravel comparison.
+# The default keeps the reference Symfony HTTP/Classic profile. The scoped
+# GitHub experiment also trains the official frameworks and native SQL paths.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 workspace="$PWD"
@@ -34,7 +34,7 @@ export CARGO_TARGET_DIR="$root/target"
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CFLAGS="-O2 -fno-lto"
 core_feature=probe-owner-integration
-# Pin a training framework independent of held-out Laravel.
+paired_lto="${TENSEKAI_PGO_FRAMEWORK_ADAPTERS:-}"
 mkdir -p "$root/training-vendor"
 printf '%s\n' '{"name":"tensekai/probe-training","require":{"symfony/framework-bundle":"8.2.1"},"config":{"platform":{"php":"8.5.13"}}}' > "$root/training-vendor/composer.json"
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
@@ -45,17 +45,38 @@ train_owner(){
   local label="$1"
   python3 -u tests/probe_owner_integration.py "$CARGO_TARGET_DIR/release/phrunner" "$CARGO_TARGET_DIR/release/phrunner" "$prefix/bin/php" "$root/training-app" "$root/training-suite.json" "$results/$label"
 }
+train_framework_sql(){
+  local label="$1"
+  if [[ -z "$paired_lto" ]]; then return; fi
+  local runtime="$root/training-runtime"
+  mkdir -p "$runtime"
+  ln -sfn "$CARGO_TARGET_DIR/release/phrunner" "$runtime/phrunner"
+  ln -sfn "$prefix/bin/php" "$runtime/php"
+  bash scripts/probe-pgo-framework-training.sh "$runtime" "$results/$label" "$paired_lto"
+}
 export TENSEKAI_PROBE_TRAIN=1
 # This repository does not currently track Cargo.lock. Resolve once, then pin
 # the exact same dependency graph for both instrumented and optimized builds.
 if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
 cp Cargo.lock "$results/Cargo.lock"
+if [[ -n "$paired_lto" ]]; then
+  export TENSEKAI_PGO_BRIDGE_DIR="$root/native-objects"
+  mkdir -p "$TENSEKAI_PGO_BRIDGE_DIR"
+  export TENSEKAI_PGO_BRIDGE_FLAGS="-fprofile-generate=$profile -fprofile-update=atomic"
+fi
 TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin phrunner --features "$core_feature"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/php-training.log"
 train_owner php-ise-runs
+train_framework_sql php-framework-training
 find "$profile" -name '*.gcda' -type f -size +0c | sort > "$results/gcc-files.txt"
 grep -E 'Zend.*zend_execute.*gcda' "$results/gcc-files.txt"
 grep -E 'Zend.*zend_alloc.*gcda' "$results/gcc-files.txt"
+if [[ -n "$paired_lto" ]]; then
+  for unit in bridge isekai_wait http libpq_probe mysqlnd_handle_pool; do
+    grep -E -- "-$unit\\.gcda$" "$results/gcc-files.txt"
+  done
+  export TENSEKAI_PGO_BRIDGE_FLAGS="-fprofile-use=$profile -fprofile-correction -Werror=missing-profile"
+fi
 cd "$root/php-$version"
 make clean
 # Retain the configure choices and paths from the instrumented compile.
@@ -83,15 +104,29 @@ RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bi
 export LLVM_PROFILE_FILE="$rust_profile/%m-%p.profraw"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/rust-training.log"
 train_owner rust-ise-runs
+train_framework_sql rust-framework-training
 profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
 test -x "$profdata"
 mapfile -t profiles < <(find "$rust_profile" -name '*.profraw' -type f -size +0c)
 test "${#profiles[@]}" -gt 0
 "$profdata" merge -o "$root/merged.profdata" "${profiles[@]}"
 "$profdata" show "$root/merged.profdata" > "$results/rust-profile.txt"
-RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin phrunner --features "$core_feature"
+if [[ -n "$paired_lto" ]]; then
+  LC_ALL=C RUSTFLAGS="-Cprofile-use=$root/merged.profdata" CARGO_TARGET_DIR="$root/lto-thin" \
+    /usr/bin/time -v -o "$results/thin-build.txt" cargo build --locked --release --bin phrunner --features "$core_feature"
+  sha256sum "$TENSEKAI_PGO_BRIDGE_DIR/libphrunner_bridge.a" > "$results/shared-native-bridge.sha256.txt"
+  LC_ALL=C RUSTFLAGS="-Cprofile-use=$root/merged.profdata" CARGO_TARGET_DIR="$root/lto-fat" CARGO_PROFILE_RELEASE_LTO=fat \
+    /usr/bin/time -v -o "$results/fat-build.txt" cargo build --locked --release --bin phrunner --features "$core_feature"
+  sha256sum -c "$results/shared-native-bridge.sha256.txt"
+  CARGO_TARGET_DIR="$root/lto-thin"
+  stat -c '%n %s' "$root"/lto-{thin,fat}/release/phrunner > "$results/lto-binary-size.txt"
+  python3 -u tests/classic_pgo_gate.py "$root/lto-fat/release/phrunner" holdout "$results/fat-holdout.log"
+else
+  RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin phrunner --features "$core_feature"
+fi
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" holdout "$results/holdout.log"
 unset TENSEKAI_PROBE_TRAIN LLVM_PROFILE_FILE
+unset TENSEKAI_PGO_BRIDGE_DIR TENSEKAI_PGO_BRIDGE_FLAGS
 # Standalone control shares the PHP PGO archive, but Rust PGO is product-only.
 CARGO_TARGET_DIR="$root/control-target" cargo build --release --manifest-path experiments/isekai-memory/http/Cargo.toml
 mkdir -p "$results/runtime"
@@ -102,6 +137,10 @@ cp "$root/php-$version/LICENSE" "$results/runtime/PHP-LICENSE"
 printf '%s\n' "$core_feature" > "$results/runtime/core-feature.txt"
 git rev-parse HEAD > "$results/runtime/core-sha.txt"
 (cd "$results/runtime"; sha256sum phrunner php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt > SHA256SUMS)
+if [[ -n "$paired_lto" ]]; then
+  cp "$root/lto-fat/release/phrunner" "$results/runtime/phrunner-fat"
+  (cd "$results/runtime"; sha256sum phrunner-fat >> SHA256SUMS)
+fi
 sha256sum "$CARGO_TARGET_DIR/release/phrunner" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
 { git rev-parse HEAD; gcc --version; rustc -Vv; "$PHP_CONFIG" --configure-options; } > "$results/provenance.txt"
 echo TENSEKAI_PROBE_PRODUCT_PGO_BUILD_OK

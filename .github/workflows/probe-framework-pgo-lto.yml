@@ -1,0 +1,129 @@
+name: Paired PHP and Rust PGO with ThinLTO and FatLTO
+on:
+  push:
+    branches: ['ci/pgo-lto-framework-matrix-20261223']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  LARAVEL_ADAPTER_COMMIT: e4a86393743d429137b74c29a3e75198e2738ccc
+  SYMFONY_ADAPTER_COMMIT: 4ab08b8e12171c227ae95e5872334ed849b3b5f8
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: ${{ env.LARAVEL_ADAPTER_COMMIT }}
+          path: _adapters/laravel
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-symfony
+          ref: ${{ env.SYMFONY_ADAPTER_COMMIT }}
+          path: _adapters/symfony
+          persist-credentials: false
+      - name: Install PHP and Rust toolchain dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
+          rustup component add llvm-tools-preview
+      - name: Train on pinned frameworks and build both links on this runner
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          TENSEKAI_PGO_FRAMEWORK_ADAPTERS="$PWD/_adapters" DRAINED_HTTP="$RUNNER_TEMP/drained-http" bash scripts/probe-product-pgo.sh
+          (cd benchmark-results/probe-product-pgo/runtime; test "$(cat core-sha.txt)" = "$GITHUB_SHA"; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-pgo-build-and-training
+          path: |
+            benchmark-results/probe-product-pgo/*.log
+            benchmark-results/probe-product-pgo/*.txt
+            benchmark-results/probe-product-pgo/*.lock
+            benchmark-results/probe-product-pgo/*-framework-training
+            benchmark-results/probe-product-pgo/*-ise-runs
+          if-no-files-found: warn
+      - name: Clean up training fixtures
+        if: always()
+        run: |
+          bash scripts/probe-db-delay.sh cleanup
+          docker rm -f saker-fixture-db
+  holdout:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        latency_us: [0, 5000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && env.LARAVEL_ADAPTER_COMMIT || env.SYMFONY_ADAPTER_COMMIT }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-pgo-runtime
+          path: runtime
+      - name: Verify both binaries and prepare runtime dependencies
+        run: |
+          (cd runtime; test "$(cat core-sha.txt)" = "$GITHUB_SHA"; sha256sum -c SHA256SUMS)
+          chmod +x runtime/phrunner runtime/phrunner-fat runtime/php
+          runtime/php -n -r 'if (!PHP_ZTS) exit(1);'
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev iproute2
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Seed durable SQL and identical official application
+        env:
+          SQL_PG_MAX_CONNECTIONS: "300"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
+      - name: Match the database response-path delay
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Compare Thin and Fat on held-out requests at C64
+        env:
+          SQL_PGO_STAGE: holdout
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_POOL_LIMIT: ${{ matrix.driver == 'postgres' && matrix.latency_us == 5000 && '256' || '64' }}
+          SQL_PG_RESET_WORKERS: ${{ matrix.driver == 'postgres' && matrix.latency_us == 5000 && '16' || '4' }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_WIDE_SWEEP: "1"
+          SQL_WORKER_SWEEP: "1"
+        run: |
+          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py \
+            "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" \
+            "$RUNNER_TEMP/framework-sql-bootstrap.php" /dev/null "$PWD/results"
+      - name: Collect shaping evidence and remove the database
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
+          docker rm -f saker-fixture-db
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-pgo-holdout-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          path: results
