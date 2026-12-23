@@ -31,6 +31,8 @@ profile_only=os.environ.get('SQL_PROFILE_ONLY')=='1'
 release_sweep=os.environ.get('SQL_RELEASE_MATRIX')=='1'
 repetitions=4 if release_sweep else 3
 baseline_runtime=pathlib.Path(os.environ['SQL_BASELINE_RUNTIME']).resolve() if release_sweep else None
+pgo_training=os.environ.get('SQL_PGO_STAGE')=='training'
+assert not pgo_training or not (candidate_sweep or profile_only or release_sweep)
 optimization_flags={
     'handoff':'TENSEKAI_CI_FUSED_WAIT_HANDOFF',
     'arena':'TENSEKAI_CI_REUSE_HEADER_ARENA',
@@ -61,7 +63,10 @@ workloads={'/probe?bench=1':'no_sql','/db/get-pdo':'pdo_checkout_no_application_
            '/db/search-raw':'pdo_search','/db/crud':'transactional_crud'}
 wide_sweep=os.environ.get('SQL_WIDE_SWEEP')=='1'
 concurrencies=(1,64,128) if reactor_sweep else (1,64,128,256) if worker_sweep else ((1,64,128) if wide_sweep else (1,64))
-if candidate_sweep or profile_only or release_sweep:concurrencies=(64,)
+if candidate_sweep or profile_only or release_sweep or pgo_training:concurrencies=(64,)
+if pgo_training:
+    training_workloads={'no_sql','select_1','framework_user','framework_search'}
+    cases=[case for case in cases if workloads[case[1]] in training_workloads]
 # Variant selection must ignore comparison-only suffixes. Otherwise a
 # reference or smaller pool silently selects a different reset/scheduler.
 def arm_config(arm):
@@ -527,8 +532,11 @@ if candidate_sweep and not classic_sweep:
     control='tensekai-worker-local4x32-historic-demand'
     arms=[control+'-control',control,control+'-zendfiber',control+'-ownedbody',control+'-nextcombined','franken-worker']
 
+if pgo_training:
+    arms=['tensekai-classic-pool','tensekai-worker-local4x32-historic-demand']
+
 rows=[];failures={}
-for rep in range(0 if profile_only else repetitions):
+for rep in range(0 if profile_only else 1 if pgo_training else repetitions):
     order=arms if release_sweep else arms[rep%len(arms):]+arms[:rep%len(arms)]
     if rep%2:order=order[::-1]
     for arm in order:
@@ -553,9 +561,9 @@ for rep in range(0 if profile_only else repetitions):
                 (folder/'jit.json').write_text(json.dumps(jit))
                 for method,path,expected in cases:
                     for c in concurrencies if rep%2==0 else reversed(concurrencies):
-                        measure(method,path,expected,c,2)
+                        measure(method,path,expected,c,1 if pgo_training else 2)
                         dbbefore=dbstats();before=read_cpu()
-                        row=measure(method,path,expected,c,5)
+                        row=measure(method,path,expected,c,2 if pgo_training else 5)
                         after=read_cpu();dbafter=dbstats()
                         for key in ('rss_kib','pss_kib','cgroup_memory_kib'):
                             if key in after:row[key]=after[key]
@@ -575,7 +583,7 @@ for rep in range(0 if profile_only else repetitions):
             traceback.print_exc()
             failures[arm]=str(exc);print('FRAMEWORK_SQL_ARM_FAILED',arm,repr(exc),flush=True)
 # Profile a fresh process per backend; never mix diagnostic samples into the medians.
-diagnostic_arms=[] if candidate_sweep or release_sweep else [a for a in arms if arm_width(a) is not None and arm_width(a)>1]
+diagnostic_arms=[] if candidate_sweep or release_sweep or pgo_training else [a for a in arms if arm_width(a) is not None and arm_width(a)>1]
 if profile_only:
     diagnostic_arms=(['tensekai-classic-pool','franken-classic'] if classic_sweep else
                      ['tensekai-worker-local4x32-historic-demand','franken-worker'])
@@ -609,7 +617,7 @@ for arm in arms:
     for _,path,_ in cases:
         for c in concurrencies:
             group=[r for r in rows if (r['arm'],r['route'],r['c'])==(arm,path,c)]
-            if arm in failures or len(group)!=repetitions:continue
+            if arm in failures or len(group)!=(1 if pgo_training else repetitions):continue
             summary.append(dict(arm=arm,workers=arm_workers(arm),pool_capacity=arm_pool_limit(arm) if arm.startswith("tensekai-worker") or arm.startswith('tensekai-release-') or arm=="tensekai-classic-pool" else None,route=path,workload=workloads[path],worlds_per_owner=arm_width(arm),c=c,**{k:statistics.median(r[k] for r in group) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')},rps_min=min(r['rps'] for r in group),rps_max=max(r['rps'] for r in group),errors=sum(r['errors'] for r in group)))
 for item in summary:
     g=[r['context_switches_per_response'] for r in rows if (r['arm'],r['route'],r['c'])==(item['arm'],item['route'],item['c']) and 'context_switches_per_response' in r]
@@ -630,6 +638,7 @@ if release_sweep:
             ratios=[pairs[arms[1],route,i][key]/pairs[arms[0],route,i][key] for i in range(repetitions)]
             metrics[key]=dict(median=statistics.median(ratios),min=min(ratios),max=max(ratios))
         report['paired_candidate_over_baseline'][route]=metrics
+if pgo_training:report['pgo_stage']='training'
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
