@@ -343,6 +343,12 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',log.read_text()),(arm,'missing Classic native pool proof')
         if product and started and log.exists():
             output=log.read_text();print(arm,output[-6500:],flush=True)
+            if 'handoff' in modifiers:
+                handoffs=re.findall(r'TENSEKAI_PROBE_FUSED_WAIT_HANDOFF owner=\d+ waits=(\d+)',output)
+                assert len(handoffs)==workers and sum(map(int,handoffs))>0,(arm,handoffs)
+            if 'arena' in modifiers:
+                arenas=re.findall(r'TENSEKAI_PROBE_HEADER_ARENA owner=\d+ requests=([1-9]\d*)',output)
+                assert len(arenas)==workers,(arm,arenas)
             if 'fiberwait' in modifiers:
                 measured=re.findall(r'TENSEKAI_PROBE_FIBER_WAIT owner=\d+ measured=(\d+) slow=(\d+)',output)
                 assert len(measured)==workers and sum(int(n) for n,_ in measured)>0,(arm,measured)

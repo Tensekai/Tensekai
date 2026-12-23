@@ -7,7 +7,7 @@ export SAKER_FIXTURE_DB_ENGINE="$driver"
 mkdir -p "$RUNNER_TEMP/vendor" "$out"
 case "$framework" in
  laravel) packages='"laravel/framework":"13.46.0","laravel/octane":"2.28.0","cairophp/laravel":"0.4.0"';;
- symfony) packages='"symfony/framework-bundle":"8.2.1","symfony/runtime":"8.2.1","doctrine/dbal":"^4.3"';;
+ symfony) packages='"symfony/framework-bundle":"8.2.1","symfony/runtime":"8.2.1","symfony/console":"8.2.1","doctrine/dbal":"^4.3"';;
  *) exit 2;;
 esac
 printf '{"name":"tensekai/sql-comparison","require":{%s},"config":{"platform":{"php":"8.5.13"},"allow-plugins":{"symfony/runtime":true}}}\n' "$packages" > "$RUNNER_TEMP/vendor/composer.json"
@@ -207,5 +207,7 @@ case "$driver" in
  ;;
  *) exit 2;;
 esac
+docker image inspect "$(docker inspect --format '{{.Image}}' saker-fixture-db)" \
+  --format '{{.Id}} {{json .RepoDigests}}' > "$out/db-image.txt"
 export PHRUNNER_BENCH_USER=phrunner_ci PHRUNNER_BENCH_PASSWORD=phrunner-ci-test-only PHRUNNER_BENCH_SEED=disposable-only PHRUNNER_BENCH_PERSISTENT=0
 "$php" -n applications/mysql-benchmark/seed.php
