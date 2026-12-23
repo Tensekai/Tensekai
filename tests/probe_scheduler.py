@@ -73,9 +73,12 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(lambda s:'PHrunner listening on' in s,240 if config_width else 100)
             prewarm=re.findall(r'TENSEKAI_PROBE_PREWARMED owner=(\d+) worlds=(\d+) preborn=(\d+)',log.read_text())
             assert len(prewarm)==owners and {(int(o),int(w)) for o,w,_ in prewarm}=={(o,width) for o in range(owners)},prewarm
-            def dirty_wait(path):
+            def dirty_wait(path, after):
                 marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
-                wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
+                def fresh_ticket(s):
+                    fresh=s[after:]
+                    return marker in fresh and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in fresh.rsplit(marker,1)[1]
+                wait(fresh_ticket)
             if demand:
                 assert owners==1 and width==2
                 for _ in range(140):assert call('/ready')[0]==0
@@ -94,8 +97,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert call('/db')[0]==0
                 # Synchronize on an actual native readiness ticket, not a sleep.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    after_slow=len(log.read_text())
                     slow=pool.submit(call,'/slow')
-                    dirty_wait('/slow')
+                    dirty_wait('/slow',after_slow)
                     start=time.monotonic();fast=call('/ready');elapsed=time.monotonic()-start
                     assert fast[0]==1 and not slow.done() and elapsed<1.0,(fast,elapsed)
                     first=slow.result()
@@ -151,10 +155,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 print('PROBE_MULTI_OWNER_WORLD_COUNTS',worlds,flush=True)
             # Disconnect with an outstanding actual SQL lease. Its driver
             # must unwind and discard the session; no reuse after cancellation.
-            before_cancel=log.read_text().count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')
+            after_cancel=len(log.read_text())
             c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
-            wait(lambda s:s.count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')>before_cancel)
-            dirty_wait('/cancel')
+            dirty_wait('/cancel',after_cancel)
             c.shutdown(socket.SHUT_RDWR);c.close()
             wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
             assert call('/db')[1]['marker'] is None
