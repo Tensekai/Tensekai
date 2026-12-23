@@ -1,7 +1,7 @@
-name: Official adapter SQL and runtime optimization qualification
+name: Tensekai consolidated runtime and targeted profiling
 on:
   push:
-    branches: ['ci/official-adapter-optimization-20261223']
+    branches: ['optimization/qualified-runtime-next-20261223']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner probe_wake::tests
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner pressure_tests
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner thread_defaults
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner owned_body_holds_admission_until_last_slice_and_returns_clean_storage
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -82,13 +83,12 @@ jobs:
           TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
           TENSEKAI_CI_PREBORN_FIBER: "1"
           TENSEKAI_PROBE_HISTORIC_SCHEDULER: "1"
-          TENSEKAI_CI_FUSED_WAIT_HANDOFF: "1"
-          TENSEKAI_CI_REUSE_HEADER_ARENA: "1"
-          TENSEKAI_CI_PDO_CHECKOUT_FAST: "1"
-          TENSEKAI_CI_POOL_DEMAND: "1"
+          TENSEKAI_CI_ZEND_FIBER_SUSPEND: "1"
+          TENSEKAI_CI_OWNED_RESPONSE_BODY: "1"
         run: |
           set -euo pipefail
-          TENSEKAI_CI_DEMAND_IO_US=250 TENSEKAI_CI_MEASURE_FIBER_WAIT=1 \
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/native "${{ matrix.driver }}"
+          TENSEKAI_CI_DEMAND_IO_US=250 \
             python3 -u tests/probe_scheduler.py runtime/phrunner results/adaptive "${{ matrix.driver }}"
           TENSEKAI_CI_TEST_SMALL_POOL=1 \
             python3 -u tests/probe_scheduler.py runtime/phrunner results/saturated "${{ matrix.driver }}"
@@ -111,11 +111,12 @@ jobs:
         driver: [mysql, postgres]
         mode: [isekai]
         latency_us: [0, 5000]
+        treatment: [benchmark]
         include:
-          - {framework: laravel, driver: mysql, mode: classic, latency_us: 5000}
-          - {framework: laravel, driver: postgres, mode: classic, latency_us: 5000}
-          - {framework: symfony, driver: mysql, mode: classic, latency_us: 5000}
-          - {framework: symfony, driver: postgres, mode: classic, latency_us: 5000}
+          - {framework: laravel, driver: mysql, mode: isekai, latency_us: 0, treatment: profile}
+          - {framework: laravel, driver: postgres, mode: isekai, latency_us: 0, treatment: profile}
+          - {framework: laravel, driver: mysql, mode: classic, latency_us: 0, treatment: profile}
+          - {framework: laravel, driver: postgres, mode: classic, latency_us: 0, treatment: profile}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,7 +124,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-${{ matrix.framework }}
-          ref: ${{ matrix.framework == 'laravel' && 'e4a86393743d429137b74c29a3e75198e2738ccc' || '4ab08b8e12171c227ae95e5872334ed849b3b5f8' }}
+          ref: ${{ matrix.framework == 'laravel' && 'e4a86393743d429137b74c29a3e75198e2738ccc' || '29dd38428a7377249b65a2a0a4a3cbd50f88d9d3' }}
           path: _official_adapter
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -147,7 +148,7 @@ jobs:
           { uname -a; lscpu; free -m; } > results/runner.txt
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
-          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 strace
       - name: Seed durable SQL server and identical real framework fixture
         env:
           SQL_PG_MAX_CONNECTIONS: "300"
@@ -183,7 +184,8 @@ jobs:
           SQL_OFFICIAL_SWEEP: "1"
           SQL_FINAL_SWEEP: "1"
           SQL_ROUTE_CACHE_SWEEP: "1"
-          SQL_OPTIMIZATION_SWEEP: "1"
+          SQL_CANDIDATE_SWEEP: ${{ matrix.treatment == 'benchmark' && '1' || '0' }}
+          SQL_PROFILE_ONLY: ${{ matrix.treatment == 'profile' && '1' || '0' }}
           SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
           SQL_EPOCH_WARMUP: "0"
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
@@ -195,8 +197,46 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: optimization-${{ matrix.mode }}-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          name: ${{ matrix.treatment }}-${{ matrix.mode }}-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
           path: results
       - name: Cleanup disposable containers
         if: always()
         run: docker rm -f saker-fixture-db tensekai-sql-reference || true
+
+
+  body:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, fixed32]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify and prepare the packaged runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Seed pool required for Fixed32 admission
+        if: matrix.mode == 'fixed32'
+        run: python3 experiments/isekai-memory/plain-php-db.py pgsql results/db
+      - name: Qualify buffered response lifetime and compare payload sizes
+        run: python3 -u tests/probe_response_body.py runtime/phrunner "$RUNNER_TEMP/drained-http" results/body "${{ matrix.mode }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: body-${{ matrix.mode }}
+          path: results
