@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import pathlib,subprocess as sp,sys,time
 driver=sys.argv[1];out=pathlib.Path(sys.argv[2]);assert driver in ('mysql','pgsql')
+out.mkdir(parents=True,exist_ok=True)
 name='tensekai-plain-db'
 if driver=='mysql':
     image='mysql:8.4'

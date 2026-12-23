@@ -1,0 +1,46 @@
+name: Retry Fixed32 response body qualification (seed output directory)
+on:
+  push:
+    branches: ['ci/retry-fixed32-body-seed-20261223']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  body:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fixed32]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+          github-token: ${{ github.token }}
+          run-id: 51351563957
+      - name: Verify and prepare the packaged runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "888ad3a332e3d37516ee56103c548a91652a1985"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Seed pool required for Fixed32 admission
+        if: matrix.mode == 'fixed32'
+        run: python3 experiments/isekai-memory/plain-php-db.py pgsql results/db
+      - name: Qualify buffered response lifetime and compare payload sizes
+        run: python3 -u tests/probe_response_body.py runtime/phrunner "$RUNNER_TEMP/drained-http" results/body "${{ matrix.mode }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: body-${{ matrix.mode }}
+          path: results
