@@ -121,6 +121,7 @@ fi
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
 grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
 if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
+ cp "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/framework-sql-reference.php"
  python3 - "$framework" "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PYDISPATCH'
 from pathlib import Path
 import sys
@@ -141,11 +142,14 @@ s=s[:start]+ 'function tensei_http_dispatch(string $method,string $uri,string $b
 p.write_text(s)
 PYDISPATCH
  "$php" -n -l "$RUNNER_TEMP/vendor/vendor/tensekai/adapter-$framework/src/SnapshotDispatcher.php"
-elif [[ "$framework" == laravel ]]; then
+fi
+if [[ "$framework" == laravel ]]; then
  # Keep the application's established, explicit SQL lifecycle (including
  # nested rollback, PDO release, purge), not just the engine lease assertion.
  cp benchmarks/fixtures/laravel-sql-lifecycle.php "$RUNNER_TEMP/laravel-sql-lifecycle.php"
- python3 - "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'INNER'
+ reference="$RUNNER_TEMP/framework-sql-bootstrap.php"
+ if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then reference="$RUNNER_TEMP/framework-sql-reference.php"; fi
+ python3 - "$reference" <<'INNER'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]);s=p.read_text()
