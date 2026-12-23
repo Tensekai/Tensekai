@@ -257,12 +257,12 @@ impl Profile{
 }
 fn mark(p:Option<&Meter>)->Option<Instant>{p.map(|_|Instant::now())}
 fn finish(p:Option<&Meter>,start:Option<Instant>){if let (Some(m),Some(t))=(p,start){m.add(t.elapsed())}}
-struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64,async_reset:bool,async_reset_submitted:AtomicU64,async_reset_completed:AtomicU64}
+struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64,async_reset:bool,async_reset_submitted:AtomicU64,async_reset_completed:AtomicU64,fast_checkout:bool,pool_demand:bool}
 impl Pool{
     fn new(settings:Arc<Settings>)->Self{Self::with_batch(settings,false)}
     fn with_batch(settings:Arc<Settings>,batch:bool)->Self{
         let batch_frames=batch.then(||maintenance_frames(&settings.db));
-        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into()}
+        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into(),fast_checkout:false,pool_demand:false}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
         loop{
@@ -352,13 +352,21 @@ impl Pool{
         };
         Ok(self.take_idle()?.map(|back|(slot,back)))
     }
-    async fn acquire_slow(&self,profile:Option<&Profile>)->Result<(OwnedSemaphorePermit,Backend)>{
+    async fn acquire_slot(&self,profile:Option<&Profile>)->Result<OwnedSemaphorePermit>{
         let m=profile.map(|p|&p.phases[9]);let t=mark(m);
         let slot=self.slots.clone().acquire_owned().await.map_err(|_|invalid())?;
         finish(m,t);
-        if let Some(back)=self.take_idle()?{return Ok((slot,back))}
+        Ok(slot)
+    }
+    async fn checkout_reserved(&self,profile:Option<&Profile>)->Result<Backend>{
+        if let Some(back)=self.take_idle()?{return Ok(back)}
         let m=profile.map(|p|&p.phases[10]);let t=mark(m);
         let back=self.connect_new().await?;finish(m,t);
+        Ok(back)
+    }
+    async fn acquire_slow(&self,profile:Option<&Profile>)->Result<(OwnedSemaphorePermit,Backend)>{
+        let slot=self.acquire_slot(profile).await?;
+        let back=self.checkout_reserved(profile).await?;
         Ok((slot,back))
     }
     async fn connect_new(&self)->Result<Backend>{
@@ -579,7 +587,10 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    let async_reset=std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    let ci=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    let async_reset=ci&&std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1");
+    let fast_checkout=physical&&ci&&std::env::var("TENSEKAI_CI_PDO_CHECKOUT_FAST").as_deref()==Ok("1");
+    let pool_demand=physical&&ci&&std::env::var("TENSEKAI_CI_POOL_DEMAND").as_deref()==Ok("1");
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}
@@ -589,7 +600,9 @@ pub fn start_native_from_env()->Result<()> {
     let mut pools=Vec::new();
     let mut keepalive_tasks=Vec::new();
     for (settings,ttl,keepalive) in configs{
-        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.async_reset=async_reset&&physical&&batch;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
+        let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.async_reset=async_reset&&physical&&batch;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&ci;
+        pool.fast_checkout=fast_checkout;pool.pool_demand=pool_demand;
+        let pool=Arc::new(pool);
         if !multi{runtime.block_on(async{
         let mut initial=Vec::new();
         for _ in 0..settings.max {
@@ -633,10 +646,14 @@ pub fn stop_native(){
         println!("MYSQL_NATIVE_IDLE_DEAD index={} discarded={}",i+1,pool.idle_dead.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_KEEPALIVE index={} ok={} failed={} reconnected={}",i+1,pool.probe_ok.load(Ordering::Relaxed),pool.probe_failed.load(Ordering::Relaxed),pool.probe_reconnected.load(Ordering::Relaxed));
         pool.profile.report();
-        println!("MYSQL_NATIVE_DIRECT_AUTH authenticated={}",pool.direct_auth.load(Ordering::Relaxed));
-        println!("MYSQL_NATIVE_PHYSICAL leases={}",pool.physical_leases.load(Ordering::Relaxed));
+        let ready=pool.ready_leases.load(Ordering::Relaxed);
+        let slow=pool.slow_leases.load(Ordering::Relaxed);
+        let authenticated=if pool.fast_checkout{ready+slow}else{pool.direct_auth.load(Ordering::Relaxed)};
+        let physical=if pool.fast_checkout{ready+slow}else{pool.physical_leases.load(Ordering::Relaxed)};
+        println!("MYSQL_NATIVE_DIRECT_AUTH authenticated={}",authenticated);
+        println!("MYSQL_NATIVE_PHYSICAL leases={}",physical);
         println!("MYSQL_NATIVE_OWNER_RESETS count={}",pool.owner_resets.load(Ordering::Relaxed));
-        println!("MYSQL_NATIVE_ACQUISITION ready={} slow={} batch_resets={}",pool.ready_leases.load(Ordering::Relaxed),pool.slow_leases.load(Ordering::Relaxed),pool.batch_resets.load(Ordering::Relaxed));
+        println!("MYSQL_NATIVE_ACQUISITION ready={} slow={} batch_resets={}",ready,slow,pool.batch_resets.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_UNUSED_RETURNS count={}",pool.unused_returns.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_ASYNC_RESET submitted={} completed={}",pool.async_reset_submitted.load(Ordering::Relaxed),pool.async_reset_completed.load(Ordering::Relaxed));
         println!("MYSQL_NATIVE_STATS created={} reused={} reset={} discarded={} drained={}",
@@ -737,6 +754,16 @@ fn pending_native_acquire(pool:Arc<Pool>,rt:tokio::runtime::Handle,global:Arc<Se
         let _pending_guard=pending_guard;
         let profile=if sampled{Some(&pool.profile)}else{None};
         let acquired=timeout(Duration::from_secs(5),async{
+            if pool.pool_demand{
+                // Queue against the profile's real capacity before asking
+                // for shared admission. Another owner can use admission
+                // while this request waits for a reset in its own profile.
+                debug_assert!(permit.is_none());
+                let slot=pool.acquire_slot(profile).await?;
+                let permit=global.acquire_owned().await.map_err(|_|invalid())?;
+                let back=pool.checkout_reserved(profile).await?;
+                return Ok((permit,slot,back))
+            }
             let permit=match permit{Some(p)=>p,None=>global.acquire_owned().await.map_err(|_|invalid())?};
             let (slot,back)=pool.acquire_slow(profile).await?;
             Ok::<_,io::Error>((permit,slot,back))
@@ -744,8 +771,10 @@ fn pending_native_acquire(pool:Arc<Pool>,rt:tokio::runtime::Handle,global:Arc<Se
         if let Ok(Ok((permit,slot,back)))=acquired{
             let meta=back.meta;
             pool.slow_leases.fetch_add(1,Ordering::Relaxed);
-            pool.direct_auth.fetch_add(1,Ordering::Relaxed);
-            pool.physical_leases.fetch_add(1,Ordering::Relaxed);
+            if !pool.fast_checkout{
+                pool.direct_auth.fetch_add(1,Ordering::Relaxed);
+                pool.physical_leases.fetch_add(1,Ordering::Relaxed);
+            }
             let sample_pool=sampled.then(||pool.clone());
             let lease=direct::Lease::new(back,pool,slot,permit,sampled);
             let stream=NativeStream{io:NativeIo::Physical(lease),runtime:worker_rt,failed:false,profile:sample_pool};
@@ -822,15 +851,16 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
             },
             Err(_)=>return None,
         };
-        let (slot,mut back)=match pool.try_ready().ok()?{
-            Some(lease)=>{
+        let (permit,slot,mut back)=match pool.try_ready().ok()?{
+            Some((slot,back))=>{
                 pool.ready_leases.fetch_add(1,Ordering::Relaxed);
                 finish(profile.map(|p|&p.phases[8]),start);
-                lease
+                (permit,slot,back)
             },
             None=>{
                 if cooperative{
-                    let acquired=pending_native_acquire(pool.clone(),rt.clone(),global.clone(),Some(permit),sampled).ok()?;
+                    let held=if pool.pool_demand{drop(permit);None}else{Some(permit)};
+                    let acquired=pending_native_acquire(pool.clone(),rt.clone(),global.clone(),held,sampled).ok()?;
                     unsafe{*pending=Box::into_raw(acquired).cast()};
                     return None
                 }
@@ -843,11 +873,24 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
                         Some(back)=>back,
                         None=>rt.block_on(async{timeout(Duration::from_secs(5),pool.connect_new()).await}).ok()?.ok()?
                     };
-                    (slot,back)
-                }else{
+                    (permit,slot,back)
+                }else if pool.pool_demand{
+                    // Keep the same reservation order as cooperative owners
+                    // in this process. Never wait for a slot with admission held.
+                    drop(permit);
                     rt.block_on(async{
-                        timeout(Duration::from_secs(5),pool.acquire_slow(profile)).await.map_err(|_|timed_out())?
+                        timeout(Duration::from_secs(5),async{
+                            let slot=pool.acquire_slot(profile).await?;
+                            let permit=global.try_acquire_owned().map_err(|_|invalid())?;
+                            let back=pool.checkout_reserved(profile).await?;
+                            Ok::<_,io::Error>((permit,slot,back))
+                        }).await.map_err(|_|timed_out())?
                     }).ok()?
+                }else{
+                    let (slot,back)=rt.block_on(async{
+                        timeout(Duration::from_secs(5),pool.acquire_slow(profile)).await.map_err(|_|timed_out())?
+                    }).ok()?;
+                    (permit,slot,back)
                 };
                 pool.slow_leases.fetch_add(1,Ordering::Relaxed);lease
             }
@@ -855,9 +898,9 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
         finish(if sampled{Some(&pool.profile.phases[1])}else{None},start);
         unsafe{*meta=back.meta};
         let profile=if sampled{Some(pool.clone())}else{None};
-        pool.direct_auth.fetch_add(1,Ordering::Relaxed);
+        if !pool.fast_checkout{pool.direct_auth.fetch_add(1,Ordering::Relaxed);}
         if physical{
-            pool.physical_leases.fetch_add(1,Ordering::Relaxed);
+            if !pool.fast_checkout{pool.physical_leases.fetch_add(1,Ordering::Relaxed);}
             let lease=direct::Lease::new(back,pool,slot,permit,sampled);
             unsafe{*error=0};
             return Some(Box::into_raw(Box::new(NativeStream{io:NativeIo::Physical(lease),runtime:rt,failed:false,profile})).cast::<std::ffi::c_void>())

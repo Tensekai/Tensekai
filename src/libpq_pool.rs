@@ -9,7 +9,7 @@ struct State {
     reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,reset_pending_peak:usize,
     waiters:VecDeque<Waiter>,next_waiter:u64,waiter_peak:usize,waiter_grants:u64,waiter_cancels:u64,
 }
-struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,fifo_enabled:bool}
+struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,fifo_enabled:bool,fast_checkout:bool,pool_demand:bool}
 static POOLS:OnceLock<RwLock<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
@@ -50,11 +50,15 @@ fn reserve(p:&Pool,s:&mut State)->Option<Reservation>{
     if s.total<p.max{s.total+=1;return Some(Reservation::New)}
     None
 }
-fn claim(s:&mut State,grant:Reservation,out:&mut usize)->i32{
+fn claim(p:&Pool,s:&mut State,grant:Reservation,out:&mut usize)->i32{
     match grant{
         Reservation::Idle((conn,_,_))=>{
             assert!(s.active.insert(conn,false).is_none());
-            *out=conn;2
+            *out=conn;
+            // The normal path confirms reuse in C after the health check.
+            // The candidate uses the lock already held here and undoes the
+            // accounting only if that same health check rejects the lease.
+            if p.fast_checkout{s.reused+=1;4}else{2}
         },
         Reservation::New=>1,
     }
@@ -120,7 +124,7 @@ fn cancel(p:&Pool,s:&mut State,ticket:u64){
     let Some(i)=s.waiters.iter().position(|w|w.ticket==ticket)else{return 0};
     if s.waiters[i].grant.is_none(){return 3}
     let waiter=s.waiters.remove(i).expect("PG waiter");
-    claim(&mut s,waiter.grant.expect("PG grant"),unsafe{&mut *out})
+    claim(&p,&mut s,waiter.grant.expect("PG grant"),unsafe{&mut *out})
 }
 #[no_mangle] pub extern "C" fn pr_pg_waiter_cancel(id:usize,ticket:u64){
     if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){cancel(&p,&mut s,ticket)}}
@@ -135,7 +139,10 @@ fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.read().ok().map(|v|v.clone())
     let index=phrunner::db_profiles::multi().then_some(id);
     let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
     let fifo_enabled=fifo_enabled();
-    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),fifo_enabled}));1
+    let ci=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    let fast_checkout=ci&&std::env::var("TENSEKAI_CI_PDO_CHECKOUT_FAST").as_deref()==Ok("1");
+    let pool_demand=ci&&std::env::var("TENSEKAI_CI_POOL_DEMAND").as_deref()==Ok("1");
+    pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),fifo_enabled,fast_checkout,pool_demand}));1
 }
 extern "C"{
     fn pr_pg_close_physical(conn:usize);
@@ -289,17 +296,21 @@ pub fn start_reaper()->std::io::Result<()>{
     }
     Ok(())
 }
-// Return 3 only for temporary saturation. No reserved capacity belongs to
-// the caller on that path, so it may safely suspend and retry on its owner.
-#[no_mangle] pub unsafe extern "C" fn pr_pg_checkout_cooperative(id:usize,out:*mut usize)->i32{
+// Return 3 for temporary saturation. The caller may receive its FIFO ticket
+// under the same lock and suspend on its own owner without a second lookup.
+#[no_mangle] pub unsafe extern "C" fn pr_pg_checkout_cooperative(id:usize,out:*mut usize,ticket:*mut u64,fd:*mut i32)->i32{
     if out.is_null()||!FIXED32_FAIL_FAST.load(Ordering::Acquire){return 0}
     PG_COOP_ATTEMPTS.fetch_add(1,Ordering::Relaxed);
     let Some(p)=pool(id)else{return 0};
     let Ok(mut s)=p.state.lock()else{return 0};
     expire(&p,&mut s);
     if !s.waiters.is_empty(){publish_capacity(&p,&mut s);}
-    if let Some(grant)=reserve(&p,&mut s){return claim(&mut s,grant,unsafe{&mut *out})}
+    if let Some(grant)=reserve(&p,&mut s){return claim(&p,&mut s,grant,unsafe{&mut *out})}
     PG_COOP_SATURATED.fetch_add(1,Ordering::Relaxed);
+    if p.pool_demand&&!ticket.is_null()&&!fd.is_null(){
+        let Some((t,signal))=enqueue(&p,&mut s)else{s.saturated+=1;return 0};
+        unsafe{*ticket=t;*fd=signal;}
+    }
     3
 }
 #[no_mangle] pub extern "C" fn pr_pg_note_saturated(id:usize){
@@ -313,7 +324,7 @@ pub fn start_reaper()->std::io::Result<()>{
     loop{
         expire(&p,&mut s);
         if !s.waiters.is_empty(){publish_capacity(&p,&mut s);}
-        if let Some(grant)=reserve(&p,&mut s){return claim(&mut s,grant,unsafe{&mut *out})}
+        if let Some(grant)=reserve(&p,&mut s){return claim(&p,&mut s,grant,unsafe{&mut *out})}
         let left=deadline.saturating_duration_since(Instant::now());
         if FIXED32_FAIL_FAST.load(Ordering::Acquire)||left.is_zero(){s.saturated+=1;return 0}
         let Ok((next,_))=p.ready.wait_timeout(s,left)else{return 0};s=next;
@@ -372,6 +383,12 @@ pub fn start_reaper()->std::io::Result<()>{
         publish_capacity(&p,&mut s);
     }}
 }
+#[no_mangle] pub extern "C" fn pr_pg_reject_fast_reuse(id:usize){
+    if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){
+        s.reused-=1;s.total-=1;s.discarded+=1;
+        publish_capacity(&p,&mut s);
+    }}
+}
 pub fn shutdown(){
     eprintln!("POSTGRES_COOPERATIVE_ACQUIRE attempts={} capacity_ticks={}",PG_COOP_ATTEMPTS.load(Ordering::Relaxed),PG_COOP_SATURATED.load(Ordering::Relaxed));
     STOP.store(true,Ordering::Release);
@@ -398,7 +415,7 @@ mod capacity_tests{
     #[test]
     fn armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact(){
         let p=Pool{max:2,ttl:Duration::from_secs(1),keepalive:None,state:Mutex::new(State::default()),
-            ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:false,fifo_enabled:true};
+            ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:false,fifo_enabled:true,fast_checkout:false,pool_demand:false};
         let mut s=p.state.lock().unwrap();
         s.total=2;
         let (a,fd_a)=enqueue(&p,&mut s).unwrap();
@@ -425,7 +442,7 @@ mod capacity_tests{
         cancel(&p,&mut s,d);assert!(readable(fd_e));
         let i=s.waiters.iter().position(|w|w.ticket==e).unwrap();
         let w=s.waiters.remove(i).unwrap();let mut out=0;
-        assert_eq!(claim(&mut s,w.grant.unwrap(),&mut out),2);assert_eq!(out,123);
+        assert_eq!(claim(&p,&mut s,w.grant.unwrap(),&mut out),2);assert_eq!(out,123);
         assert_eq!(s.active.remove(&123),Some(false));assert!(s.waiters.is_empty());
         assert_eq!(s.total,2);
     }
