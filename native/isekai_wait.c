@@ -1,5 +1,6 @@
 #include <php.h>
 #include "Zend/zend_interfaces.h"
+#include "Zend/zend_observer.h"
 #include "isekai_wait.h"
 #include <fcntl.h>
 #include <poll.h>
@@ -20,6 +21,8 @@ static _Thread_local const void *direct_context;
 static _Thread_local uint64_t direct_wait_ns;
 static _Thread_local uint64_t grace_attempts,grace_ready,grace_ns;
 static _Thread_local int grace_owner_idle;
+static _Thread_local uint64_t zend_suspend_count;
+uint64_t pr_isekai_zend_suspend_count(void){return zend_suspend_count;}
 void pr_isekai_grace_owner_idle(int idle){grace_owner_idle=idle!=0;}
 void pr_isekai_grace_stats(uint64_t *attempts,uint64_t *ready,uint64_t *elapsed){
     *attempts=grace_attempts;*ready=grace_ready;*elapsed=grace_ns;
@@ -133,6 +136,25 @@ int pr_isekai_wait_fd(int fd,uint64_t timeout_ms,int interest){
     pending_fd=fd;pending_ms=timeout_ms;pending_interest=interest;
     zval delay,resumed;
     ZVAL_LONG(&delay,1);ZVAL_UNDEF(&resumed);
+#if defined(ZTS) && PHP_VERSION_ID >= 80513
+    static _Thread_local int native_suspend=-1;
+    if(native_suspend<0){
+        const char *ci=getenv("GITHUB_ACTIONS"),*mode=getenv("TENSEKAI_CI_ZEND_FIBER_SUSPEND");
+        native_suspend=ci&&!strcmp(ci,"true")&&mode&&!strcmp(mode,"1");
+    }
+    /* pr_isekai_wait_active already rejects blocked switches, active
+     * exceptions and unowned Fibers. Keep the method path for observers,
+     * internal call interception and Fibers outside the stock VM context. */
+    if(native_suspend&&!ZEND_OBSERVER_ENABLED&&!zend_execute_internal&&
+            EG(current_execute_data)&&EG(current_fiber_context)==&owner->context&&
+            owner->caller&&owner->stack_bottom&&!(owner->flags&ZEND_FIBER_FLAG_DESTROYED)&&
+            owner->context.status==ZEND_FIBER_STATUS_RUNNING){
+        zend_suspend_count++;
+        /* Zend maintains the executor and GC frame chain and delegates the
+         * resume value, exception or bailout through its normal transfer. */
+        zend_fiber_suspend(owner,&delay,&resumed);
+    }else
+#endif
     zend_call_method_with_1_params(NULL,zend_ce_fiber,NULL,"suspend",&resumed,&delay);
     /* If suspend failed before reaching the owner, retract the descriptor.
      * A real resume/cancellation always consumes it on the root stack. */

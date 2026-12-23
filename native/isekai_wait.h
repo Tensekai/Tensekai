@@ -6,6 +6,7 @@
 enum { PR_WAIT_READ=1, PR_WAIT_WRITE=2 };
 void pr_isekai_wait_scope(zend_fiber *owner);
 int pr_isekai_wait_active(void);
+uint64_t pr_isekai_zend_suspend_count(void);
 /* Direct owner mode: native waits remain cancellable without a Zend Fiber. */
 typedef int (*pr_wait_cancel_fn)(const void *);
 void pr_isekai_direct_begin(pr_wait_cancel_fn cancel,const void *context);

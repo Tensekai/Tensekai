@@ -55,6 +55,7 @@ extern "C" {
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn pr_isekai_grace_owner_idle(idle:i32);
     fn pr_isekai_grace_stats(attempts:*mut u64,ready:*mut u64,elapsed:*mut u64);
+    fn pr_isekai_zend_suspend_count()->u64;
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
 }
 // An owner-local, fixed-size performance hint. It contains no response,
@@ -415,6 +416,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     }
     assert_eq!(live_mask,0);assert!(slots.iter().all(Option::is_none));
     broker.shutdown();
+    let native_suspends=unsafe{pr_isekai_zend_suspend_count()};
+    if native_suspends>0{println!("TENSEKAI_PROBE_ZEND_SUSPEND owner={owner} waits={native_suspends}");}
     if reuse_headers{println!("TENSEKAI_PROBE_HEADER_ARENA owner={owner} requests={admitted}");}
     if fused_wait{println!("TENSEKAI_PROBE_FUSED_WAIT_HANDOFF owner={owner} waits={waits}");}
     let(mut attempts,mut hits,mut elapsed)=(0u64,0u64,0u64);

@@ -11,6 +11,8 @@ assert owners in (1,4,6,8)
 width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
 demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
 pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners in (4,6,8) and width==32 else max(width,8 if owners==1 else 32))
+native_suspend=os.environ.get('TENSEKAI_CI_ZEND_FIBER_SUSPEND')=='1'
+native_edges=native_suspend and owners==1 and width==2 and not demand and pool_limit>1
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -56,8 +58,8 @@ with tempfile.TemporaryDirectory() as tmp:
             while not pred(log.read_text()):
                 assert p.poll() is None and time.monotonic()<until,log.read_text()[-8000:]
                 time.sleep(.01)
-        def call(path):
-            c=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+        def call(path,timeout=10):
+            c=http.client.HTTPConnection('127.0.0.1',port,timeout=timeout)
             try:
                 c.request('GET',path);r=c.getresponse();data=json.loads(r.read())
                 assert r.status==200,(path,r.status,data)
@@ -161,6 +163,20 @@ with tempfile.TemporaryDirectory() as tmp:
             c.shutdown(socket.SHUT_RDWR);c.close()
             wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
             assert call('/db')[1]['marker'] is None
+            if native_edges:
+                after_nested=len(log.read_text())
+                assert call('/nested')[1]['nested']==1
+                nested_log=log.read_text()[after_nested:]
+                nested=re.search(r'PROBE_SCHEDULER_FIXTURE_NESTED\b(.*?)PROBE_SCHEDULER_FIXTURE_NESTED_FINISHED',nested_log,re.S)
+                assert nested and 'TENSEKAI_PROBE_SCHEDULER_WAIT' not in nested[1],nested_log
+                after_timeout=len(log.read_text())
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    start=time.monotonic()
+                    timed=pool.submit(call,'/native-timeout',45)
+                    dirty_wait('/native-timeout',after_timeout)
+                    assert timed.result()[1]['timed_out'] is True
+                    assert 28<=time.monotonic()-start<40
+                assert call('/db')[1]['marker'] is None
             print('PROBE_SCHEDULER_CANCELLATION_AND_REUSE',worlds,flush=True)
         finally:
             if p.poll() is None:p.send_signal(signal.SIGTERM)
@@ -178,6 +194,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sum(k for o,w,a,c,b,t,k,p in drains)>=1,drains
     stats=re.search((r'MYSQL_NATIVE_STATS' if driver=='mysql' else r'POSTGRES_LIBPQ_POOL_STATS')+r' created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
     assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
+    if native_suspend:
+        suspends=re.findall(r'TENSEKAI_PROBE_ZEND_SUSPEND owner=(\d+) waits=([1-9]\d*)',data)
+        assert {int(owner) for owner,_ in suspends}==set(range(owners)),suspends
+        if native_edges:assert int(stats[4])>=2,stats.groups()
     if os.environ.get('TENSEKAI_CI_ASYNC_SQL_RESET')=='1':
         marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
         async_reset=re.search(marker+r' submitted=(\d+) completed=(\d+)',data)
