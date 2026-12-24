@@ -1,0 +1,90 @@
+name: Isekai buffered streaming red-only retry
+on:
+  push:
+    branches: [ci/buffered-stream-fixture-retry-20261224]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  framework:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: stream
+          POSTGRES_PASSWORD: stream-ci-only
+          POSTGRES_DB: stream
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U stream" --health-interval=10s --health-timeout=5s --health-retries=10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            package: laravel/framework
+            version: 13.46.0
+            adapter: e7305c5959b5431c394ab453abf2c09451b23bc6
+          - framework: symfony
+            package: symfony/framework-bundle
+            version: 8.2.1
+            adapter: 76c92760c6ae3a3fa9dce372d7cfba217907ce88
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: official-adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: buffered-stream-runtime
+          path: runtime
+          run-id: 51575247349
+          github-token: ${{ github.token }}
+      - name: Install runtime dependencies and official Composer package
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+          ADAPTER_SHA: ${{ matrix.adapter }}
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "ec7c8275abacfd8523ae3a13897f656de0f19d5c"
+          test "$(git -C official-adapter rev-parse HEAD)" = "$ADAPTER_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          mkdir -p vendor-install results
+          python3 - <<'PY'
+          import json,os,pathlib
+          name='tensekai/adapter-'+os.environ['FRAMEWORK']
+          require={os.environ['PACKAGE']:os.environ['VERSION'],name:'dev-main'}
+          if os.environ['FRAMEWORK']=='symfony':
+              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'8.2.1','doctrine/dbal':'^4.3'})
+          data={'name':'tensekai/stream-gate','require':require,'config':{'platform':{'php':'8.5.13'},'allow-plugins':{'symfony/runtime':True}},
+                'repositories':[{'type':'path','url':str(pathlib.Path('official-adapter').resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]}
+          pathlib.Path('vendor-install/composer.json').write_text(json.dumps(data))
+          PY
+          runtime/php -n "$(command -v composer)" --working-dir=vendor-install install --no-dev --no-interaction --prefer-dist
+          cp vendor-install/composer.lock results/
+          printf '%s\n' "$ADAPTER_SHA" > results/adapter-sha.txt
+      - name: Stream, file, backpressure, disconnect, exact-once and K128
+        run: |
+          python3 -u tests/buffered_stream.py runtime/phrunner "${{ matrix.framework }}" "$PWD/vendor-install/vendor" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buffered-stream-${{ matrix.framework }}
+          path: |
+            results/*.log
+            results/*.txt
+            results/composer.lock
+            results/fixture/*.json

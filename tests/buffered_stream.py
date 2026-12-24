@@ -83,6 +83,13 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_CI_BUFFERED_STREAM='1',
          PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=5432 dbname=stream sslmode=disable client_encoding=UTF8 connect_timeout=3 user=stream password=stream-ci-only',
          TENSEI_STREAM_EVENTS=str(events),TENSEI_STREAM_FILE=str(file))
 env.pop('TENSEKAI_PROBE_HISTORIC_SCHEDULER',None)
+# Materialize Laravel's generated manifests before the filesystem observer starts.
+# Otherwise the first boot creates packages.php/services.php and invalidates
+# the fixture generation before its first request is admitted.
+if framework=='laravel':
+    preboot=r'require getenv("TENSEI_APP")."/vendor/autoload.php"; $app=require getenv("TENSEI_APP")."/bootstrap/app.php"; $app->instance("request",\Illuminate\Http\Request::create("/")); $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();'
+    subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=app,env=env,check=True)
+    assert (app/'bootstrap/cache/packages.php').is_file() and (app/'bootstrap/cache/services.php').is_file()
 log=out/'server.log'
 with log.open('w') as stream:
     process=subprocess.Popen([str(binary),'--config',str(config)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
