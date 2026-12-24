@@ -5,6 +5,8 @@ Real HTTP handoff through the existing PHP-free supervisor. No fake readiness,
 no in-place code edits in the active release and no listener restart.
 """
 import http.client
+import concurrent.futures
+from collections import Counter
 import json
 import os
 import pathlib
@@ -22,6 +24,10 @@ import time
 assert os.geteuid() == 0
 runtime, master = map(lambda p: pathlib.Path(p).resolve(strict=True), sys.argv[1:3])
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+owner_mode=os.getenv("TENSEKAI_TEST_PROTECTED_OWNERS","1")
+owners=4 if owner_mode=="auto" else int(owner_mode)
+assert owners in (1,4,6,8)
+owner_setting="" if owner_mode=="auto" else f"php_threads={owners}\nmax_inflight=128\n"
 uid = gid = 23367
 classic_uid = classic_gid = 23368
 parent = pathlib.Path("/sys/fs/cgroup") / f"tensekai-probe-deploy-{os.getpid()}"
@@ -101,7 +107,7 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
         shutil.copytree(app,source)
         seal(source,uid,gid)
         cfg = base / "seed.toml"
-        cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=128\nhosts=["a.test"]\n'
+        cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\n{owner_setting}hosts=["a.test"]\n'
                        f'[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
         os.chown(cfg,0,gid);cfg.chmod(0o640)
         marker = base / "deploy.marker"
@@ -139,7 +145,7 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
                 b=r.read()
                 assert r.status==200,(r.status,b)
                 if host=="a.test" and path!="/asset.json":
-                    assert r.getheader("x-tensei-owner")=="0",r.getheaders()
+                    assert int(r.getheader("x-tensei-owner")) in range(owners),r.getheaders()
                 if host=="b.test":
                     assert r.getheader("x-tensei-owner") is None
                 return json.loads(b)
@@ -175,9 +181,18 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
                 old=get();classic_before=get(host="b.test")
                 assert old["version"]==old["late"]==old["path"]=="one"
                 assert get("/asset.json")=={"asset":"one"}
-                assert "TENSEKAI_PROBE_DEPLOY_BOOTSTRAP_READY owners=1 contexts=1" in log.read_text()
+                assert f"TENSEKAI_PROBE_DEPLOY_BOOTSTRAP_READY owners={owners} contexts={owners}" in log.read_text()
+                def cover_epoch():
+                    counts=Counter()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=owners*4) as pool:
+                        for _ in range(64):
+                            for response in pool.map(lambda _:get(),range(owners*32)):
+                                assert response["counter"]==1
+                                counts[response["boot"]]+=1
+                            if len(counts)==owners and min(counts.values())>=128:return
+                    raise AssertionError(counts)
                 # Exercise the old generation at the real K128 boundary.
-                for _ in range(130): assert get()["counter"]==1
+                cover_epoch()
                 t=threading.Thread(target=slow)
                 t.start()
                 wait_for(lambda:(signals/"started").exists())
@@ -221,7 +236,7 @@ function tensei_http_dispatch(string $method, string $uri, string $body, array $
                 wait_for(lambda:activations()==4)
                 reset_generation=get()
                 assert reset_generation["version"]=="two" and reset_generation["pid"]!=recovered["pid"]
-                for _ in range(130):assert get()["counter"]==1
+                cover_epoch()
                 assert get(host="b.test")==classic_before
                 assert "TENSEKAI_DEPLOY_DRAIN_TIMEOUT" not in log.read_text()
                 assert "TENSEKAI_DEPLOY_DRAIN_FAILED" not in log.read_text()

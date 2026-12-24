@@ -15,9 +15,9 @@ pub fn validate(config:&Path,worker:&toml::Value,probe_owner:bool)->io::Result<(
         // The linked original owner currently seals one world per thread;
         // do not claim Fixed32 prewarming or silently route to the old owner.
         let server=worker.get("server").and_then(toml::Value::as_table).ok_or_else(||invalid("missing probe server"))?;
-        if php.contains_key("isekai")||server.get("php_threads").and_then(toml::Value::as_integer).is_none_or(|n|!(1..=4).contains(&n))||
-            server.get("max_inflight").and_then(toml::Value::as_integer)!=Some(128){
-            return Err(invalid("probe release requires 1..4 owners, 128 admission slots and no legacy ISEKAI settings"))
+        if php.contains_key("isekai")||server.get("php_threads").is_some_and(|v|v.as_integer().is_none_or(|n|!(1..=8).contains(&n)))||
+            server.get("max_inflight").is_some_and(|v|v.as_integer()!=Some(128)){
+            return Err(invalid("probe release requires automatic or 1..8 owners, 128 admission slots and no legacy ISEKAI settings"))
         }
     }else{
         let settings=php.get("isekai").and_then(toml::Value::as_table).ok_or_else(||invalid("K128 release requires explicit prewarm"))?;

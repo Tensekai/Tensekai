@@ -1,0 +1,269 @@
+name: Isekai combined reactor and two-thread-per-CPU qualification
+on:
+  push:
+    branches: ['integration/isekai-combined-sizing-20261223']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          bash scripts/probe-product-pgo.sh
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::cooperative_frame_waits_only_for_missing_bytes
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner local_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner probe_wake::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner pressure_tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner thread_defaults
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  scheduler:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [mysql, pgsql]
+        backend: [wide]
+        historic: ["1"]
+        owners: [4]
+        include:
+          - driver: pgsql
+            backend: wide
+            historic: "1"
+            owners: 8
+          - driver: mysql
+            backend: wide
+            historic: "1"
+            owners: 6
+          - driver: pgsql
+            backend: wide
+            historic: "1"
+            owners: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact optimized binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+          runtime/php -n -l tests/probe_scheduler_fixture.php
+          python3 -m py_compile tests/probe_scheduler.py
+      - name: Seed independent durable database
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Native waits, dirty session isolation, K128 and disconnect discard
+        if: matrix.owners == 4
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: local
+          TENSEKAI_CI_READY_GRACE_US: "75"
+        run: |
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" == demand ]]; then export TENSEKAI_CI_DEMAND_IO_US=250; fi
+          if [[ "${{ matrix.backend }}" == preborn || "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          if [[ "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_TEST_WORLD_WIDTH=32; fi
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
+      - name: Four independent owners and sixteen verified Fiber worlds
+        if: matrix.backend == 'combined' || matrix.backend == 'preborn'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: local
+          TENSEKAI_CI_READY_GRACE_US: "75"
+        run: |
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          if [[ "${{ matrix.backend }}" == preborn ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
+      - name: Independent owners with 32 configured and K128-qualified worlds each
+        if: matrix.backend == 'wide'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+          TENSEKAI_CI_READY_GRACE_US: "0"
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+          TENSEKAI_CI_TEST_WORLD_WIDTH: "32"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi-by-32 "${{ matrix.driver }}" "${{ matrix.owners }}"
+      - name: Saturate a single connection with two independent Fiber worlds (reactor and pressure)
+        if: matrix.driver == 'pgsql' && matrix.owners == 4
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+          TENSEKAI_CI_READY_GRACE_US: "25"
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_TEST_SMALL_POOL: "1"
+          TENSEKAI_CI_REACTOR_PRESSURE: "1"
+          TENSEKAI_CI_READY_GRACE_ADAPTIVE: "1"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-single-connection "${{ matrix.driver }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-scheduler-${{ matrix.driver }}-${{ matrix.backend }}-${{ matrix.historic }}-${{ matrix.owners }}
+          path: results
+
+  sql:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        latency_us: [0, 5000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Build the drained HTTP load client
+        run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Verify exact runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          python3 -m py_compile benchmarks/probe-framework-sql.py
+          bash -n scripts/probe-framework-sql-fixture.sh
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
+      - name: Seed durable SQL server and identical real framework fixture
+        env:
+          SQL_PG_MAX_CONNECTIONS: "300"
+        run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
+      - name: Prepare pinned competitor
+        run: |
+          set -euo pipefail
+          sed -i 's|^FROM dunglas/frankenphp:1.14-php8.5-trixie$|FROM dunglas/frankenphp:1.14-php8.5-trixie@sha256:94e4b93b374810913d093166f516a04622bb93129808e6fa7ebbe1f20a2e6a7b|' benchmark-preflight/docker/franken.Dockerfile
+          bash scripts/build-competitive-images.sh franken fpm
+          docker image inspect saker-competitive-fpm --format '{{.Id}} {{json .RepoDigests}}' > results/fpm-image.txt
+          docker image inspect saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' > results/franken-image.txt
+          docker run --rm --entrypoint php saker-competitive-franken -m > results/franken-modules.txt
+          docker run --rm --entrypoint frankenphp saker-competitive-franken version | tee results/franken-version.txt
+          docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
+          curl --proto '=https' -fsSL --retry 3 https://github.com/cairophp/cairo/releases/download/v0.16.1/cairo-php8.5-linux-amd64 -o "$RUNNER_TEMP/cairo"
+          echo "cb60549005fbb5d329b3357c217d48772352d86fc40ee5b262012a218c87a269  $RUNNER_TEMP/cairo" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/cairo"
+          "$RUNNER_TEMP/cairo" version | tee results/cairo-version.txt
+          "$RUNNER_TEMP/cairo" php -m > results/cairo-modules.txt
+      - name: Inject measured DB response-path delay only
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Matched serial, 4-world and configured 32-world framework SQL
+        env:
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_DEMAND_SWEEP: "1"
+          SQL_WIDE_SWEEP: "1"
+          SQL_POOL_LIMIT: ${{ matrix.driver == 'postgres' && matrix.latency_us == 5000 && '256' || '64' }}
+          SQL_PG_RESET_WORKERS: ${{ matrix.driver == 'postgres' && matrix.latency_us == 5000 && '16' || '4' }}
+          SQL_WORKER_SWEEP: "1"
+          SQL_REACTOR_SWEEP: "1"
+          SQL_COMBINED_REACTOR_SWEEP: "1"
+          SQL_EPOCH_WARMUP: "0"
+        run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
+      - name: Restore loopback and record delayed packet counts
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sql-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          path: results
+      - name: Cleanup disposable containers
+        if: always()
+        run: docker rm -f saker-fixture-db tensekai-sql-reference || true
+
+  packaged-default:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        owners: ["1", "auto", "6", "8"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Package the exact new main-derived PGO executable
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          TENSEKAI_CORE_ARTIFACT="$PWD/runtime" bash scripts/build.sh
+          cmp runtime/phrunner dist/phrunner-linux-x86_64/phrunner
+          test ! -e dist/phrunner-linux-x86_64/tensei-http-probe
+      - name: Verify default protected generation and unchanged Classic
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          release="$PWD/dist/phrunner-linux-x86_64"
+          sudo env TENSEKAI_TEST_PROTECTED_OWNERS="${{ matrix.owners }}" timeout 600s python3 -u tests/probe_owner_hot_deploy.py "$release/phrunner" "$release/phrunner-master" | tee results/hot-deploy.log
+          python3 tests/classic_native_response.py "$release/phrunner" results/classic.log
+          python3 tests/classic_deploy_cache.py "$release/phrunner" results/classic-cache
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaged-main-default-${{ matrix.owners }}
+          path: results

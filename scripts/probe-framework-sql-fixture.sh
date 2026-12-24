@@ -38,6 +38,69 @@ if [[ "$framework" == laravel ]]; then
  sed -i "s/'max_requests' => 500/'max_requests' => 0/" "$RUNNER_TEMP/framework-app/config/cairo.php"
  grep -q "'max_requests' => 0" "$RUNNER_TEMP/framework-app/config/cairo.php"
 fi
+# Explicitly separate PHP-only requests, connection checkout (no application
+# SQL), a minimal SELECT, framework hydration and matching native PDO reads.
+# These additions are made to the shared exported fixture; every arm executes
+# identical PHP, and the source application is never changed outside CI.
+python3 - "$framework" "$RUNNER_TEMP/framework-app" <<'PYROUTES'
+from pathlib import Path
+import sys
+framework,root=sys.argv[1:]
+if framework=='laravel':
+    path=Path(root)/'routes/database.php'
+    s=path.read_text()
+    needle="Route::get('/db/connect', static function () {"
+    assert s.count(needle)==1
+    s=s.replace(needle,r"""Route::get('/db/get-pdo', static function () {
+    $connection=DB::connection();
+    $connection->reconnectIfMissingConnection();
+    $pdo=$connection->getPdo();
+    if (!$pdo instanceof \PDO) throw new \RuntimeException('Missing native PDO');
+    return response()->json(['ok'=>true]);
+});
+
+"""+needle)
+    path.write_text(s)
+else:
+    path=Path(root)/'Kernel.php'
+    s=path.read_text()
+    routes="foreach (['connect','user','search','crud'] as $operation)"
+    assert s.count(routes)==1
+    s=s.replace(routes,"foreach (['get-pdo','connect','user','user-raw','search','search-raw','crud'] as $operation)")
+    needle="                case 'connect':"
+    assert s.count(needle)==1
+    s=s.replace(needle,r"""                case 'get-pdo':
+                    if (!$db->getNativeConnection() instanceof \PDO) throw new \RuntimeException('Missing native PDO');
+                    return ['ok'=>true];
+                case 'user-raw':
+                case 'search-raw':
+                    $pdo=$db->getNativeConnection();
+                    if (!$pdo instanceof \PDO) throw new \RuntimeException('Missing native PDO');
+                    $search=$operation==='search-raw';
+                    $stmt=$pdo->prepare($search
+                        ? 'SELECT p.id,p.title,a.name AS author FROM phrunner_bench_posts p JOIN phrunner_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25'
+                        : 'SELECT id,name FROM phrunner_bench_authors WHERE id=?');
+                    if (!$stmt) throw new \RuntimeException('PDO prepare failed');
+                    try {
+                        $stmt->bindValue(1,$search?100:42,\PDO::PARAM_INT);
+                        $stmt->execute();
+                        if ($search) {
+                            $rows=$stmt->fetchAll(\PDO::FETCH_ASSOC);
+                            if (count($rows)!==25) throw new \RuntimeException('Unexpected raw search');
+                            return array_map(static fn($r)=>['id'=>(int)$r['id'],'title'=>$r['title'],'author'=>$r['author']],$rows);
+                        }
+                        $row=$stmt->fetch(\PDO::FETCH_ASSOC);
+                        if ($row===false || (int)$row['id']!==42 || $row['name']!=='Author 42') throw new \RuntimeException('Unexpected raw author');
+                        return ['id'=>(int)$row['id'],'name'=>$row['name']];
+                    } finally {$stmt->closeCursor();}
+"""+needle)
+    path.write_text(s)
+PYROUTES
+if [[ "$framework" == laravel ]]; then
+ "$php" -n -l "$RUNNER_TEMP/framework-app/routes/database.php"
+else
+ "$php" -n -l "$RUNNER_TEMP/framework-app/Kernel.php"
+fi
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
@@ -76,7 +139,7 @@ case "$driver" in
   export PHRUNNER_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
  ;;
  postgres)
-  docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c fsync=on -c synchronous_commit=on -c full_page_writes=on
+  docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on
   for i in {1..90}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
   docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc "SELECT version(); SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('full_page_writes')" | tee "$out/db-durability.tsv"
   grep -Fx on/on/on "$out/db-durability.tsv"

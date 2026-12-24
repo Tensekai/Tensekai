@@ -48,6 +48,10 @@ struct pm_scan_arg {
 #include "zend_exceptions.h"
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "Zend/zend_fibers.h"
+#include "Zend/zend_interfaces.h"
+#endif
 #include "TSRM.h"
 extern int saker_tsrm_probe_create(int);
 extern int saker_tsrm_probe_select(int);
@@ -109,9 +113,12 @@ typedef struct {
     zend_ini_entry precision_image;
     zend_mm_heap *heap;
     zval callable;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    zval standby_fiber;
+#endif
     int marker;
 } arena;
-#ifdef TENSEKAI_CORE_EPOCH
+#if defined(TENSEKAI_CORE_EPOCH) || defined(TENSEKAI_PRODUCT_PROBE)
 #define PROBE_WORLDS 32
 #else
 #define PROBE_WORLDS 4
@@ -804,6 +811,20 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
         ZVAL_STRING(&a->callable,function);
     }
     CHECK(!Z_ISUNDEF(a->callable)&&zend_is_callable(&a->callable,0,NULL),"bootstrap HTTP callback");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    ZVAL_UNDEF(&a->standby_fiber);
+    const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
+    if(preborn&&!strcmp(preborn,"1")){
+        CHECK(function&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
+        zval ignored;ZVAL_UNDEF(&ignored);
+        object_init_ex(&a->standby_fiber,zend_ce_fiber);
+        zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&a->callable);
+        CHECK(!EG(exception),"preborn constructor");
+        if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
+        zend_fiber *f=(zend_fiber *)Z_OBJ(a->standby_fiber);
+        CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(a->standby_fiber))==1,"preborn neutral Fiber");
+    }
+#endif
     seal(a,id);
     if(mm_census||mm_split){a->mm_touched=calloc(CAPACITY/4096,1);a->mm_sealed=calloc(CAPACITY/4096,1);CHECK(a->mm_touched&&a->mm_sealed,"allocator census buffer");CHECK(tensei_mm_seal_pages(a->heap,a->base,CAPACITY,a->mm_sealed),"Z1 seal classifier");size_t counts[4]={0};for(size_t i=0;i<a->baseline/4096;i++)++counts[a->mm_sealed[i]];fprintf(stderr,"TENSEI_Z1_SEAL unknown=%zu metadata=%zu free=%zu allocated=%zu\n",counts[0],counts[1],counts[2],counts[3]);}
     if(prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){
@@ -852,7 +873,19 @@ static void detail_step(unsigned i,uint64_t *t,size_t bytes){
     if(!epoch_detail||!restore_sample)return;
     uint64_t now=ns();step_ns[i]+=now-*t;step_bytes[i]+=bytes;++step_calls[i];*t=now;
 }
+#ifdef TENSEKAI_PRODUCT_PROBE
+static _Thread_local uint64_t demand_restore_calls,demand_restore_wall,demand_restore_cpu;
+static _Thread_local int demand_restore_profile;
+static uint64_t restore_clock(clockid_t clock){
+    struct timespec ts;CHECK(!clock_gettime(clock,&ts),"restore phase clock");
+    return (uint64_t)ts.tv_sec*1000000000ull+ts.tv_nsec;
+}
+#endif
 static void restore_world(int id){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    uint64_t profile_wall=demand_restore_profile?restore_clock(CLOCK_MONOTONIC):0;
+    uint64_t profile_cpu=demand_restore_profile?restore_clock(CLOCK_THREAD_CPUTIME_ID):0;
+#endif
 #ifdef TENSEKAI_PRODUCT_PROBE
     require_no_native_leases();
 #endif
@@ -953,6 +986,13 @@ static void restore_world(int id){
         epoch_verify_ns+=ns()-t;++tracked_checks;
     }
     detail_step(9,&detail,0);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(demand_restore_profile){
+        ++demand_restore_calls;
+        demand_restore_cpu+=restore_clock(CLOCK_THREAD_CPUTIME_ID)-profile_cpu;
+        demand_restore_wall+=restore_clock(CLOCK_MONOTONIC)-profile_wall;
+    }
+#endif
 }
 static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     arena *a=&worlds[id];
@@ -987,6 +1027,12 @@ static void destroy_worlds_range(int width,int first){
 #endif
         tracked_release(a);
         prefix_unbind(a);
+#ifdef TENSEKAI_PRODUCT_PROBE
+        if(!Z_ISUNDEF(a->standby_fiber)){
+            CHECK(((zend_fiber *)Z_OBJ(a->standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"preborn shutdown boundary");
+            zval_ptr_dtor(&a->standby_fiber);ZVAL_UNDEF(&a->standby_fiber);
+        }
+#endif
         zval_ptr_dtor(&a->callable);
         php_request_shutdown(NULL);
         SG(server_context)=NULL;

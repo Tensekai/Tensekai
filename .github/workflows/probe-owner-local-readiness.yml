@@ -1,7 +1,7 @@
-name: Owner-local SQL readiness vs Tokio scheduler
+name: Real 32-world framework SQL and scheduler qualification
 on:
   push:
-    branches: ['integration/adaptive-sql-default-20261221']
+    branches: ['integration/combined-sql-pipeline-20261222', 'integration/isekai-demand-io-20261222', 'integration/isekai-demand-32-20261222']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,9 @@ jobs:
           bash -n scripts/probe-product-pgo.sh
           bash scripts/probe-product-pgo.sh
           PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::untouched_physical_lease_can_return_without_reset
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests::cooperative_frame_waits_only_for_missing_bytes
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner local_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -40,12 +43,12 @@ jobs:
   scheduler:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         driver: [mysql, pgsql]
-        backend: [tokio, local, adaptive]
+        backend: [combined, demand, preborn, wide]
         historic: ["0", "1"]
     steps:
       - uses: actions/checkout@v4
@@ -71,18 +74,50 @@ jobs:
         run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
       - name: Native waits, dirty session isolation, K128 and disconnect discard
         env:
-          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'adaptive' && 'local' || matrix.backend }}
+          TENSEKAI_PROBE_WAIT_BACKEND: local
         run: |
-          if [[ "${{ matrix.backend }}" == adaptive ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_UNUSED_MYSQL_RESET=1; fi
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          if [[ "${{ matrix.backend }}" == demand ]]; then export TENSEKAI_CI_DEMAND_IO_US=250; fi
+          if [[ "${{ matrix.backend }}" == preborn || "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
+          if [[ "${{ matrix.backend }}" == wide ]]; then export TENSEKAI_CI_TEST_WORLD_WIDTH=32; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
       - name: Four independent owners and sixteen verified Fiber worlds
+        if: matrix.backend == 'combined' || matrix.backend == 'preborn'
         env:
-          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'adaptive' && 'local' || matrix.backend }}
+          TENSEKAI_PROBE_WAIT_BACKEND: local
         run: |
-          if [[ "${{ matrix.backend }}" == adaptive ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_UNUSED_MYSQL_RESET=1; fi
+          if [[ "${{ matrix.backend }}" != local ]]; then export TENSEKAI_CI_ADAPTIVE_READY=1 TENSEKAI_CI_REUSE_FRAMES=1 TENSEKAI_CI_REUSE_FIBER_STACK=1 TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
           if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          if [[ "${{ matrix.backend }}" == preborn ]]; then export TENSEKAI_CI_PREBORN_FIBER=1; fi
           python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi "${{ matrix.driver }}" 4
+      - name: Four independent owners with 32 configured and K128-qualified worlds each
+        if: matrix.backend == 'wide'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: local
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+          TENSEKAI_CI_TEST_WORLD_WIDTH: "32"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-four-by-32 "${{ matrix.driver }}" 4
+      - name: Saturate a single connection with two independent Fiber worlds
+        if: matrix.backend == 'combined'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: local
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_TEST_SMALL_POOL: "1"
+        run: |
+          if [[ "${{ matrix.historic }}" == 1 ]]; then export TENSEKAI_PROBE_HISTORIC_SCHEDULER=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-single-connection "${{ matrix.driver }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -92,12 +127,13 @@ jobs:
   sql:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         framework: [laravel, symfony]
         driver: [mysql, postgres]
+        latency_us: [0, 1000, 5000]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,7 +157,7 @@ jobs:
           { uname -a; lscpu; free -m; } > results/runner.txt
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
-          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
       - name: Seed durable SQL server and identical real framework fixture
         run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
       - name: Prepare pinned competitor
@@ -139,12 +175,26 @@ jobs:
           chmod +x "$RUNNER_TEMP/cairo"
           "$RUNNER_TEMP/cairo" version | tee results/cairo-version.txt
           "$RUNNER_TEMP/cairo" php -m > results/cairo-modules.txt
-      - name: Matched serial and two readiness backends vs worker competitors
+      - name: Inject measured DB response-path delay only
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Matched serial, 4-world and configured 32-world framework SQL
+        env:
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_DEMAND_SWEEP: "1"
+          SQL_WIDE_SWEEP: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_EPOCH_WARMUP: "0"
         run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
+      - name: Restore loopback and record delayed packet counts
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sql-${{ matrix.framework }}-${{ matrix.driver }}
+          name: sql-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
           path: results
       - name: Cleanup disposable containers
         if: always()

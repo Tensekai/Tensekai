@@ -655,8 +655,8 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
                 let php=worker.get("php").and_then(toml::Value::as_table);
                 let server=worker.get("server").and_then(toml::Value::as_table);
                 if php.is_some_and(|p|p.get("persistent").and_then(toml::Value::as_bool)==Some(true)&&!p.contains_key("isekai"))
-                    && server.is_some_and(|s|s.get("php_threads").and_then(toml::Value::as_integer).is_some_and(|n|(1..=4).contains(&n))
-                        &&s.get("max_inflight").and_then(toml::Value::as_integer)==Some(128)){
+                    && server.is_some_and(|s|s.get("php_threads").is_none_or(|v|v.as_integer().is_some_and(|n|(1..=8).contains(&n)))
+                        &&s.get("max_inflight").is_none_or(|v|v.as_integer()==Some(128))){
                     d.probe_owner_qualification=true;
                 }
             }

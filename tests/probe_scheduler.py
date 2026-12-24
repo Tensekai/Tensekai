@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """One real HTTP/Zend owner, concurrent native SQL readiness, K128 and cancellation."""
-import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, time
+import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, threading, time
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
 driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')
 owners=int(sys.argv[4]) if len(sys.argv)>4 else 1
-assert owners in (1,4)
-width=2 if owners==1 else 4
-pool_limit=8 if owners==1 else 32
+assert owners in (1,4,6,8)
+width=int(os.environ.get("TENSEKAI_CI_TEST_WORLD_WIDTH", "2" if owners==1 else "4"))
+demand=os.environ.get("TENSEKAI_CI_DEMAND_IO_US") is not None
+pool_limit=1 if os.environ.get("TENSEKAI_CI_TEST_SMALL_POOL")=="1" else (64 if owners in (4,6,8) and width==32 else max(width,8 if owners==1 else 32))
 historic=os.environ.get("TENSEKAI_PROBE_HISTORIC_SCHEDULER")=="1"
 env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(width),
          TENSEKAI_PROBE_SCHEDULER_TRACE='1',PROBE_SCHEDULER_DB=driver,
@@ -19,7 +20,12 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(w
          PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
          )
 env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
-if owners==4:env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+if owners in (4,6,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
+# Exercise configured production-shaped width, without a conflicting env override.
+config_width=owners in (4,6,8) and width==32
+if config_width:
+    env.pop('TENSEKAI_PROBE_FIBER_SLOTS',None)
+    env['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2'
 engine='MYSQL' if driver=='mysql' else 'PG'
 prefix=f'PHRUNNER_{engine}_POOL_1_'
 env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
@@ -39,7 +45,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
     ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight={owners*32 if config_width else 128}\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+    if config_width:
+        with conf.open('a') as f:f.write('[php.isekai]\nprewarm=32\n')
     log=out/'server.log'
     with log.open('w') as stream:
         p=subprocess.Popen([str(binary),'--config',str(conf)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
@@ -62,11 +70,27 @@ with tempfile.TemporaryDirectory() as tmp:
                 return int(r.getheader('X-Tensei-World')),data
             finally:c.close()
         try:
-            wait(lambda s:'PHrunner listening on' in s,100)
+            wait(lambda s:'PHrunner listening on' in s,240 if config_width else 100)
+            prewarm=re.findall(r'TENSEKAI_PROBE_PREWARMED owner=(\d+) worlds=(\d+) preborn=(\d+)',log.read_text())
+            assert len(prewarm)==owners and {(int(o),int(w)) for o,w,_ in prewarm}=={(o,width) for o in range(owners)},prewarm
             def dirty_wait(path):
                 marker=f'PROBE_SCHEDULER_FIXTURE_DIRTY {path}'
                 wait(lambda s:marker in s and 'TENSEKAI_PROBE_SCHEDULER_WAIT' in s.rsplit(marker,1)[1])
-            if owners==1:
+            if demand:
+                assert owners==1 and width==2
+                for _ in range(140):assert call('/ready')[0]==0
+                assert log.read_text().count('TENSEKAI_PROBE_DIRECT owner=0 wait_ns=0')>=140
+                assert call('/slow')[1]['done']
+                assert call('/short')[1]['done']
+                # Unlearned SQL path: direct cancellation must still discard
+                # its lease and restore the world, without waiting 5 seconds.
+                conn=socket.create_connection(('127.0.0.1',port))
+                conn.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+                wait(lambda s:'PROBE_SCHEDULER_FIXTURE_DIRTY /cancel' in s)
+                time.sleep(.1);conn.shutdown(socket.SHUT_RDWR);conn.close()
+                start=time.monotonic();assert call('/db')[1]['marker'] is None
+                assert time.monotonic()-start<2
+            if owners==1 and width==2:
                 assert call('/db')[0]==0
                 # Synchronize on an actual native readiness ticket, not a sleep.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -89,19 +113,47 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 boots={}
                 worlds={(o,s):0 for o in range(owners) for s in range(width)}
-                with concurrent.futures.ThreadPoolExecutor(max_workers=48) as pool:
-                    for _ in range(120):
-                        for slot,data in pool.map(call,['/short']*48):
+                clients=owners*width if config_width else max(48,width*2)
+                if config_width and owners>=6:
+                    # Slot zero/low indices are intentionally preferred on the hot path.
+                    # A closed wave of 256 clients drains before the next wave and
+                    # under-exercises high slots with only 64 physical connections.
+                    # Keep a bounded backlog below the existing 512 admission limit.
+                    # This is a coverage workload, not a throughput benchmark.
+                    clients=owners*width+owners*width//2
+                    assert clients<2*owners*width
+                    barrier=threading.Barrier(clients,timeout=60)
+                    lock=threading.Lock()
+                    complete=threading.Event()
+                    def exercise(_):
+                        barrier.wait()
+                        for _ in range(256):
+                            if complete.is_set():break
+                            slot,data=call('/short')
                             key=(data['owner'],slot)
-                            assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
-                            worlds[key]+=1
-                        if min(worlds.values())>=128:break
+                            with lock:
+                                assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
+                                worlds[key]+=1
+                                if min(worlds.values())>=128:complete.set()
+                    print('PROBE_WIDE_COVERAGE_CONTINUOUS clients=',clients,flush=True)
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+                        list(pool.map(exercise,range(clients)))
+                else:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+                        for _ in range(384 if config_width else (240 if width==32 else 120)):
+                            for slot,data in pool.map(call,['/short']*clients):
+                                key=(data['owner'],slot)
+                                assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
+                                worlds[key]+=1
+                            if min(worlds.values())>=128:break
                 assert min(worlds.values())>=128 and len(set(boots.values()))==owners*width,worlds
                 elapsed=None
                 print('PROBE_MULTI_OWNER_WORLD_COUNTS',worlds,flush=True)
             # Disconnect with an outstanding actual SQL lease. Its driver
             # must unwind and discard the session; no reuse after cancellation.
+            before_cancel=log.read_text().count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')
             c=socket.create_connection(('127.0.0.1',port));c.sendall(b'GET /cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            wait(lambda s:s.count('PROBE_SCHEDULER_FIXTURE_DIRTY /cancel')>before_cancel)
             dirty_wait('/cancel')
             c.shutdown(socket.SHUT_RDWR);c.close()
             wait(lambda s:'TENSEKAI_PROBE_SCHEDULER_CANCELLED' in s,3)
@@ -123,4 +175,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sum(k for o,w,a,c,b,t,k,p in drains)>=1,drains
     stats=re.search((r'MYSQL_NATIVE_STATS' if driver=='mysql' else r'POSTGRES_LIBPQ_POOL_STATS')+r' created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+).*?drained=true',data)
     assert stats and int(stats[2])>0 and int(stats[4])>=1,data[-8000:]
-    (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))
+    if os.environ.get('TENSEKAI_CI_ASYNC_SQL_RESET')=='1':
+        marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
+        async_reset=re.search(marker+r' submitted=(\d+) completed=(\d+)',data)
+        assert async_reset and int(async_reset[1])>0 and async_reset[1]==async_reset[2],data[-8000:]
+    if os.environ.get('TENSEKAI_CI_REUSE_FRAMES')=='1':
+        frame_reuse=re.findall(r'TENSEKAI_PROBE_FRAME_REUSE owner=(\d+) slots=(\d+) requests=(\d+)',data)
+        assert len(frame_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in frame_reuse),frame_reuse
+    if os.environ.get('TENSEKAI_CI_REUSE_FIBER_STACK')=='1':
+        prewarm_stacks=re.findall(r'TENSEKAI_PROBE_STACK_PREWARMED owner=(\d+) slots=(\d+)',data)
+        assert len(prewarm_stacks)==owners and {(int(o),int(w)) for o,w in prewarm_stacks}=={(o,width) for o in range(owners)},prewarm_stacks
+        stack_reuse=re.findall(r'TENSEKAI_PROBE_STACK_REUSE owner=(\d+) slots=(\d+) hits=(\d+)',data)
+        assert len(stack_reuse)==owners and all(int(n)>0 and int(w)==width for _,w,n in stack_reuse),stack_reuse
+    if os.environ.get('TENSEKAI_CI_TEST_SMALL_POOL')=='1':
+        if driver=='mysql':
+            acq=re.search(r'MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted=(\d+) finished=(\d+) active=(\d+) drained=true',data)
+            assert acq and int(acq[1])>0 and acq[1]==acq[2] and int(acq[3])==0,data[-8000:]
+        else:
+            acq=re.search(r'POSTGRES_COOPERATIVE_ACQUIRE attempts=(\d+) capacity_ticks=(\d+)',data)
+            assert acq and int(acq[2])>0,data[-8000:]
+    (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'configured_width':config_width,'prewarm':prewarm,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))

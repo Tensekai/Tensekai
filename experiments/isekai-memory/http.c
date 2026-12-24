@@ -6,6 +6,9 @@
 #include <limits.h>
 #include <openssl/sha.h>
 #include <sys/stat.h>
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "../../native/isekai_wait.h"
+#endif
 typedef struct {const unsigned char *ptr;size_t len;} span;
 typedef struct {span name,value;} http_header;
 typedef struct {
@@ -205,6 +208,11 @@ void tensei_global_end(void){
 }
 int tensei_owner_init(uint32_t owner){
     owner_rank=owner;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *restore_profile=getenv("SAKER_ISEKAI_PHASE_PROFILE");
+    demand_restore_profile=restore_profile&&!strcmp(restore_profile,"1");
+    demand_restore_calls=demand_restore_wall=demand_restore_cpu=0;
+#endif
     f0_profile=getenv("TENSEI_F0")&&!strcmp(getenv("TENSEI_F0"),"1");
     phase_enabled=!(getenv("TENSEI_PHASE_TELEMETRY")&&!strcmp(getenv("TENSEI_PHASE_TELEMETRY"),"0"));
     sample_seed=mix64(UINT64_C(0x20261215)^owner);
@@ -368,17 +376,22 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
     zend_first_try{
-        ok=call_user_function(EG(function_table),NULL,callable,&retval,params_n,params)==SUCCESS&&!EG(exception)&&Z_TYPE(retval)==IS_ARRAY;
+        ok=call_user_function(EG(function_table),NULL,callable,&retval,params_n,params)==SUCCESS&&!EG(exception);
     }zend_catch{ok=0;}zend_end_try();
     if(!ok&&EG(exception)){
         zend_object *ex=EG(exception);zval rv;
         zval *msg=zend_read_property(ex->ce,ex,"message",sizeof("message")-1,1,&rv);
         fprintf(stderr,"TENSEI_HTTP_EXCEPTION class=%s message=%s\n",ZSTR_VAL(ex->ce->name),msg&&Z_TYPE_P(msg)==IS_STRING?Z_STRVAL_P(msg):"unknown");
     }
-    CHECK(ok,"HTTP dispatch");
+    bool discard_reply=false;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    discard_reply=pr_isekai_direct_cancelled();
+#endif
+    CHECK(ok&&(discard_reply||Z_TYPE(retval)==IS_ARRAY),"HTTP dispatch");
     uint64_t marshal_start=ns();
     http_execute+=marshal_start-execute_start;
     if(trace)fprintf(stderr,"TENSEI_HTTP_DISPATCH_OK thread=%lu seq=%llu\n",(unsigned long)pthread_self(),(unsigned long long)http_requests);
+    if(!discard_reply){
     zval *status=zend_hash_index_find(Z_ARRVAL(retval),0),*h=zend_hash_index_find(Z_ARRVAL(retval),1),*b=zend_hash_index_find(Z_ARRVAL(retval),2);
     CHECK(status&&Z_TYPE_P(status)==IS_LONG&&Z_LVAL_P(status)>=100&&Z_LVAL_P(status)<=599&&h&&Z_TYPE_P(h)==IS_ARRAY&&b&&Z_TYPE_P(b)==IS_STRING,"response shape");
     CHECK(Z_STRLEN_P(b)<=out->body_cap,"response body bound");
@@ -412,7 +425,8 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
         p[0]=(unsigned char)(kl>>8);p[1]=(unsigned char)kl;p[2]=(unsigned char)(vl>>8);p[3]=(unsigned char)vl;
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
-    zval_ptr_dtor(&retval);
+    }
+    if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
     for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
 #ifdef TENSEKAI_PRODUCT_PROBE
     if(server_vars)CHECK(buffered_quiescent(),"buffered handler retained unsupported request state");
@@ -488,6 +502,9 @@ void tensei_log_rust_window(uint32_t owner,uint32_t window,const uint64_t *m){
         (unsigned long long)m[3],(unsigned long long)m[4],(unsigned long long)m[5]);
 }
 void tensei_owner_end(void){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(demand_restore_profile)fprintf(stderr,"TENSEKAI_PROBE_RESTORE_PHASE owner=%u calls=%llu wall_ns=%llu cpu_ns=%llu\n",owner_rank,(unsigned long long)demand_restore_calls,(unsigned long long)demand_restore_wall,(unsigned long long)demand_restore_cpu);
+#endif
     if(phases){
         for(unsigned w=0;w<64;w++)for(unsigned ph=0;ph<epoch_k;ph++){
             phase_metrics *m=&phases[w*epoch_k+ph];if(!m->jobs)continue;
