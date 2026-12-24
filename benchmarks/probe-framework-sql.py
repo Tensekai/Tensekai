@@ -274,7 +274,11 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
             # Only neutral bootstrap metadata may be created before observer admission.
             pre=dict(e)
             if wide_sweep:e['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2' if worker_sweep else '1'
-            if profile:e.update(SAKER_ISEKAI_PHASE_PROFILE='1',TENSEI_DETAIL='1')
+            if profile:
+                e['SAKER_ISEKAI_PHASE_PROFILE']='1'
+                # The concurrent probe explicitly rejects serial epoch-detail mode.
+                # Its own scheduler phase counters remain enabled in profiling runs.
+                if not sched:e['TENSEI_DETAIL']='1'
             if sched:
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')

@@ -1,0 +1,121 @@
+name: Retry four zero-delay Isekai profiling cells
+on:
+  push:
+    branches: ['ci/fast-path-profile-retry-20261224']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        mode: [isekai]
+        latency_us: [0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && 'e4a86393743d429137b74c29a3e75198e2738ccc' || '29dd38428a7377249b65a2a0a4a3cbd50f88d9d3' }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51463646206
+          github-token: ${{ github.token }}
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51365627209
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        if: matrix.driver == 'none' && matrix.mode == 'isekai'
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 50703564905
+          github-token: ${{ github.token }}
+          path: historic
+      - name: Build the drained HTTP load client
+        run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Verify exact runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "27646452247c2ececb5d879483b8b1a9db57a1ea"
+          (cd baseline; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "26a1224fc69b169b521018775d9ee7e631d06504"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
+          if [[ -d historic ]]; then
+            (cd historic; sha256sum -c SHA256SUMS)
+            test "$(cat historic/core-sha.txt)" = "e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249"
+            chmod +x historic/phrunner historic/php
+          fi
+          baseline/php -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);' 
+          runtime/php -n -r 'if (!PHP_ZTS) exit(1);'
+          python3 -m py_compile benchmarks/probe-framework-sql.py
+          python3 benchmarks/test-probe-sql-arm-config.py
+          bash -n scripts/probe-framework-sql-fixture.sh
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp baseline/core-sha.txt results/baseline-sha.txt
+          cp baseline/SHA256SUMS results/baseline-SHA256SUMS
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
+      - name: Seed durable SQL server and identical real framework fixture
+        env:
+          SQL_PG_MAX_CONNECTIONS: "300"
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
+      - name: Prepare pinned competitor
+        run: |
+          set -euo pipefail
+          sed -i 's|^FROM dunglas/frankenphp:1.14-php8.5-trixie$|FROM dunglas/frankenphp:1.14-php8.5-trixie@sha256:94e4b93b374810913d093166f516a04622bb93129808e6fa7ebbe1f20a2e6a7b|' benchmark-preflight/docker/franken.Dockerfile
+          bash scripts/build-competitive-images.sh franken fpm
+          docker image inspect saker-competitive-fpm --format '{{.Id}} {{json .RepoDigests}}' > results/fpm-image.txt
+          docker image inspect saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' > results/franken-image.txt
+          docker run --rm --entrypoint php saker-competitive-franken -m > results/franken-modules.txt
+          docker run --rm --entrypoint frankenphp saker-competitive-franken version | tee results/franken-version.txt
+          docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
+      - name: Inject measured DB response-path delay only
+        if: matrix.driver != 'none'
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Matched release, baseline and competitors (four workers, C64)
+        env:
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
+        run: |
+          if [[ -d historic ]]; then export SQL_HISTORIC_RUNTIME="$PWD/historic"; fi
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - name: Restore loopback and record delayed packet counts
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-${{ matrix.mode }}-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          path: results
+      - name: Cleanup disposable containers
+        if: always()
+        run: docker rm -f saker-fixture-db tensekai-sql-reference || true
