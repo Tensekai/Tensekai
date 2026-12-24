@@ -1022,6 +1022,9 @@ typedef enum {
     PR_PHASE_OBJECT_CHECK, PR_PHASE_STATIC_CHECK, PR_PHASE_FUNCTION_CHECK,
     PR_PHASE_OBJECT_APPLY, PR_PHASE_STATIC_APPLY, PR_PHASE_FUNCTION_APPLY,
     PR_PHASE_SURVIVORS, PR_PHASE_WEAKMAP, PR_PHASE_FINALIZE, PR_PHASE_ROOT, PR_PHASE_EPOCH,
+    PR_PHASE_PREPARE_SESSION, PR_PHASE_PREPARE_SAPI, PR_PHASE_PREPARE_ENV,
+    PR_PHASE_SHUTDOWN_CALLBACKS, PR_PHASE_SESSION_FINISH, PR_PHASE_OUTPUT_FINISH,
+    PR_PHASE_REQUEST_RELEASE, PR_PHASE_RESOURCE_CHECK, PR_PHASE_SAPI_DEACTIVATE, PR_PHASE_SESSION_RESTORE,
     PR_PHASE_COUNT
 } pr_phase;
 static __thread int pr_phase_enabled;
@@ -1057,7 +1060,9 @@ static void pr_phase_dump(void){
     static const char *const names[PR_PHASE_COUNT]={
         "select","bootstrap","prepare","dispatch","cleanup","runtime","globals","restore",
         "object_check","static_check","function_check","object_apply","static_apply",
-        "function_apply","survivors","weakmap_recheck","finalize","root","zend_epoch_restore"
+        "function_apply","survivors","weakmap_recheck","finalize","root","zend_epoch_restore",
+        "prepare_session","prepare_sapi","prepare_environment","shutdown_callbacks","session_finish",
+        "output_finish","request_release","resource_check","sapi_deactivate","session_ini_restore"
     };
     if(!pr_phase_enabled)return;
     for(unsigned i=0;i<PR_PHASE_COUNT;i++)
@@ -3391,7 +3396,11 @@ static int pr_native_http_prepare(const pr_request *req,pr_context *context,zend
         // Native session upload-progress callbacks are not supported here.
         // Disable them while SAPI parses input, then restore the setting.
         *stage="session-init/shutdown-clone";
-        if(!pr_session_begin()||!pr_http_clone_shutdown())return 0;
+        pr_phase_stamp phase=pr_phase_begin();
+        int ready=pr_session_begin()&&pr_http_clone_shutdown();
+        pr_phase_end(PR_PHASE_PREPARE_SESSION,phase);
+        if(!ready)return 0;
+        phase=pr_phase_begin();
         EG(exit_status)=0;
         EG(error_reporting)=persistent_error_reporting;
         pr_http_clear_last_error();
@@ -3421,13 +3430,16 @@ static int pr_native_http_prepare(const pr_request *req,pr_context *context,zend
         }else if(PG(output_buffering)){
             php_output_start_user(NULL,PG(output_buffering)>1?PG(output_buffering):0,PHP_OUTPUT_HANDLER_STDFLAGS);
         }else if(PG(implicit_flush))php_output_set_implicit_flush(1);
+        pr_phase_end(PR_PHASE_PREPARE_SAPI,phase);
         *stage="http-environment";
+        phase=pr_phase_begin();
         php_hash_environment();
         PS(rfc1867_enabled)=upload_progress;
         // Cached opcodes may fetch an auto-global without compiling again.
         zend_is_auto_global_str("_SERVER",sizeof("_SERVER")-1);
         zend_is_auto_global_str("_ENV",sizeof("_ENV")-1);
         zend_is_auto_global_str("_REQUEST",sizeof("_REQUEST")-1);
+        pr_phase_end(PR_PHASE_PREPARE_ENV,phase);
     return 1;
 }
 // Reuse checks after the HTTP/SAPI response has been finalized.
@@ -3446,31 +3458,48 @@ static void pr_native_http_restore_reuse(int good,volatile int *recycle){
 static int pr_native_http_cleanup(pr_response *res,zend_long resource_floor,volatile int *recycle,const char *volatile *stage,bool defer_restore){
     int good=1;
         *stage="shutdown-callbacks";
-        if(!pr_http_run_shutdown()){good=0;return 0;}
+    pr_phase_stamp phase=pr_phase_begin();
+    good=pr_http_run_shutdown();
+    pr_phase_end(PR_PHASE_SHUTDOWN_CALLBACKS,phase);
+    if(!good)return 0;
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
         *stage="session-finish";
-        if(pr_http_unsupported_state()||!pr_session_files_only()||!pr_session_finish()){good=0;return 0;}
+    phase=pr_phase_begin();
+    good=!pr_http_unsupported_state()&&pr_session_files_only()&&pr_session_finish();
+    pr_phase_end(PR_PHASE_SESSION_FINISH,phase);
+    if(!good)return 0;
         *stage="output-finish";
         // Buffered output only, no streaming claim.
+    phase=pr_phase_begin();
         php_output_end_all();
-        if(sapi_send_headers()==FAILURE||EG(exception)||res->failed||
-           BG(user_shutdown_function_names)||pr_http_unsupported_state()||pr_session_dirty()||!pr_session_files_only()||INI_INT("max_execution_time")!=persistent_timeout){good=0;return 0;}
+    good=sapi_send_headers()!=FAILURE&&!EG(exception)&&!res->failed&&
+         !BG(user_shutdown_function_names)&&!pr_http_unsupported_state()&&!pr_session_dirty()&&pr_session_files_only()&&INI_INT("max_execution_time")==persistent_timeout;
+    pr_phase_end(PR_PHASE_OUTPUT_FINISH,phase);
+    if(!good)return 0;
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
         *stage="request-cleanup";
+    phase=pr_phase_begin();
         pr_isekai_before_teardown();
         php_output_deactivate();
         pr_http_clear_globals();
-        if(EG(exception)||BG(user_shutdown_function_names)||pr_http_unsupported_state()||pr_session_dirty()||
-           !pr_http_release_default_context()){good=0;return 0;}
+    good=!EG(exception)&&!BG(user_shutdown_function_names)&&!pr_http_unsupported_state()&&!pr_session_dirty()&&pr_http_release_default_context();
+    pr_phase_end(PR_PHASE_REQUEST_RELEASE,phase);
+    if(!good)return 0;
+    phase=pr_phase_begin();
         int retained=pr_http_new_resources_retained(resource_floor);
-        if(retained==1){good=0;return 0;}
+    pr_phase_end(PR_PHASE_RESOURCE_CHECK,phase);
+    if(retained==1)return 0;
         if(retained==2){
             fprintf(stderr,"SAKER_NATIVE_RECYCLE stage=output-resource\n");*recycle=1;
         }
         *stage="sapi-deactivate";
+    phase=pr_phase_begin();
         pr_http_end_sapi();
+    pr_phase_end(PR_PHASE_SAPI_DEACTIVATE,phase);
         *stage="session-ini-restore";
+    phase=pr_phase_begin();
         good=pr_session_restore_ini()&&!EG(exception)&&!res->failed;
+    pr_phase_end(PR_PHASE_SESSION_RESTORE,phase);
         if(!defer_restore||!good||*recycle)pr_native_http_restore_reuse(good,recycle);
     return good;
 }
