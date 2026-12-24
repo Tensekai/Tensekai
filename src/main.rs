@@ -1,8 +1,11 @@
 mod shutdown;
 #[cfg(feature="probe-owner-integration")]
 mod probe_owner;
-#[cfg(feature="probe-owner-integration")]
+#[cfg(feature="experimental-fixed32")]
 mod probe_wake;
+#[cfg(feature="experimental-fixed32")]
+#[path="probe_local_wait.rs"]
+mod owner_wait;
 mod handoff;
 mod handoff_tls;
 mod tls_expiry;
@@ -117,6 +120,7 @@ extern "C" {
     fn pr_shutdown();
     fn pr_set_ini_locks(names:*const *const c_char,count:usize)->c_int;
     fn pr_pg_pool_init()->c_int;
+    fn pr_isekai_enable_production_reactor();
     fn pr_thread_init();
     fn pr_thread_shutdown();
     fn pr_execute(req: *const NativeRequest, res: *mut NativeResponse) -> c_int;
@@ -138,7 +142,7 @@ struct Job {
 }
 struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
 struct App {
-    #[cfg(feature="probe-owner-integration")]
+    #[cfg(feature="experimental-fixed32")]
     probe_wake:Option<Arc<probe_wake::WakeHub>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
@@ -800,7 +804,7 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
         return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
     }
-    #[cfg(feature="probe-owner-integration")]
+    #[cfg(feature="experimental-fixed32")]
     if let Some(w)=&app.probe_wake{w.notify();}
     match tokio::time::timeout(Duration::from_secs(60),rx).await{
         Ok(Ok(mut r))=>{
@@ -1540,6 +1544,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{phrunner::mysql_wire::enable_fixed32_fail_fast();}
     if php_enabled{phrunner::db_profiles::validate()?;}
+    if core_default{unsafe{pr_isekai_enable_production_reactor()};}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
     let threads=if php_enabled{threads}else{0};
     let ini_c=ini.as_ref().map(|p|p.to_str().ok_or("non-UTF8 ini path").map(c)).transpose()?;
@@ -1729,8 +1734,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("Fixed32 requires disabled PHP execution/input timers and either disabled OPcache or the explicit immutable Warm accelerator policy".into())
     }
     let (tx,rx)=crossbeam_channel::bounded::<Job>(http_admission_limit);
-    #[cfg(feature="probe-owner-integration")]
-    let probe_wake=if probe_owner&&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor"){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
+    #[cfg(feature="experimental-fixed32")]
+    let probe_wake=if core_default||(probe_owner&&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor")){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
     let admission=Arc::new(Semaphore::new(http_admission_limit));
     let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
@@ -1738,7 +1743,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let experimental_io=std::env::var("SAKER_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");
     let experimental_db=if experimental_io{let _entered=rt.enter();isekai_io::DbPools::from_env()?}else{None};
     for i in 0..threads{
-        #[cfg(feature="probe-owner-integration")]
+        #[cfg(feature="experimental-fixed32")]
         let owner_wake=probe_wake.clone();
         let rx=rx.clone();let runtime=rt.handle().clone();let persistent=persistent.clone();let experimental_db=experimental_db.clone();let deploy_gate=deploy_gate.clone();
         #[cfg(feature="experimental-fixed32")]
@@ -1751,7 +1756,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             }
             #[cfg(feature="experimental-fixed32")]
             if experimental_fixed32 {
-                fixed32::run(rx,fixed_ready_tx,persistent,i,fixed32_accelerator,isekai);
+                fixed32::run(rx,fixed_ready_tx,persistent,i,fixed32_accelerator,isekai,owner_wake);
                 return
             }
             unsafe{pr_thread_init()};
@@ -1783,7 +1788,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}
     let shutdown_log=logging.clone();
     let app=Arc::new(App{
-        #[cfg(feature="probe-owner-integration")]
+        #[cfg(feature="experimental-fixed32")]
         probe_wake,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_snapshot_bridge,
