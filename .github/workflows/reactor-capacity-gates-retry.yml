@@ -1,0 +1,228 @@
+name: Reactor capacity red-only gate retry
+on:
+  push:
+    branches: ['ci/reactor-capacity-gates-retry-20261224']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  ISEKAI_QUALIFY_K128: '1'
+jobs:
+  consolidated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [mysql, postgres, dual]
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: root-ci-password
+          MYSQL_DATABASE: isekai
+          MYSQL_USER: isekai
+          MYSQL_PASSWORD: isekai-ci-password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: isekai
+          POSTGRES_USER: isekai
+          POSTGRES_PASSWORD: isekai-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U isekai" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - uses: actions/download-artifact@v4
+        with:
+          name: consolidated-core
+          run-id: 51489897130
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify exact artifact
+        run: |
+          set -euo pipefail
+          test "$(cat runtime/core-sha.txt)" = "b7af87805d91c373e1c5861a6b6006261d1305c1"
+          (cd runtime; sha256sum -c SHA256SUMS)
+          chmod +x runtime/phrunner runtime/php
+          ldd runtime/phrunner | tee libraries.log
+          ! grep -q 'not found' libraries.log
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+      - name: Exercise actual core
+        env:
+          GATE: ${{ matrix.gate }}
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          PHP_INI_SCAN_DIR: ''
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          bin="$PWD/runtime/phrunner"
+          isekai_env=(TENSEKAI_CORE_PROFILE=isekai-v1)
+          if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
+            isekai_env=(TENSEKAI_TEST_CORE_DEFAULT=1)
+          fi
+          case "$GATE" in
+            isolation)
+              timeout 120s python3 experiments/isekai-tsrm/main-client.py "$bin" | tee results/main.log
+              grep -q SAKER_FIXED32_MAIN_GATE_OK results/main.log
+              for owners in 1 4; do
+                env "${isekai_env[@]}" timeout 120s python3 experiments/isekai-tsrm/accelerator-client.py "$bin" "$owners" tracing | tee "results/accelerator-$owners.log"
+                grep -q "ISEKAI_ACCELERATOR_GATE_OK owners=$owners jit=tracing" "results/accelerator-$owners.log"
+              done
+              ;;
+            mysql)
+              SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
+              grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/mysql.log
+              grep -q "ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled=1 fast_first=True" results/mysql.log
+              if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
+                ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
+                grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
+                env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_DEFAULT_GATE=1 ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-hot.log
+                grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-hot.log
+              fi
+              ;;
+            postgres|dual)
+              kind=pg
+              [[ "$GATE" != dual ]] || kind=dual
+              for owners in 1 4; do
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 120s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
+                grep -q "ISEKAI_SYNC_${kind^^}_GATE_OK owners=$owners jit=tracing" "results/$kind-$owners.log"
+              done
+              ;;
+            laravel|symfony)
+              case "$GATE" in
+                laravel) package=laravel/framework; version=13.46.0 ;;
+                symfony) package=symfony/framework-bundle; version=8.2.1 ;;
+              esac
+              mkdir -p "$RUNNER_TEMP/framework-vendor"
+              printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/framework-vendor/composer.json"
+              runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/framework-vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+              runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/framework-vendor" check-platform-reqs --no-dev
+              cp "$RUNNER_TEMP/framework-vendor/composer.lock" results/composer.lock
+              python3 "tests/${GATE}_native_lifecycle.py" --vendor "$RUNNER_TEMP/framework-vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output results/fixture
+              python3 benchmarks/competitive_suite.py "$GATE" "$RUNNER_TEMP/framework-suite.json"
+              SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/holdout --tracing | tee results/framework.log
+              grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=32" results/framework.log
+              if [[ "$ISEKAI_QUALIFY_K128" == 1 ]]; then
+                env -u SAKER_ISEKAI_ADAPTIVE ISEKAI_HOT_DEFAULT_GATE=1 "${isekai_env[@]}" timeout 500s python3 -u experiments/isekai-tsrm/framework-client.py "$bin" runtime/php "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-suite.json" "$GATE" results/hot-holdout --tracing | tee results/framework-hot.log
+                grep -q "ISEKAI_FRAMEWORK_GATE_OK $GATE fixed32 boots=1" results/framework-hot.log
+              fi
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: consolidated-${{ matrix.gate }}
+          path: results
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [mysql, postgres]
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: root-ci-password
+          MYSQL_DATABASE: isekai
+          MYSQL_USER: isekai
+          MYSQL_PASSWORD: isekai-ci-password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: isekai
+          POSTGRES_USER: isekai
+          POSTGRES_PASSWORD: isekai-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U isekai" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51489897159
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify exact artifact
+        run: |
+          set -euo pipefail
+          test "$(cat runtime/core-sha.txt)" = "b7af87805d91c373e1c5861a6b6006261d1305c1"
+          (cd runtime; sha256sum -c SHA256SUMS)
+          chmod +x runtime/phrunner runtime/php runtime/phrunner-master
+          install -m 0755 scripts/sakerserver runtime/tensekai
+          ldd runtime/phrunner | tee libraries.log
+          ! grep -q 'not found' libraries.log
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+      - name: Exercise actual core
+        env:
+          GATE: ${{ matrix.gate }}
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          PHP_INI_SCAN_DIR: ''
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          bin="$PWD/runtime/phrunner"
+          isekai_env=(TENSEKAI_TEST_CORE_DEFAULT=1)
+          case "$GATE" in
+            classic)
+              timeout 120s python3 tests/classic_pgo_gate.py "$bin" holdout results/classic.log
+              timeout 180s python3 tests/classic_native_response.py "$bin" results/response.log
+              timeout 180s python3 tests/classic_deploy_cache.py "$bin" results/cache
+              timeout 120s python3 tests/core_adapter_registration.py "$bin"
+              ;;
+            deploy)
+              sudo timeout 720s python3 -u tests/k128_hot_deploy.py "$bin" "$PWD/runtime/phrunner-master" | tee results/deploy.log
+              grep -q TENSEKAI_K128_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_SOURCE_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_NESTED_RESET_OK results/deploy.log
+              ;;
+            isolation)
+              timeout 120s python3 experiments/isekai-tsrm/main-client.py "$bin" | tee results/main.log
+              grep -q SAKER_FIXED32_MAIN_GATE_OK results/main.log
+              for owners in 1 4; do
+                env "${isekai_env[@]}" timeout 120s python3 experiments/isekai-tsrm/accelerator-client.py "$bin" "$owners" tracing | tee "results/accelerator-$owners.log"
+                grep -q "ISEKAI_ACCELERATOR_GATE_OK owners=$owners jit=tracing" "results/accelerator-$owners.log"
+              done
+              ;;
+            mysql)
+              SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
+              grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/mysql.log
+              grep -q "ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled=1 fast_first=True" results/mysql.log
+              ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
+              grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
+              ;;
+            postgres)
+              for owners in 1 4; do
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-pg-client.py "$bin" "$owners" tracing | tee "results/pg-$owners.log"
+                grep -q "ISEKAI_SYNC_PG_GATE_OK owners=$owners jit=tracing" "results/pg-$owners.log"
+              done
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-${{ matrix.gate }}
+          path: results
