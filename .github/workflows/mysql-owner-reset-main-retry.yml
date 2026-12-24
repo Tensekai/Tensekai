@@ -1,0 +1,64 @@
+name: MySQL owner reset main red-only retry
+on:
+  push:
+    branches: ['ci/mysql-owner-reset-main-retry-20261224']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: root-ci-password
+          MYSQL_DATABASE: isekai
+          MYSQL_USER: isekai
+          MYSQL_PASSWORD: isekai-ci-password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-epoch-sdk
+          path: /tmp
+          github-token: ${{ github.token }}
+          repository: Tensekai/Tensekai
+          run-id: 50600040143
+      - name: Verify immutable SDK and compile
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y build-essential pkg-config libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          sha256sum -c /tmp/core-epoch-sdk.sha256
+          mkdir -p .build-core-epoch results
+          tar -C .build-core-epoch -xzf /tmp/core-epoch-sdk.tar.gz
+          export PHP_CONFIG="$PWD/.build-core-epoch/php/bin/php-config"
+          cargo test --release --features core-default --lib mysql_wire:: 2>&1 | tee results/unit.log
+          cargo build --release --features core-default --bin phrunner
+      - name: Real HTTP identity, SQL rollback, FD cancellation and drain
+        env:
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          TENSEKAI_TEST_CORE_DEFAULT: '1'
+          ISEKAI_HOT_DEFAULT_GATE: '1'
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          for arm in 0 1; do
+            SAKER_MYSQL_OWNER_RESET_EXPERIMENT="$arm" SAKER_ISEKAI_PHASE_PROFILE=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee "results/owner-$arm.log"
+            grep -q ISEKAI_SYNC_MYSQL_GATE_OK "results/owner-$arm.log"
+          done
+          grep -q ISEKAI_MYSQL_COOPERATIVE_CAPACITY_OK results/owner-1.log
+          env -u SAKER_MYSQL_OWNER_RESET_EXPERIMENT ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee results/default.log
+          grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/default.log
+          grep -q ISEKAI_MYSQL_COOPERATIVE_CAPACITY_OK results/default.log
+          SAKER_MYSQL_OWNER_RESET_EXPERIMENT=1 ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee results/cancel.log
+          grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/cancel.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mysql-owner-reset-evidence
+          path: results
