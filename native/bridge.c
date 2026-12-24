@@ -48,7 +48,7 @@ typedef struct {
     pr_response *response;
     size_t offset;
     int allow_stream, streaming;
-    int classic;
+    int classic, compact_output;
 } pr_context;
 extern int pr_stream_start(void *, int, const uint8_t *, size_t);
 extern int pr_stream_write(void *, const uint8_t *, size_t);
@@ -77,7 +77,7 @@ static size_t pr_write(const char *buf, size_t len) {
     if (r->failed) return len;
     if (c->streaming) {
         if (!pr_stream_write(c->request->stream,(const uint8_t *)buf,len)) r->failed=1;
-    } else if (!append_sized(&r->body,&r->body_len,&r->body_cap,buf,len,MAX_BODY,c->classic?256:4096)) r->failed=1;
+    } else if (!append_sized(&r->body,&r->body_len,&r->body_cap,buf,len,MAX_BODY,c->classic||c->compact_output?256:4096)) r->failed=1;
     return len;
 }
 static void pr_flush(void *unused) {
@@ -145,7 +145,7 @@ static int pr_headers(sapi_headers_struct *headers) {
     r->status=headers->http_response_code;
     zend_llist_position pos;
     sapi_header_struct *h;
-    if (c->classic) {
+    if (c->classic || c->compact_output) {
         size_t total=0;
         for (h=zend_llist_get_first_ex(&headers->headers,&pos); h; h=zend_llist_get_next_ex(&headers->headers,&pos)) {
             if (h->header_len>=MAX_HEADERS-total) {r->failed=1;return SAPI_HEADER_SENT_SUCCESSFULLY;}
@@ -3390,6 +3390,19 @@ static int pr_native_http_bootstrap_idle(void){
 static int pr_native_http_prepare(const pr_request *req,pr_context *context,zend_long *resource_floor,const char *volatile *stage){
         zend_set_timeout(persistent_timeout,0);
         if(!pr_native_http_bootstrap_idle())return 0;
+#ifdef SAKER_FIXED32
+        if(pr_warm_owner){
+            // The buffered reply has the same transport-owned allocation as
+            // Classic. Reuse its compact capacity policy without changing SAPI.
+            static __thread int compact_output=-1;
+            if(compact_output<0){
+                const char *value=getenv("ISEKAI_COMPACT_HTTP_OUTPUT");
+                compact_output=value&&strcmp(value,"1")==0;
+                if(compact_output)fprintf(stderr,"ISEKAI_COMPACT_HTTP_OUTPUT_ENABLED\n");
+            }
+            context->compact_output=compact_output;
+        }
+#endif
         *resource_floor=EG(regular_list).nNextFreeElement;
         // Standard multipart POST is parsed by PHP's RFC1867 handler via
         // sapi_activate/php_hash_environment. No parallel custom parser.
