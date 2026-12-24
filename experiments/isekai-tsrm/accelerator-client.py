@@ -153,6 +153,9 @@ with tempfile.TemporaryDirectory() as td:
             assert len(rows)==owners,rows
             assert all(int(a)==int(c) and int(b)==0 and int(peak)==32 for a,c,b,peak,o in rows),rows
             assert sum(int(r[0]) for r in rows)==capacity*3+extra,rows
+            if os.environ.get("TENSEKAI_CI_FIXED32_REUSE_FIBER_STACK")=="1":
+                stack_rows=re.findall(r"^ISEKAI_FIXED32_STACK_REUSE prewarmed=(\d+) hits=(\d+)$",out,re.M)
+                assert len(stack_rows)==owners and all(int(hits)>0 for _,hits in stack_rows),stack_rows
             assert "SAKER_NATIVE_RECYCLE" not in out and "SAKER_NATIVE_REQUEST_REJECTED" not in out,out
             assert out.count("ISEKAI_WARM_SLOT_BOOT slot=")==capacity,out
             if hot_gate:

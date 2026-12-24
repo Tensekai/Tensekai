@@ -1188,6 +1188,11 @@ void pr_free(pr_response *res) {
 extern int saker_tsrm_probe_create(int);
 extern int saker_tsrm_probe_select(int);
 extern int saker_tsrm_probe_destroy(int);
+extern int isekai_fiber_stack_arm(unsigned slot,zend_fiber_context *context) __attribute__((weak));
+extern int isekai_fiber_stack_prewarm(unsigned slot) __attribute__((weak));
+extern int isekai_fiber_stack_disarm(void) __attribute__((weak));
+extern int isekai_fiber_stack_idle(unsigned slot) __attribute__((weak));
+extern int isekai_fiber_stack_drain(uint64_t *hits) __attribute__((weak));
 #include "isekai_zend_epoch.h"
 enum { PR_FIXED32_CAP=32 };
 typedef struct {
@@ -1201,6 +1206,8 @@ typedef struct {
 } pr_fixed32_slot;
 static __thread pr_fixed32_slot pr_fixed32_slots[PR_FIXED32_CAP];
 static __thread void *pr_fixed32_root_cache,*pr_fixed32_root_heap;
+static __thread bool pr_fixed32_reuse_fiber_stack;
+static __thread unsigned pr_fixed32_prewarmed_fiber_stacks;
 #define F32_CHECK(c,m) do{if(!(c)){fprintf(stderr,"SAKER_FIXED32_FAIL %s\n",m);fflush(stderr);abort();}}while(0)
 static int pr_fixed32_epoch_enabled(void){
     const char *s=getenv("TENSEKAI_HTTP_K128");
@@ -1234,6 +1241,14 @@ int pr_fixed32_root_init(void){
     F32_CHECK(php_request_startup()==SUCCESS,"root startup");
     pr_fixed32_root_cache=tsrm_get_ls_cache();pr_fixed32_root_heap=zend_mm_get_heap();
     pr_fixed32_root_check();
+    const char *ci=getenv("GITHUB_ACTIONS"),*reuse=getenv("TENSEKAI_CI_FIXED32_REUSE_FIBER_STACK");
+    const char *sync=getenv("SAKER_ISEKAI_SYNC_ONLY");
+    pr_fixed32_reuse_fiber_stack=ci&&!strcmp(ci,"true")&&reuse&&!strcmp(reuse,"1")&&
+        pr_fixed32_epoch_enabled()&&(!sync||strcmp(sync,"1"));
+    if(pr_fixed32_reuse_fiber_stack){
+        F32_CHECK(isekai_fiber_stack_arm&&isekai_fiber_stack_prewarm&&isekai_fiber_stack_disarm&&
+                  isekai_fiber_stack_idle&&isekai_fiber_stack_drain,"guarded Fiber stack SDK");
+    }
     return 1;
 }
 static void pr_fixed32_select(int id){
@@ -3766,6 +3781,13 @@ int pr_fixed32_warm_prewarm(int id,const char *path,uint64_t generation){
         }else{
             F32_CHECK(persistent_count==0&&persistent_http_idle&&!SG(server_context)&&
                       !EG(current_execute_data)&&!EG(active_fiber)&&!zend_fiber_switch_blocked(),"Isekai prewarm neutral boundary");
+            if(pr_fixed32_reuse_fiber_stack){
+                /* Neutral boot is sealed. Reserve only the SDK's clean native
+                 * stack mapping, outside the Zend snapshot and its objects. */
+                F32_CHECK(isekai_fiber_stack_prewarm((unsigned)id)&&isekai_fiber_stack_idle((unsigned)id),
+                          "prewarm guarded Fixed32 Fiber stack");
+                pr_fixed32_prewarmed_fiber_stacks++;
+            }
             fprintf(stderr,"ISEKAI_PREWARM_SLOT_READY slot=%d generation=%llu\n",id,(unsigned long long)generation);
         }
     } zend_catch { F32_CHECK(0,"Isekai prewarm bailout"); } zend_end_try();
@@ -3782,6 +3804,9 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
             F32_CHECK(fiber->context.status==ZEND_FIBER_STATUS_DEAD||
                       fiber->context.status==ZEND_FIBER_STATUS_INIT,"no suspended fiber destruction");
             zval_ptr_dtor(&s->warm_fiber);ZVAL_UNDEF(&s->warm_fiber);
+            if(pr_fixed32_reuse_fiber_stack){
+                F32_CHECK(isekai_fiber_stack_idle(pr_warm_owner-1),"warm Fiber stack returned");
+            }
         }
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
         pr_phase_stamp phase=pr_phase_begin();
@@ -3827,9 +3852,20 @@ static int pr_fixed32_warm_step(pr_fixed32_slot *s,int start,int cancel){
             object_init_ex(&s->warm_fiber,zend_ce_fiber);
             zend_call_method_with_1_params(Z_OBJ(s->warm_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&persistent_dispatch);
             if(!EG(exception)){
-                pr_mysql_wait_scope((zend_fiber *)Z_OBJ(s->warm_fiber));
-            pr_isekai_wait_scope((zend_fiber *)Z_OBJ(s->warm_fiber));
+                zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->warm_fiber);
+                pr_mysql_wait_scope(fiber);
+                pr_isekai_wait_scope(fiber);
+                if(pr_fixed32_reuse_fiber_stack){
+                    F32_CHECK(isekai_fiber_stack_arm(pr_warm_owner-1,&fiber->context),"warm Fiber stack arm");
+                }
                 zend_call_method_with_1_params(Z_OBJ(s->warm_fiber),zend_ce_fiber,NULL,"start",&result,&persistent_handler);
+                if(pr_fixed32_reuse_fiber_stack){
+                    int consumed=isekai_fiber_stack_disarm();
+                    /* A rejected start may leave its arm unconsumed. Keep the
+                     * existing Zend exception path, with no outstanding arm. */
+                    F32_CHECK(consumed||(EG(exception)&&fiber->context.status==ZEND_FIBER_STATUS_INIT),
+                              "warm Fiber stack arm consumed");
+                }
             }
         }else if(cancel==1){
             zend_throw_exception(zend_ce_exception,"Isekai request cancelled",0);
@@ -3871,6 +3907,11 @@ static void pr_fixed32_epoch_drop_retired(int id){
     if(!s->epoch||!s->epoch_retired)return;
     pr_fixed32_root_check();
     F32_CHECK(!s->live&&s->created,"epoch retired slot");
+    if(pr_fixed32_reuse_fiber_stack){
+        /* Owner scratch may survive a generation only after Zend has
+         * destroyed the Fiber and the SDK has discarded its stack pages. */
+        F32_CHECK(isekai_fiber_stack_idle((unsigned)id),"retired warm Fiber stack returned");
+    }
     F32_CHECK(saker_tsrm_probe_destroy(id),"epoch retired TSRM destroy");
     pr_zend_epoch_destroy(s->epoch);
     memset(s,0,sizeof(*s));
@@ -4007,6 +4048,14 @@ void pr_fixed32_warm_shutdown(void){
         pr_fixed32_warm_select(id);
         pr_persistent_shutdown();
         pr_fixed32_warm_root();
+    }
+    if(pr_fixed32_reuse_fiber_stack){
+        uint64_t hits=0;
+        F32_CHECK(isekai_fiber_stack_drain(&hits),"warm Fiber stack mappings drained");
+        fprintf(stderr,"ISEKAI_FIXED32_STACK_REUSE prewarmed=%u hits=%llu\n",
+                pr_fixed32_prewarmed_fiber_stacks,(unsigned long long)hits);
+        pr_fixed32_prewarmed_fiber_stacks=0;
+        pr_fixed32_reuse_fiber_stack=false;
     }
     pr_fixed32_root_shutdown();
 }
