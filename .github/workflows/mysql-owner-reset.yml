@@ -51,10 +51,10 @@ jobs:
             SAKER_MYSQL_OWNER_RESET_EXPERIMENT="$arm" SAKER_ISEKAI_PHASE_PROFILE=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee "results/owner-$arm.log"
             grep -q ISEKAI_SYNC_MYSQL_GATE_OK "results/owner-$arm.log"
           done
-          grep -Eq 'MYSQL_NATIVE_OWNER_RESETS count=[1-9][0-9]*' results/owner-1.log
+          grep -q ISEKAI_MYSQL_COOPERATIVE_CAPACITY_OK results/owner-1.log
           env -u SAKER_MYSQL_OWNER_RESET_EXPERIMENT ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee results/default.log
           grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/default.log
-          grep -Eq 'MYSQL_NATIVE_OWNER_RESETS count=[1-9][0-9]*' results/default.log
+          grep -q ISEKAI_MYSQL_COOPERATIVE_CAPACITY_OK results/default.log
           SAKER_MYSQL_OWNER_RESET_EXPERIMENT=1 ISEKAI_NATIVE_FD_CANCEL_GATE=1 ISEKAI_MYSQL_FIBER_GATE=1 timeout 180s python3 -u experiments/isekai-tsrm/sync-mysql-client.py target/release/phrunner 1 tracing 2>&1 | tee results/cancel.log
           grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/cancel.log
       - uses: actions/upload-artifact@v4
