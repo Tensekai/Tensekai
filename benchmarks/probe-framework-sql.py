@@ -282,6 +282,9 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
                 # Its own scheduler phase counters remain enabled in profiling runs.
                 if not sched:e['TENSEI_DETAIL']='1'
             if sched:
+                # Explicitly select the restricted, DB-free verified CI scheduler fixture.
+                # The runtime independently rejects any accompanying DB pool environment.
+                if no_db and not historic:e['TENSEKAI_CI_PROBE_NODB']='1'
                 e.update(TENSEKAI_CI_MULTI_OWNER_SCHEDULER='1',
                          TENSEKAI_PROBE_WAIT_BACKEND='local' if '-local4x' in backend_arm else 'tokio')
                 for modifier in modifiers & optimization_flags.keys():e[optimization_flags[modifier]]='1'
