@@ -160,7 +160,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gate: [classic, isolation, mysql, postgres, deploy]
+        gate: [classic, isolation, mysql, postgres, dual, deploy]
     services:
       mysql:
         image: mysql:8.4.13
@@ -241,10 +241,12 @@ jobs:
               ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
               grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
               ;;
-            postgres)
+            postgres|dual)
+              kind=pg
+              [[ "$GATE" != dual ]] || kind=dual
               for owners in 1 4; do
-                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-pg-client.py "$bin" "$owners" tracing | tee "results/pg-$owners.log"
-                grep -q "ISEKAI_SYNC_PG_GATE_OK owners=$owners jit=tracing" "results/pg-$owners.log"
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
+                grep -q "ISEKAI_SYNC_${kind^^}_GATE_OK owners=$owners jit=tracing" "results/$kind-$owners.log"
               done
               ;;
           esac
