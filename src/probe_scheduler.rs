@@ -45,7 +45,7 @@ fn summarize(v:&mut Vec<u64>)->String{
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_owner_end();
-    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
+    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,stream:*mut std::ffi::c_void)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
@@ -84,21 +84,22 @@ impl Demand {
 extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     // The native call is synchronous and owns no Rust references beyond
     // its return. The Job remains bound and only its reply is inspected.
-    let job=unsafe{&*context.cast::<Job>()};
-    i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
+    let stream=unsafe{&*context.cast::<streaming::cooperative::Stream>()};
+    i32::from(stream.closed())
 }
 struct Frame {
-    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,stream:Option<streaming::cooperative::Stream>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
 }
 impl Frame {
     fn allocate()->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,stream:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None})
     }
-    fn bind(&mut self,job:Job){
+    fn bind(&mut self,mut job:Job){
         assert!(self.job.is_none());
+        self.stream=Some(streaming::cooperative::Stream::new(job.reply.take().unwrap(),job._admission.clone(),job.method!="HEAD"));
         self.job=Some(job);
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
@@ -110,6 +111,7 @@ impl Frame {
         self.body[..self.output.body_len].fill(0);
         self.headers[..self.output.header_len].fill(0);
         drop(self.job.take());
+        drop(self.stream.take());
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
@@ -144,12 +146,12 @@ impl Frame {
         let result=if direct{
             assert_eq!(id,0);
             let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
-                direct_cancel,(job as *const Job).cast())};
+                direct_cancel,(self.stream.as_ref().unwrap() as *const streaming::cooperative::Stream).cast())};
             (0,wait)
-        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
+        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output,(self.stream.as_mut().unwrap() as *mut streaming::cooperative::Stream).cast())},0)};
         self.spans.clear();self.names.fill(0);self.names.clear();result
     }
-    fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
+    fn closed(&self)->bool{self.stream.as_ref().unwrap().closed()}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
         *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
         let(mut fd,mut ms,mut interest)=(-1,0,0);
@@ -159,6 +161,9 @@ impl Frame {
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
     fn publish(&mut self,id:usize,owner:usize,optimized:bool)->bool{
+        if self.stream.as_ref().unwrap().committed(){
+            let stream=self.stream.as_mut().unwrap();let live=!stream.closed();stream.finish(!live);return live
+        }
         if self.closed(){return false}
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
@@ -187,7 +192,7 @@ impl Frame {
         let mut r=if optimized{finish_response_headers(r)}else{response_headers(status,&lines,r.into_body())};
         r.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&owner.to_string()).unwrap());
         r.headers_mut().insert("x-tensei-world",HeaderValue::from_str(&id.to_string()).unwrap());
-        job.reply.take().unwrap().send(r).is_ok()
+        self.stream.as_mut().unwrap().reply.take().unwrap().send(r).is_ok()
     }
 }
 fn pressure_budget(width:usize,budget:usize,pending:u64)->usize{
@@ -223,6 +228,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     };
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let optimized=mode=="reactor";
+    let streaming_enabled=std::env::var_os("TENSEKAI_CI_BUFFERED_STREAM").is_some();
     let adaptive_grace=optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
     let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
     let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
@@ -263,6 +269,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(0)};}
                 assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
                 // A disconnect never publishes, even if PHP caught the driver error.
+                f.stream.as_mut().unwrap().finish(true);
                 if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}else{drop(f);}
                 abandoned+=1;cancelled+=1;
                 println!("TENSEKAI_PROBE_SCHEDULER_CANCELLED slot={id} owner={owner}");
@@ -300,7 +307,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
             let idle_owner=id==0&&live_mask==0;
-            let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
+            let direct=!streaming_enabled&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
@@ -361,7 +368,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
             match resumed{
                 0=>{
-                    if gone{abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
+                    if gone{f.stream.as_mut().unwrap().finish(true);abandoned+=1;cancelled+=1;}else if f.publish(id,owner,optimized){completed+=1}else{abandoned+=1}
                     if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}
                 },
                 1=>{assert!(ok);let t=profile.then(Instant::now);f.arm(id,&mut seq[id],trace,&mut broker);

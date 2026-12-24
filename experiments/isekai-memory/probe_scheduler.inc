@@ -21,7 +21,7 @@ static void sched_wait_scope(zend_fiber *owner){
 }
 
 enum { PROBE_SCHED_CAP=32 };
-typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
+typedef struct { zval fiber; http_reply *out; int live; snapshot_stream stream; } probe_sched_slot;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
 static _Thread_local int sched_reuse_stacks;
@@ -30,6 +30,7 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
     CHECK(tensei_owner_init(owner)==1,"scheduler root");
     const char *historic=getenv("TENSEKAI_PROBE_HISTORIC_SCHEDULER");
+    CHECK(!snapshot_stream_enabled||tracked_verify,"streaming requires verified restore");
     CHECK(tracked_reset&&(tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
           !phase_enabled&&!mm_census&&!mm_split&&!f0_profile&&!epoch_detail&&
           !literal_plan_len,"scheduler requires fully checked neutral K128");
@@ -40,7 +41,7 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         ZVAL_UNDEF(&sched_slots[i].fiber);
         if(i){
             sched_db_scope(i+1);
-            create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+            create_with_seed(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch",snapshot_stream_enabled?snapshot_stream_seed:NULL);
         }
     }
     if(sched_reuse_stacks){
@@ -119,6 +120,8 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
+    CHECK(!s->stream.active&&!s->stream.interruption,"stream unwind complete");
+    memset(&s->stream,0,sizeof(s->stream));
     s->out=NULL;s->live=0;
     restore_world(id);
     if(!Z_ISUNDEF(worlds[id].standby_fiber)){
@@ -129,10 +132,11 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out){
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,void *transport){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;
+    s->stream=(snapshot_stream){.transport=transport,.fd=-1};
     zval params[4],ignored,result;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
@@ -159,10 +163,12 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zend_function *start=zend_hash_str_find_ptr(&zend_ce_fiber->function_table,"start",5);
         CHECK(start,"Fiber start method");
         sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
+        if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks)
             CHECK(isekai_fiber_stack_arm(id,&((zend_fiber *)Z_OBJ(s->fiber))->context),"scheduler native stack arm");
         zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
         if(sched_reuse_stacks)CHECK(isekai_fiber_stack_disarm(),"scheduler native stack arm consumed");
+        selected_stream=NULL;
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
@@ -196,6 +202,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
         if(readable==1)sched_wait_scope(fiber);
+        if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks){
             /* Stock Zend API, same transfer/exception propagation as
              * Fiber::resume after checks above; no userland method frame. */
@@ -203,6 +210,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
         }else{
             zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
         }
+        selected_stream=NULL;
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
     return sched_step_complete(id,readable==1,readable==-1,&result);

@@ -167,6 +167,7 @@ static const char literal_fixture_dispatch[]=
     "return [200,[['Content-Type','application/json']],json_encode([$body,$counter,$old],JSON_THROW_ON_ERROR)];}";
 #ifdef TENSEKAI_PRODUCT_PROBE
 #include "probe_buffered.inc"
+#include "probe_stream.inc"
 extern void pr_mysqlnd_install(void);
 extern void pr_mysqlnd_uninstall(void);
 extern void pr_mysqlnd_probe_tracking_enable(void);
@@ -184,6 +185,12 @@ static int global_init(const char *ini,bool managed){
     php_embed_module.php_ini_path_override=(char*)ini;
     if(php_embed_init(1,embed_argv)!=SUCCESS)return 0;
 #ifdef TENSEKAI_PRODUCT_PROBE
+    snapshot_stream_enabled=!managed&&getenv("TENSEKAI_CI_BUFFERED_STREAM")&&
+        !strcmp(getenv("TENSEKAI_CI_BUFFERED_STREAM"),"1");
+    if(snapshot_stream_enabled){
+        snapshot_original_write=sapi_module.ub_write;
+        sapi_module.ub_write=snapshot_stream_write;
+    }
     pr_mysqlnd_probe_tracking_enable();
     pr_pg_probe_tracking_enable();
     pr_mysqlnd_install();
@@ -270,7 +277,11 @@ int tensei_owner_init(uint32_t owner){
                 CHECK(saker_tsrm_probe_select(-1),"root after buffered bootstrap check");
             }else
 #endif
+#ifdef TENSEKAI_PRODUCT_PROBE
+            create_with_seed(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch",snapshot_stream_enabled?snapshot_stream_seed:NULL);
+#else
             create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+#endif
         }
     }
     if(verified_fixture_required){

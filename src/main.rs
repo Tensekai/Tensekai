@@ -1327,6 +1327,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             return Err("preborn Fiber requires qualified scheduler".into());
         }
     }
+    if let Some(flag)=std::env::var_os("TENSEKAI_CI_BUFFERED_STREAM"){
+        if flag!="1"||!probe_owner||managed_probe||historic_scheduler||
+            std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
+            std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_none(){
+            return Err("buffered streaming requires verified K128 scheduler qualification".into())
+        }
+    }
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
         let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
