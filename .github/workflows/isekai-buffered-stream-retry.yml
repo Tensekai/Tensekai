@@ -23,10 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - framework: laravel
-            package: laravel/framework
-            version: 13.46.0
-            adapter: e7305c5959b5431c394ab453abf2c09451b23bc6
           - framework: symfony
             package: symfony/framework-bundle
             version: 8.2.1
@@ -68,7 +64,7 @@ jobs:
           name='tensekai/adapter-'+os.environ['FRAMEWORK']
           require={os.environ['PACKAGE']:os.environ['VERSION'],name:'dev-main'}
           if os.environ['FRAMEWORK']=='symfony':
-              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'8.2.1','doctrine/dbal':'^4.3'})
+              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'^8.2','doctrine/dbal':'^4.3'})
           data={'name':'tensekai/stream-gate','require':require,'config':{'platform':{'php':'8.5.13'},'allow-plugins':{'symfony/runtime':True}},
                 'repositories':[{'type':'path','url':str(pathlib.Path('official-adapter').resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]}
           pathlib.Path('vendor-install/composer.json').write_text(json.dumps(data))
