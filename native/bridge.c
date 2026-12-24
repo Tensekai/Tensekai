@@ -1025,6 +1025,7 @@ typedef enum {
     PR_PHASE_PREPARE_SESSION, PR_PHASE_PREPARE_SAPI, PR_PHASE_PREPARE_ENV,
     PR_PHASE_SHUTDOWN_CALLBACKS, PR_PHASE_SESSION_FINISH, PR_PHASE_OUTPUT_FINISH,
     PR_PHASE_REQUEST_RELEASE, PR_PHASE_RESOURCE_CHECK, PR_PHASE_SAPI_DEACTIVATE, PR_PHASE_SESSION_RESTORE,
+    PR_PHASE_FIBER_SETUP, PR_PHASE_FIBER_DISPOSE,
     PR_PHASE_COUNT
 } pr_phase;
 static __thread int pr_phase_enabled;
@@ -1062,7 +1063,8 @@ static void pr_phase_dump(void){
         "object_check","static_check","function_check","object_apply","static_apply",
         "function_apply","survivors","weakmap_recheck","finalize","root","zend_epoch_restore",
         "prepare_session","prepare_sapi","prepare_environment","shutdown_callbacks","session_finish",
-        "output_finish","request_release","resource_check","sapi_deactivate","session_ini_restore"
+        "output_finish","request_release","resource_check","sapi_deactivate","session_ini_restore",
+        "fiber_setup","fiber_dispose"
     };
     if(!pr_phase_enabled)return;
     for(unsigned i=0;i<PR_PHASE_COUNT;i++)
@@ -3800,10 +3802,12 @@ static void pr_fixed32_warm_finish_selected(pr_fixed32_slot *s,int success,const
     const char *volatile stage=initial_stage;
     zend_first_try {
         if(!Z_ISUNDEF(s->warm_fiber)){
+            pr_phase_stamp dispose=pr_phase_begin();
             zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->warm_fiber);
             F32_CHECK(fiber->context.status==ZEND_FIBER_STATUS_DEAD||
                       fiber->context.status==ZEND_FIBER_STATUS_INIT,"no suspended fiber destruction");
             zval_ptr_dtor(&s->warm_fiber);ZVAL_UNDEF(&s->warm_fiber);
+            pr_phase_end(PR_PHASE_FIBER_DISPOSE,dispose);
             if(pr_fixed32_reuse_fiber_stack){
                 F32_CHECK(isekai_fiber_stack_idle(pr_warm_owner-1),"warm Fiber stack returned");
             }
@@ -3849,8 +3853,10 @@ static int pr_fixed32_warm_step(pr_fixed32_slot *s,int start,int cancel){
     zend_first_try {
         zend_execute_data *frame=pr_http_enter_boundary();
         if(start){
+            pr_phase_stamp setup=pr_phase_begin();
             object_init_ex(&s->warm_fiber,zend_ce_fiber);
             zend_call_method_with_1_params(Z_OBJ(s->warm_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&persistent_dispatch);
+            pr_phase_end(PR_PHASE_FIBER_SETUP,setup);
             if(!EG(exception)){
                 zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->warm_fiber);
                 pr_mysql_wait_scope(fiber);

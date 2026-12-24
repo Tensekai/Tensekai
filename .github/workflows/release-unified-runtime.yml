@@ -1,8 +1,13 @@
-name: Unified Tensekai Isekai fast-path qualification
+name: Tensekai verified dispatch qualification
 on:
   push:
-    branches: ['perf/unified-isekai-fast-path']
+    branches: ['perf/verified-dispatch-comparison']
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: Run the full Classic and Isekai database ladder after reviewing the focused result
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -72,13 +77,11 @@ jobs:
       matrix:
         framework: [laravel, symfony]
         driver: [mysql, postgres]
-        mode: [classic, isekai]
-        latency_us: [0, 500, 1000, 2000, 5000]
-        include:
-          - {framework: laravel, driver: none, mode: classic, latency_us: 0}
-          - {framework: laravel, driver: none, mode: isekai, latency_us: 0}
-          - {framework: symfony, driver: none, mode: classic, latency_us: 0}
-          - {framework: symfony, driver: none, mode: isekai, latency_us: 0}
+        mode: ${{ fromJSON(inputs.full_matrix && '["classic","isekai"]' || '["isekai"]') }}
+        latency_us: ${{ fromJSON(inputs.full_matrix && '[0,500,1000,2000,5000]' || '[0]') }}
+        include: >-
+          ${{ fromJSON(format('[{{"framework":"laravel","driver":"none","mode":"isekai","latency_us":0}},{{"framework":"symfony","driver":"none","mode":"isekai","latency_us":0}}{0}]',
+            inputs.full_matrix && ',{"framework":"laravel","driver":"none","mode":"classic","latency_us":0},{"framework":"symfony","driver":"none","mode":"classic","latency_us":0}' || '')) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-${{ matrix.framework }}
-          ref: ${{ matrix.framework == 'laravel' && 'e4a86393743d429137b74c29a3e75198e2738ccc' || '29dd38428a7377249b65a2a0a4a3cbd50f88d9d3' }}
+          ref: ${{ matrix.framework == 'laravel' && '2ce6754e5b400a6bb563706b9367281b5075f9f9' || '29dd38428a7377249b65a2a0a4a3cbd50f88d9d3' }}
           path: _official_adapter
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -96,16 +99,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: probe-owner-pgo-runtime
-          run-id: 51365627209
+          run-id: 51463646206
           github-token: ${{ github.token }}
           path: baseline
-      - uses: actions/download-artifact@v4
-        if: matrix.driver == 'none' && matrix.mode == 'isekai'
-        with:
-          name: probe-owner-pgo-runtime
-          run-id: 50703564905
-          github-token: ${{ github.token }}
-          path: historic
       - name: Build the drained HTTP load client
         run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
       - name: Verify exact runtime
@@ -114,13 +110,8 @@ jobs:
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd baseline; sha256sum -c SHA256SUMS)
-          test "$(cat baseline/core-sha.txt)" = "26a1224fc69b169b521018775d9ee7e631d06504"
+          test "$(cat baseline/core-sha.txt)" = "27646452247c2ececb5d879483b8b1a9db57a1ea"
           chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
-          if [[ -d historic ]]; then
-            (cd historic; sha256sum -c SHA256SUMS)
-            test "$(cat historic/core-sha.txt)" = "e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249"
-            chmod +x historic/phrunner historic/php
-          fi
           baseline/php -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);' 
           runtime/php -n -r 'if (!PHP_ZTS) exit(1);'
           python3 -m py_compile benchmarks/probe-framework-sql.py
@@ -142,6 +133,7 @@ jobs:
           SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
         run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
       - name: Prepare pinned competitor
+        if: inputs.full_matrix
         run: |
           set -euo pipefail
           sed -i 's|^FROM dunglas/frankenphp:1.14-php8.5-trixie$|FROM dunglas/frankenphp:1.14-php8.5-trixie@sha256:94e4b93b374810913d093166f516a04622bb93129808e6fa7ebbe1f20a2e6a7b|' benchmark-preflight/docker/franken.Dockerfile
@@ -160,10 +152,11 @@ jobs:
           SQL_DEDICATED_CPUS: "1"
           SQL_RELEASE_MATRIX: "1"
           SQL_COMPARE_OWNERS: "1"
+          SQL_VERIFIED_DISPATCH: "1"
+          SQL_FOCUSED_DISPATCH: ${{ inputs.full_matrix && '0' || '1' }}
           SQL_POOL_LIMIT: "64"
           SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
         run: |
-          if [[ -d historic ]]; then export SQL_HISTORIC_RUNTIME="$PWD/historic"; fi
           SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
             python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
       - name: Restore loopback and record delayed packet counts
@@ -234,6 +227,7 @@ jobs:
         env:
           GATE: ${{ matrix.gate }}
           ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          TENSEKAI_CI_FIXED32_REUSE_FIBER_STACK: ${{ (matrix.gate == 'isolation' || matrix.gate == 'mysql' || matrix.gate == 'postgres') && '1' || '' }}
           PHP_INI_SCAN_DIR: ''
         run: |
           set -euo pipefail

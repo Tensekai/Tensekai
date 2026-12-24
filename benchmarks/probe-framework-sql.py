@@ -32,6 +32,7 @@ profile_only=os.environ.get('SQL_PROFILE_ONLY')=='1'
 release_sweep=os.environ.get('SQL_RELEASE_MATRIX')=='1'
 compare_owners=os.environ.get('SQL_COMPARE_OWNERS')=='1'
 verified_dispatch=os.environ.get('SQL_VERIFIED_DISPATCH')=='1'
+focused_dispatch=os.environ.get('SQL_FOCUSED_DISPATCH')=='1'
 historic_runtime=pathlib.Path(os.environ['SQL_HISTORIC_RUNTIME']).resolve() if 'SQL_HISTORIC_RUNTIME' in os.environ else None
 repetitions=4 if release_sweep else 3
 baseline_runtime=pathlib.Path(os.environ['SQL_BASELINE_RUNTIME']).resolve() if release_sweep else None
@@ -67,7 +68,7 @@ workloads={'/probe?bench=1':'no_sql','/db/get-pdo':'pdo_checkout_no_application_
            '/db/user':'framework_user','/db/user-raw':'pdo_user','/db/search':'framework_search',
            '/db/search-raw':'pdo_search','/db/crud':'transactional_crud'}
 if no_db:cases=cases[:1]
-elif compare_owners and not verified_dispatch:cases=[case for case in cases if case[1] in ('/probe?bench=1','/db/user','/db/search','/db/crud')]
+elif compare_owners and (not verified_dispatch or focused_dispatch):cases=[case for case in cases if case[1] in ('/probe?bench=1','/db/user','/db/search','/db/crud')]
 wide_sweep=os.environ.get('SQL_WIDE_SWEEP')=='1'
 concurrencies=(1,64,128) if reactor_sweep else (1,64,128,256) if worker_sweep else ((1,64,128) if wide_sweep else (1,64))
 if candidate_sweep or profile_only or release_sweep or pgo_training:concurrencies=(64,)
@@ -310,6 +311,8 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
                 e['TENSEKAI_BENCH_OFFICIAL']='1'
                 if verified_dispatch and arm=='tensekai-release-candidate':
                     e['TENSEKAI_CI_FIXED32_REUSE_FIBER_STACK']='1'
+                if verified_dispatch and arm=='tensekai-release-compact':
+                    e['ISEKAI_COMPACT_HTTP_OUTPUT']='1'
                 if profile:
                     e['SAKER_ISEKAI_PHASE_PROFILE']='1'
                     if verified_dispatch:e['ISEKAI_ADAPTER_PHASE_PROFILE']='1'
@@ -412,6 +415,8 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             if verified_dispatch and arm=='tensekai-release-candidate':
                 hits=re.findall(r'ISEKAI_FIXED32_STACK_REUSE[^\n]*?hits=(\d+)',output)
                 assert len(hits)==workers and all(int(n)>0 for n in hits),(arm,hits,output[-6500:])
+            if verified_dispatch and arm=='tensekai-release-compact':
+                assert output.count('ISEKAI_COMPACT_HTTP_OUTPUT_ENABLED')==workers,(arm,output[-6500:])
             waits=re.findall(r'ISEKAI_NATIVE_FD_WAITS owner=\d+ count=(\d+)',output)
             assert len(waits)==workers and (no_db or sum(map(int,waits))>0),(arm,waits,output[-6500:])
         if (classic or promoted) and pooled and started and log.exists():
@@ -567,7 +572,8 @@ if optimization_sweep and not classic_sweep:
 
 if release_sweep:
     arms=['tensekai-release-baseline','tensekai-release-candidate']
-    arms+=['franken-classic','nginx-fpm'] if classic_sweep else ['franken-worker']
+    if not focused_dispatch:arms+=['franken-classic','nginx-fpm'] if classic_sweep else ['franken-worker']
+    if verified_dispatch and not classic_sweep:arms+=['tensekai-release-control','tensekai-release-compact']
     if compare_owners and not classic_sweep:
         if verified_dispatch:
             arms.append('tensekai-worker-local4x32-verified-demand')
@@ -695,6 +701,11 @@ if release_sweep:
             if arm.startswith('tensekai-worker'):
                 folder=historic_runtime if arm.endswith('-archive') else runtime
                 report['runtime_shas'][arm]=(folder/'core-sha.txt').read_text().strip()
+    for arm in arms:
+        if arm in ('tensekai-release-control','tensekai-release-compact'):
+            report['runtime_shas'][arm]=(runtime/'core-sha.txt').read_text().strip()
+            if not no_db:report['pool_limit_per_arm'][arm]=int(pool_limit)
+            report['http_admission_budget_per_arm'][arm]=arm_workers(arm)*32
     pairs={(r['arm'],r['route'],r['repeat']):r for r in rows}
     report['paired_candidate_over_baseline']={}
     for _,route,_ in cases:
@@ -706,14 +717,19 @@ if release_sweep:
         report['paired_candidate_over_baseline'][route]=metrics
 if verified_dispatch and not classic_sweep:
     probe=next(arm for arm in arms if arm.startswith('tensekai-worker') and '-verified' in arm)
-    report['verified_probe_comparison']={}
-    for _,route,_ in cases:
-        if not all((arm,route,i) in pairs for arm in (arms[1],probe) for i in range(repetitions)):continue
-        metrics={}
-        for key in ('rps','p95_ms','p99_ms','cpu_us_per_response','rss_kib','pss_kib'):
-            ratios=[pairs[arms[1],route,i][key]/pairs[probe,route,i][key] for i in range(repetitions)]
-            metrics[key]=dict(median=statistics.median(ratios),min=min(ratios),max=max(ratios))
-        report['verified_probe_comparison'][route]=dict(metrics=metrics,meets_rps_target=metrics['rps']['median']>=0.95)
+    report['dispatch_comparisons']={}
+    for needle,reference in ((arms[1],probe),(arms[1],'tensekai-release-control'),
+                             ('tensekai-release-compact','tensekai-release-control')):
+        comparison={}
+        for _,route,_ in cases:
+            if not all((arm,route,i) in pairs for arm in (needle,reference) for i in range(repetitions)):continue
+            metrics={}
+            for key in ('rps','p95_ms','p99_ms','cpu_us_per_response','rss_kib','pss_kib'):
+                ratios=[pairs[needle,route,i][key]/pairs[reference,route,i][key] for i in range(repetitions)]
+                metrics[key]=dict(median=statistics.median(ratios),min=min(ratios),max=max(ratios))
+            comparison[route]=dict(metrics=metrics)
+            if reference==probe:comparison[route]['meets_rps_target']=metrics['rps']['median']>=0.95
+        report['dispatch_comparisons'][f'{needle} / {reference}']=comparison
     report['limitations'].append('Tracked-verified and native Fixed32 use separate restore implementations; a throughput ratio is not proof of equivalent production admission.')
 if pgo_training:report['pgo_stage']='training'
 (out/'summary.json').write_text(json.dumps(report,indent=2))
