@@ -189,6 +189,10 @@ else:
     call=r"\Tensekai\Adapters\Symfony\SnapshotDispatcher::dispatch($GLOBALS['tensei_kernel'],$method,$uri,$body,$headers,$detail ? static fn()=>$GLOBALS['tensei_kernel']->getContainer()->get('fixture.state')->tenseiResetCount : null)"
 detail="    static $detail=null;$detail??=getenv('TENSEI_DETAIL')==='1';\n" if framework=='symfony' else ''
 s=s[:start]+ 'function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):array{\n'+detail+'    return '+call+';\n}'+s[end:]
+# This is the fixture bootstrap only. Timed HTTP warmup uses the same load
+# for each arm, after publication, without dispatching a controller at seal time.
+anchor=s.index("if(getenv('TENSEI_RESET_MODE')" if framework=='laravel' else "if (getenv('TENSEI_RESET_MODE')",start)
+s=s[:anchor]+"if(getenv('TENSEKAI_BENCH_METADATA_ONLY')==='1')return;\n"+s[anchor:]
 p.write_text(s)
 PYDISPATCH
  "$php" -n -l "$RUNNER_TEMP/vendor/vendor/tensekai/adapter-$framework/src/SnapshotDispatcher.php"

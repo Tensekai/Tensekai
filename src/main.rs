@@ -1331,6 +1331,12 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
         let pg=pg_count.as_ref().is_some_and(|v|v=="1");
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
+        let no_db=std::env::var("TENSEKAI_CI_PROBE_NODB").as_deref()==Ok("1")
+            &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&!historic_scheduler&&pg_count.is_none()&&mysql_count.is_none()
+            &&!std::env::vars_os().any(|(key,_)|key.to_str().is_some_and(|key|
+                ["PHRUNNER_PG_","PHRUNNER_MYSQL_","PHRUNNER_NATIVE_","PHRUNNER_DB_"]
+                    .iter().any(|prefix|key.starts_with(*prefix))));
         let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             &&matches!(std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref(),Ok("local"|"reactor"));
         let valid_topology=if toml_probe_scheduler{
@@ -1341,9 +1347,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::var_os("TENSEI_BUFFERED_ENTRYPOINT").is_some()||
             (!historic_scheduler&&std::env::var("TENSEI_RESET_MODE").as_deref()!=Ok("tracked-verified"))||
             std::env::var("TENSEI_PHASE_TELEMETRY").as_deref()!=Ok("0")||
-            !(pg||mysql)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
+            (!(pg||mysql)&&!no_db)||pg_count.is_some_and(|v|v!="1")||mysql_count.is_some_and(|v|v!="1")||
             (pg&&mysql){
-            return Err("probe scheduler requires a qualified CI topology, verified K128 and one indexed native database pool".into())
+            return Err("probe scheduler requires a qualified CI topology, verified K128 and a valid CI database fixture".into())
         }
     }
     // Keep the configured world topology (count/prewarm) independent of
