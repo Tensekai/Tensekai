@@ -15,6 +15,7 @@ struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,b
 extern "C" {
     fn tensei_global_init(ini:*const c_char)->i32;
     fn tensei_global_init_managed(ini:*const c_char)->i32;
+    fn tensei_global_init_product(ini:*const c_char)->i32;
     fn tensei_global_end();
     fn tensei_owner_init(owner:u32)->i32;
     fn tensei_owner_end();
@@ -31,13 +32,18 @@ pub fn init_managed(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
     if unsafe{tensei_global_init_managed(ini.as_ptr())}!=1{return Err("managed probe startup failed".into())}
     Ok(())
 }
+pub fn init_product(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
+    if unsafe{tensei_global_init_product(ini.as_ptr())}!=1{return Err("buffered production startup failed".into())}
+    Ok(())
+}
 pub fn shutdown(owners:usize){
     unsafe{tensei_global_end()};
     println!("TENSEKAI_PRODUCT_PROBE_DRAINED owners={owners}");
 }
-pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
+pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>,production:bool){
+    if production{return scheduler::run(rx,ready,p,id,32,wake,true)}
     if let Ok(width)=std::env::var("TENSEKAI_PROBE_FIBER_SLOTS"){
-        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake);
+        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake,false);
     }
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}

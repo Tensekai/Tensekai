@@ -175,9 +175,11 @@ extern void pr_pg_probe_tracking_enable(void);
 #endif
 static char *embed_argv[]={"tensei-http",NULL};
 static bool protected_managed_init;
-static int global_init(const char *ini,bool managed){
+static bool production_scheduler;
+static int global_init(const char *ini,bool managed,bool product){
+    production_scheduler=product;
     protected_managed_init=managed;
-    CHECK(managed||(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true")),"CI only");
+    CHECK(product||managed||(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true")),"CI only");
     if(managed){CHECK(!getenv("TENSEI_CI_NEUTRAL_PLAN_FD")&&!getenv("TENSEI_Z2_PRIME"),"protected release cannot use fixture plans");}
     read_literal_plan();
     CHECK(!literal_plan_len||!getenv("TENSEI_Z2_PRIME"),"literal plan forbids root priming");
@@ -185,11 +187,18 @@ static int global_init(const char *ini,bool managed){
     php_embed_module.php_ini_path_override=(char*)ini;
     if(php_embed_init(1,embed_argv)!=SUCCESS)return 0;
 #ifdef TENSEKAI_PRODUCT_PROBE
-    snapshot_stream_enabled=!managed&&getenv("TENSEKAI_CI_BUFFERED_STREAM")&&
-        !strcmp(getenv("TENSEKAI_CI_BUFFERED_STREAM"),"1");
+    snapshot_stream_enabled=product||(!managed&&getenv("TENSEKAI_CI_BUFFERED_STREAM")&&
+        !strcmp(getenv("TENSEKAI_CI_BUFFERED_STREAM"),"1"));
     if(snapshot_stream_enabled){
         snapshot_original_write=sapi_module.ub_write;
         sapi_module.ub_write=snapshot_stream_write;
+        snapshot_original_read=sapi_module.read_post;
+        sapi_module.read_post=snapshot_input_read;
+        zend_function *parse=zend_hash_str_find_ptr(CG(function_table),"request_parse_body",sizeof("request_parse_body")-1);
+        CHECK(parse&&parse->type==ZEND_INTERNAL_FUNCTION,"native body parser");
+        snapshot_original_parse_body=parse->internal_function.handler;
+        parse->internal_function.handler=snapshot_parse_body;
+
     }
     pr_mysqlnd_probe_tracking_enable();
     pr_pg_probe_tracking_enable();
@@ -202,10 +211,11 @@ static int global_init(const char *ini,bool managed){
     }
     return 1;
 }
-int tensei_global_init(const char *ini){return global_init(ini,false);}
+int tensei_global_init(const char *ini){return global_init(ini,false,false);}
 #ifdef TENSEKAI_PRODUCT_PROBE
 /* Separate path reached only after Rust authenticates the root supervisor. */
-int tensei_global_init_managed(const char *ini){return global_init(ini,true);}
+int tensei_global_init_managed(const char *ini){return global_init(ini,true,false);}
+int tensei_global_init_product(const char *ini){return global_init(ini,false,true);}
 #endif
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE

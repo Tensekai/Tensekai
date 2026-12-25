@@ -1,6 +1,8 @@
 /* The selected world owns this scope until its Fiber returns to the root.
  * The native socket descriptor belongs to the Rust frame, never to PHP. */
 #include "main/php_output.h"
+#include "main/php_streams.h"
+#include "main/rfc1867.h"
 #include <sys/socket.h>
 extern int pr_snapshot_stream_start(void *,int,const unsigned char *,size_t);
 extern int pr_snapshot_stream_budget(void *,size_t);
@@ -9,15 +11,106 @@ typedef struct {
     void *transport;
     int fd,active,failed;
     zend_object *interruption;
+    span input;
+    size_t input_offset;
+    sapi_request_info neutral_request;
+    zend_string *input_method,*input_uri,*input_query,*input_type;
+    zend_long resource_floor;
+    uint32_t shutdown_count;
+    HashTable *shutdown_table;
+    bool input_open,body_parsed,upload_progress;
+
 } snapshot_stream;
 static _Thread_local snapshot_stream *selected_stream;
 static size_t (*snapshot_original_write)(const char *,size_t);
+
+static size_t (*snapshot_original_read)(char *,size_t);
+static zif_handler snapshot_original_parse_body;
+
+static size_t snapshot_input_read(char *buf,size_t len){
+    snapshot_stream *s=selected_stream;
+    if(!s||!s->input_open)return snapshot_original_read?snapshot_original_read(buf,len):0;
+    size_t left=s->input.len-s->input_offset;
+    if(len>left)len=left;
+    if(len)memcpy(buf,s->input.ptr+s->input_offset,len);
+    s->input_offset+=len;
+    return len;
+}
+/* request_parse_body uses PHP's actual RFC1867 parser and upload registry.
+ * A second parse must never replace a still-owned upload registry. */
+static void ZEND_FASTCALL snapshot_parse_body(INTERNAL_FUNCTION_PARAMETERS){
+    snapshot_stream *s=selected_stream;
+    if(s&&s->input_open){
+        if(s->body_parsed||SG(rfc1867_uploaded_files)){
+            zend_throw_error(NULL,"Request body already parsed");
+            RETURN_THROWS();
+        }
+        s->body_parsed=true;
+    }
+    snapshot_original_parse_body(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+static void snapshot_input_begin(snapshot_stream *s,span body,zval *params){
+    CHECK(!s->input_open&&!SG(rfc1867_uploaded_files)&&!SG(request_info).request_body&&
+          !SG(request_info).content_type_dup,"neutral snapshot input");
+    s->neutral_request=SG(request_info);
+    s->input=body;s->input_offset=0;s->input_open=true;
+    s->resource_floor=EG(regular_list).nNextFreeElement;
+    s->shutdown_table=BG(user_shutdown_function_names);
+    s->shutdown_count=s->shutdown_table?zend_hash_num_elements(s->shutdown_table):0;
+    s->input_method=zend_string_copy(Z_STR(params[0]));
+    s->input_uri=zend_string_copy(Z_STR(params[1]));
+    zval *query=zend_hash_str_find(Z_ARRVAL(params[4]),"QUERY_STRING",sizeof("QUERY_STRING")-1);
+    zval *type=zend_hash_str_find(Z_ARRVAL(params[4]),"CONTENT_TYPE",sizeof("CONTENT_TYPE")-1);
+    s->input_query=query?zend_string_copy(Z_STR_P(query)):NULL;
+    s->input_type=type?zend_string_copy(Z_STR_P(type)):NULL;
+    SG(request_info).request_method=ZSTR_VAL(s->input_method);
+    SG(request_info).request_uri=ZSTR_VAL(s->input_uri);
+    SG(request_info).query_string=s->input_query?ZSTR_VAL(s->input_query):NULL;
+    SG(request_info).content_type=s->input_type?ZSTR_VAL(s->input_type):NULL;
+    SG(request_info).content_length=(zend_long)body.len;
+    SG(request_info).post_entry=NULL;
+    SG(read_post_bytes)=0;SG(post_read)=0;
+    s->upload_progress=PS(rfc1867_enabled);PS(rfc1867_enabled)=false;
+}
+static void snapshot_input_end(snapshot_stream *s){
+    if(!s->input_open)return;
+    /* Unlink every upload still owned by this request; moved files have
+     * already been removed by PHP's move_uploaded_file implementation. */
+    if(SG(rfc1867_uploaded_files))destroy_uploaded_files_hash();
+    php_stream *body=SG(request_info).request_body;
+    bool retained=false;
+    zend_ulong index;zval *value;
+    ZEND_HASH_FOREACH_NUM_KEY_VAL(&EG(regular_list),index,value){
+        if(index<(zend_ulong)s->resource_floor||Z_TYPE_P(value)!=IS_RESOURCE||Z_RES_P(value)->type<0)continue;
+        zend_resource *resource=Z_RES_P(value);
+        if(body&&(resource->type==php_file_le_stream()||resource->type==php_file_le_pstream())){
+            php_stream *stream=resource->ptr;
+            if(stream&&(stream==body||stream->enclosing_stream==body))continue;
+        }
+        retained=true;
+    }ZEND_HASH_FOREACH_END();
+    if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
+    if(SG(request_info).content_type_dup)efree(SG(request_info).content_type_dup);
+    SG(request_info)=s->neutral_request;
+    PS(rfc1867_enabled)=s->upload_progress;
+    zend_string_release(s->input_method);zend_string_release(s->input_uri);
+    if(s->input_query)zend_string_release(s->input_query);
+    if(s->input_type)zend_string_release(s->input_type);
+    s->input_open=false;s->input=(span){0};
+    bool session_active=PS(session_status)==php_session_active;
+    if(session_active)php_session_flush(0);
+    CHECK(!session_active,"snapshot request retained a native session");
+    CHECK(BG(user_shutdown_function_names)==s->shutdown_table&&
+          (!s->shutdown_table||zend_hash_num_elements(s->shutdown_table)==s->shutdown_count),
+          "snapshot request retained a shutdown callback");
+    CHECK(!retained,"snapshot request retained a native resource");
+}
+
 
 static size_t snapshot_stream_write(const char *buf,size_t len){
     snapshot_stream *s=selected_stream;
     if(!s)return snapshot_original_write(buf,len);
     if(!s->active){
-        if(s->fd<0)return snapshot_original_write(buf,len);
         s->failed=1;pr_snapshot_stream_fail(s->transport);return 0;
     }
     if(!s->failed&&pr_isekai_wait_active()&&pr_snapshot_stream_budget(s->transport,len)){
@@ -59,7 +152,7 @@ PHP_FUNCTION(tensekai_snapshot_stream){
         Z_PARAM_ZVAL(content)
     ZEND_PARSE_PARAMETERS_END();
     snapshot_stream *s=selected_stream;
-    if(!s||!s->transport||s->active||s->fd>=0||
+    if(!s||!s->transport||s->active||s->failed||s->fd>=0||
        !pr_isekai_wait_active()||php_output_get_level()!=0||
        status<200||status>599||status==204||status==205||status==304||
        !zend_is_callable(content,0,NULL)){

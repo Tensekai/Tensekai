@@ -814,7 +814,7 @@ static void create_with_seed_ex(int id,const char *bootstrap,const char *functio
 #ifdef TENSEKAI_PRODUCT_PROBE
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
-    if(preborn&&!strcmp(preborn,"1")){
+    if(registered_scheduler||(preborn&&!strcmp(preborn,"1"))){
         CHECK((function||(registered_scheduler&&tracked_reset&&tracked_verify))&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);

@@ -401,18 +401,28 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             assert tracer.wait(timeout=12) in (0,124) and (folder/'syscalls.txt').stat().st_size>0,arm
         if promoted and not classic and started:
             output=log.read_text()
-            assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=native-adapter' in output,(arm,output[-6500:])
-            assert output.count('ISEKAI_WARM_FIXED32_DRAINED')==workers,(arm,output[-6500:])
             if arm=='tensekai-release-candidate':
+                # The tested production binary must select the Composer
+                # registered buffered owner without an experimental selector.
+                assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=buffered-adapter' in output,(arm,output[-6500:])
+                assert output.count('TENSEKAI_PRODUCTION_BUFFERED_READY owner=')==workers,(arm,output[-6500:])
                 assert output.count('ISEKAI_PRODUCTION_REACTOR owner=')==workers,(arm,output[-6500:])
+                drains=re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=(\d+) admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+)',output)
+                assert len(drains)==workers and all(int(w)==32 and int(a)==int(c) and int(ab)==int(ca)==0 for _,w,a,c,ab,_,ca in drains),(arm,drains)
+                assert no_db or sum(int(waits) for _,_,_,_,_,waits,_ in drains)>0,(arm,drains)
+                worlds=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)
+                assert len(worlds)==workers*32 and all(int(k)==int(n)//128 for _,_,n,k in worlds),(arm,worlds)
                 if not no_db:
                     marker='MYSQL_NATIVE_ASYNC_RESET' if driver=='mysql' else 'POSTGRES_ASYNC_RESET'
                     completed=re.search(marker+r' submitted=(\d+) completed=(\d+)',output)
                     assert completed and int(completed[1])>0 and completed[1]==completed[2],(arm,output[-6500:])
                     if driver=='postgres':
                         assert re.search(r'POSTGRES_FIFO_WAITERS .*remaining=0',output),(arm,output[-6500:])
-            waits=re.findall(r'ISEKAI_NATIVE_FD_WAITS owner=\d+ count=(\d+)',output)
-            assert len(waits)==workers and (no_db or sum(map(int,waits))>0),(arm,waits,output[-6500:])
+            else:
+                assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=native-adapter' in output,(arm,output[-6500:])
+                assert output.count('ISEKAI_WARM_FIXED32_DRAINED')==workers,(arm,output[-6500:])
+                waits=re.findall(r'ISEKAI_NATIVE_FD_WAITS owner=\d+ count=(\d+)',output)
+                assert len(waits)==workers and (no_db or sum(map(int,waits))>0),(arm,waits,output[-6500:])
         if (classic or promoted) and pooled and started and log.exists():
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
             assert re.search(marker+r' created=\d+ reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',log.read_text()),(arm,'missing Classic native pool proof')
@@ -679,7 +689,7 @@ if release_sweep:
     report['runtime_shas']={arm:(folder/'core-sha.txt').read_text().strip() for arm,folder in (
         ('tensekai-release-baseline',baseline_runtime),('tensekai-release-candidate',runtime))}
     if compare_owners and not classic_sweep:
-        report['limitations'].append('The checkpoint buffered probe offers a separate reference and uses historic tracked restoration. Its performance does not establish equivalence to the production native SAPI lifecycle.')
+        report['limitations'].append('The checkpoint buffered probe offers a separate reference and uses historic tracked restoration. Compare its performance with the production registered buffered owner; the historical restoration policy remains distinct.')
         for arm in arms:
             if arm.startswith('tensekai-worker'):
                 folder=historic_runtime if arm.endswith('-archive') else runtime

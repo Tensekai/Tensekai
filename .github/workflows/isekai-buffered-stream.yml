@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -84,11 +85,11 @@ jobs:
           - framework: laravel
             package: laravel/framework
             version: 13.46.0
-            adapter: d261e2f64d133781caf637b14159445d81973c43
+            adapter: 7eee82ff2ff0f72ec09a183418fab05afb42c719
           - framework: symfony
             package: symfony/framework-bundle
             version: 8.2.1
-            adapter: 662e8558ca1ef2a61942d821d95835fab8135e8e
+            adapter: 53185dc426a888c7bdf73f2d562ab44cfba07a04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,3 +145,7 @@ jobs:
             results/*.txt
             results/composer.lock
             results/fixture/*.json
+
+  matched:
+    needs: framework
+    uses: ./.github/workflows/release-unified-runtime.yml

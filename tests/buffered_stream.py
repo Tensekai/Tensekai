@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Same-owner streamed response, slow socket, disconnect and verified restore."""
 import http.client
+import concurrent.futures
 import json
 import os
 import pathlib
 import signal
+import shutil
+import ssl
 import socket
 import struct
 import subprocess
@@ -27,6 +30,10 @@ if framework=='laravel':
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
         Route::match(['GET','POST'],'/metadata',static fn()=>snapshotStreamMetadata(request()));
+        Route::post('/upload/{id}',static function(string $id) {
+            app()->terminating(static fn()=>snapshotStreamEvent($id,'terminate'));
+            return snapshotStreamUpload(request(),$id);
+        });
         Route::get('/stream/{id}',static function(string $id) {
             if($id!=='state')app()->terminating(static fn()=>snapshotStreamEvent($id,'terminate'));
             return snapshotStreamResponse($id);
@@ -44,7 +51,7 @@ else:
     source=path.read_text()
     anchor="        $routes->add('probe'"
     assert source.count(anchor)==1
-    source=source.replace(anchor,"        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
+    source=source.replace(anchor,"        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('upload','/upload/{id}')->controller('snapshotStreamUpload')->methods(['POST']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
     anchor='    public function getProjectDir()'
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
@@ -60,8 +67,8 @@ else:
 if (!\Tensekai\Adapters\Symfony\Symfony::serve(static fn()=>new FixtureKernel(bin2hex(random_bytes(8)))))
     throw new RuntimeException('Official Symfony registration failed');"""
 path.write_text(source)
-bootstrap=out/'bootstrap.php'
-source=f"<?php\ndeclare(strict_types=1);\n$root=getenv('TENSEI_APP');\nrequire $root.'/vendor/autoload.php';\nrequire {json.dumps(str(fixture))};\n"+registration+"\nunset($root);\n"
+bootstrap=app/'public/index.php'
+source=f"<?php\ndeclare(strict_types=1);\n$root=dirname(__DIR__);\nrequire $root.'/vendor/autoload.php';\nrequire {json.dumps(str(fixture))};\n"+registration+"\nunset($root);\n"
 bootstrap.write_text(source)
 (app/'.phrunner-generation').write_text('1\n')
 events=out/'events.log'
@@ -73,25 +80,19 @@ ini.write_text('max_execution_time=0\nmax_input_time=-1\noutput_buffering=0\nopc
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
 config=out/'server.toml'
-config.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
-env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_CI_BUFFERED_STREAM='1',TENSEKAI_PROBE_FIBER_SLOTS='2',
-         TENSEKAI_PROBE_WAIT_BACKEND='reactor',TENSEKAI_CI_ADAPTIVE_READY='1',TENSEKAI_CI_PREBORN_FIBER='1',
-         TENSEKAI_CI_REUSE_FIBER_STACK='1',TENSEKAI_CI_REUSE_FRAMES='1',
-         TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
-         TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_MM_SPLIT='0',
-         TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',
-         SAKER_FIXTURE_DB='0',TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(bootstrap),
-         PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='stream',PHRUNNER_PG_POOL_1_MAX='4',
-         PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_DB_POOL_MAX_TOTAL='4',
-         PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=5432 dbname=stream sslmode=disable client_encoding=UTF8 connect_timeout=3 user=stream password=stream-ci-only',
-         TENSEI_STREAM_EVENTS=str(events),TENSEI_STREAM_FILE=str(file))
-env.pop('TENSEKAI_PROBE_HISTORIC_SCHEDULER',None)
+config.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n[php.isekai]\ncount=32\nprewarm=32\n')
+env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEKAI_CI_','TENSEKAI_PROBE_','TENSEI_','SAKER_EXPERIMENTAL_')) and k!='GITHUB_ACTIONS'}
+env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',SAKER_FIXTURE_DB='0',
+           BUFFERED_STREAM_EVENTS=str(events),BUFFERED_STREAM_FILE=str(file),
+           PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='stream',PHRUNNER_PG_POOL_1_MAX='4',
+           PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_DB_POOL_MAX_TOTAL='4',
+           PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=5432 dbname=stream sslmode=disable client_encoding=UTF8 connect_timeout=3 user=stream password=stream-ci-only')
 # Materialize Laravel's generated manifests before the filesystem observer starts.
 # Otherwise the first boot creates packages.php/services.php and invalidates
 # the fixture generation before its first request is admitted.
 if framework=='laravel':
     preboot=r'require getenv("TENSEI_APP")."/vendor/autoload.php"; $app=require getenv("TENSEI_APP")."/bootstrap/app.php"; $app->instance("request",\Illuminate\Http\Request::create("/")); $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();'
-    subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=app,env=env,check=True)
+    subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=app,env=dict(env,TENSEI_APP=str(app)),check=True)
     assert (app/'bootstrap/cache/packages.php').is_file() and (app/'bootstrap/cache/services.php').is_file()
 log=out/'server.log'
 with log.open('w') as stream:
@@ -114,8 +115,11 @@ with log.open('w') as stream:
         finally:conn.close()
     def one(id,event):
         return events.read_text().splitlines().count(f'{id} {event}')==1
+    second=None
+    second_log=None
     try:
         wait(lambda:'PHrunner listening on' in log.read_text(),240)
+        assert 'TENSEKAI_PRODUCTION_BUFFERED_READY owner=0 worlds=32' in log.read_text()
         conn=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
         form='item=a%2Bb&row%5B0%5D=one'
         conn.putrequest('POST','/metadata?q=x%2By',skip_host=True)
@@ -132,17 +136,55 @@ with log.open('w') as stream:
         row=json.loads(response.read())
         assert row=={'host':'localhost','port':port,'scheme':'http','protocol':'HTTP/1.1','remote':'127.0.0.1',
             'uri':'/metadata?q=x%2By','query':{'q':'x+y'},'form':{'item':'a+b','row':['one']},
-            'headers':['first','second'],'cookies':{'identity':'a+b','other':'two'},'raw':form,
+            'headers':['first','second'],'cookies':{'identity':'a+b','other':'two'},'raw':form,'native_raw':form,
             'global_query':{'q':'x+y'},'global_form':{'item':'a+b','row':['one']},
             'global_cookie':{'identity':'a+b','other':'two'}},row
         conn.close()
         conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
-        conn.request('POST','/metadata',body='--test--\r\n',headers={'Content-Type':'multipart/form-data; boundary=test'})
+        conn.request('POST','/metadata',body='invalid',headers={'Content-Type':'multipart/form-data'})
         response=conn.getresponse()
-        assert response.status==415
+        assert response.status==400,(response.status,response.read())
         response.read();conn.close()
         assert one('metadata','handle')
+        import hashlib
+        payload=bytes(range(256))*512
+        multipart=(b'--gate\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n'
+                   b'--gate\r\nContent-Disposition: form-data; name="upload"; filename="payload.bin"\r\n'
+                   b'Content-Type: application/octet-stream\r\n\r\n'+payload+b'\r\n--gate--\r\n')
+        for id in ('remove','move'):
+            conn=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
+            conn.request('POST','/upload/'+id,body=multipart,headers={'Content-Type':'multipart/form-data; boundary=gate'})
+            response=conn.getresponse()
+            assert response.status==200,(id,response.status,response.read())
+            row=json.loads(response.read());conn.close()
+            assert row['digest']==hashlib.sha256(payload).hexdigest() and row['name']=='payload.bin' and row['field']=='value',row
+            assert not pathlib.Path(row['path']).exists()
+            assert one(id,'handle') and one(id,'terminate')
+        assert (out/'moved.bin').read_bytes()==payload
+        conn=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
+        conn.connect();conn.sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,32768)
+        conn.request('POST','/upload/upload-disconnect',body=multipart,headers={'Content-Type':'multipart/form-data; boundary=gate'})
+        response=conn.getresponse()
+        assert response.status==200 and response.read(65536)==b'U'*65536
+        upload_path=pathlib.Path((out/'events.log.upload-disconnect').read_text())
+        assert upload_path.is_file()
+        conn.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+        conn.sock.close();response.close();conn.close()
+        wait(lambda:one('upload-disconnect','terminate') and not upload_path.exists())
+        assert one('upload-disconnect','handle') and one('upload-disconnect','content-end')
         state()
+        def db_request():
+            c,r=request('db')
+            try:
+                assert r.status==200 and json.loads(r.read())=={'value':1}
+            finally:c.close()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            pending=executor.submit(db_request)
+            wait(lambda:one('db','handle'))
+            state()
+            assert not pending.done(),'FD wait blocked the owner'
+            pending.result(timeout=15)
+        assert one('db','terminate')
         conn,response=request('slow',True)
         assert response.status==201 and response.getheader('X-Stream-Id')=='slow'
         assert [v for k,v in response.getheaders() if k.lower()=='x-multiple']==['first','second']
@@ -159,6 +201,11 @@ with log.open('w') as stream:
         assert response.read()==b''
         conn.close()
         wait(lambda:one('slow','terminate'))
+        conn,response=request('large')
+        assert response.status==200 and response.read()==b'L'*(128*1024)
+        assert response.getheader('X-Tensei-Owner') is None
+        conn.close()
+        assert one('large','handle') and one('large','terminate')
         conn,response=request('file')
         assert response.status==200 and response.read()==file.read_bytes()
         conn.close()
@@ -183,9 +230,69 @@ with log.open('w') as stream:
                 assert one(id,event),(id,event,events.read_text())
         assert one('file','handle') and one('file','terminate')
         for _ in range(130):state()
+        # Independently hosted application, real TLS and a separate generation.
+        second_app=out/'site-b'
+        shutil.copytree(app,second_app)
+        if framework=='symfony':
+            cache=second_app/'storage/framework/cache'
+            shutil.rmtree(cache,ignore_errors=True)
+            cache.mkdir(parents=True)
+        (second_app/'.phrunner-generation').write_text('1\n')
+        cert=out/'site-b.pem';key=out/'site-b.key'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2',
+                        '-subj','/CN=site-b.test','-addext','subjectAltName=IP:127.0.0.1,DNS:site-b.test',
+                        '-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));tls_port=sock.getsockname()[1]
+        tls_config=out/'site-b.toml'
+        tls_config.write_text(f'[server]\nlisten="127.0.0.1:{tls_port}"\nphp_threads=1\nmax_inflight=32\nhosts=["site-b.test"]\n'
+            f'[server.tls]\ncertificate={json.dumps(str(cert))}\nprivate_key={json.dumps(str(key))}\n'
+            f'[application]\nroot={json.dumps(str(second_app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n[php.isekai]\ncount=32\nprewarm=32\n')
+        second_events=out/'site-b-events.log';second_events.write_text('')
+        second_env=dict(env,BUFFERED_STREAM_EVENTS=str(second_events))
+        if framework=='laravel':
+            subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=second_app,
+                           env=dict(second_env,TENSEI_APP=str(second_app)),check=True)
+        second_log=(out/'site-b-server.log').open('w')
+        second=subprocess.Popen([str(binary),'--config',str(tls_config)],cwd=second_app,
+                                env=second_env,stdout=second_log,stderr=subprocess.STDOUT)
+        def tls_ready():
+            assert second.poll() is None,(out/'site-b-server.log').read_text()[-8000:]
+            return 'PHrunner listening on https://' in (out/'site-b-server.log').read_text()
+        wait(tls_ready,240)
+        assert 'TENSEKAI_PRODUCTION_BUFFERED_READY' in (out/'site-b-server.log').read_text()
+        def tls_request(path):
+            c=http.client.HTTPSConnection('127.0.0.1',tls_port,timeout=15,context=ssl.create_default_context(cafile=str(cert)))
+            try:
+                c.request('GET',path,headers={'Host':f'site-b.test:{tls_port}'})
+                r=c.getresponse()
+                assert r.status==200,(r.status,r.read())
+                return json.loads(r.read())
+            finally:c.close()
+        metadata=tls_request('/metadata')
+        assert metadata['host']=='site-b.test' and metadata['scheme']=='https' and metadata['port']==tls_port,metadata
+        assert tls_request('/stream/state')=={'previous':None}
+        (app/'.phrunner-generation').write_text('2\n')
+        def invalidated():
+            conn,response=request('state')
+            try:
+                response.read()
+                return response.status==503
+            finally:conn.close()
+        wait(invalidated)
+        assert tls_request('/stream/state')=={'previous':None}
         print('BUFFERED_STREAM_GATE_OK',framework,flush=True)
     finally:
-        if process.poll() is None:process.send_signal(signal.SIGINT)
-        assert process.wait(timeout=30)==0,log.read_text()[-8000:]
+        second_rc=0
+        try:
+            if second is not None:
+                if second.poll() is None:second.send_signal(signal.SIGINT)
+                second_rc=second.wait(timeout=30)
+        finally:
+            if second_log is not None:second_log.close()
+            if process.poll() is None:process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=30)==0,log.read_text()[-8000:]
+        assert second_rc==0,(out/'site-b-server.log').read_text()[-8000:]
 assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in log.read_text()
 assert 'rearmed=1' in log.read_text()
+assert 'TENSEKAI_PRODUCTION_BUFFERED_READY' in log.read_text()

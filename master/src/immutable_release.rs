@@ -1,6 +1,13 @@
 //! Strict immutable managed K128 release admission. This runs only at
 //! candidate preparation, not on HTTP requests or normal Classic deployment.
 use std::{fs,io,path::Path,os::unix::fs::MetadataExt};
+#[path="../../src/snapshot_admission.rs"]
+mod snapshot_admission;
+
+pub fn buffered_adapter(config:&Path,worker:&toml::Value)->bool{
+    let Some(root)=worker.get("application").and_then(|a|a.get("root")).and_then(|r|r.as_str()) else{return false};
+    config.parent().is_some_and(|dir|snapshot_admission::supported(&dir.join(root)))
+}
 fn invalid(s:&str)->io::Error{io::Error::other(s)}
 pub fn validate(config:&Path,worker:&toml::Value,probe_owner:bool)->io::Result<()>{
     let app=worker.get("application").and_then(toml::Value::as_table).ok_or_else(||invalid("missing application"))?;
@@ -20,10 +27,13 @@ pub fn validate(config:&Path,worker:&toml::Value,probe_owner:bool)->io::Result<(
             return Err(invalid("probe release requires automatic or 1..8 owners, 128 admission slots and no legacy ISEKAI settings"))
         }
     }else{
-        let settings=php.get("isekai").and_then(toml::Value::as_table).ok_or_else(||invalid("K128 release requires explicit prewarm"))?;
-        if settings.get("count").and_then(toml::Value::as_integer)!=Some(32)||
-           settings.get("prewarm").and_then(toml::Value::as_integer)!=Some(32){
-            return Err(invalid("K128 release requires count=32 and prewarm=32"))
+        if let Some(settings)=php.get("isekai").and_then(toml::Value::as_table){
+            if settings.get("count").and_then(toml::Value::as_integer)!=Some(32)||
+               settings.get("prewarm").and_then(toml::Value::as_integer)!=Some(32){
+                return Err(invalid("K128 release requires count=32 and prewarm=32"))
+            }
+        }else if php.contains_key("isekai")||!buffered_adapter(config,worker){
+            return Err(invalid("K128 release requires explicit prewarm"))
         }
     }
     let dir=config.parent().ok_or_else(||invalid("missing revision directory"))?;
