@@ -12,7 +12,8 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
         try{
             $mysql=getenv('PROBE_SCHEDULER_DB')==='mysql';
             $dsn=$mysql?'mysql:host=127.0.0.1;port=13306;dbname=tensekai;charset=utf8mb4':'pgsql:host=127.0.0.1;port=15432;dbname=tensekai;sslmode=disable;client_encoding=UTF8';
-            $db=new PDO($dsn,'tensekai','tensekai-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false,PDO::ATTR_TIMEOUT=>3]);
+            $user=$mysql&&parse_url($uri,PHP_URL_QUERY)==='fixture_pool=2'?'tensekai_reactor2':'tensekai';
+            $db=new PDO($dsn,$user,'tensekai-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false,PDO::ATTR_TIMEOUT=>3]);
             $result['marker']=$db->query($mysql?'SELECT @tensekai_marker':"SELECT NULLIF(current_setting('tensekai.marker',true),'')")->fetchColumn();
             if($path==='/cancel'||$path==='/slow'||$path==='/short'){
                 $db->exec($mysql?"SET @tensekai_marker='dirty'":"SET tensekai.marker='dirty'");

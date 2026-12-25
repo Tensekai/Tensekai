@@ -26,15 +26,21 @@ if owners in (4,6,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
 config_width=owners in (4,6,8) and width==32
 if config_width:
     env['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2'
+split_mysql=driver=='mysql' and owners==4 and width==32 and os.environ.get('TENSEKAI_CI_COOPERATIVE_ACQUIRE')!='1'
 engine='MYSQL' if driver=='mysql' else 'PG'
 prefix=f'PHRUNNER_{engine}_POOL_1_'
 env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
-            prefix+'MAX':str(pool_limit),prefix+'KEEPALIVE_SECONDS':'0'})
+            prefix+'MAX':str(64 if split_mysql else pool_limit),prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
     assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key),'invalid MySQL fixture public key'
     env.update({prefix+'UPSTREAM':'127.0.0.1:13306',prefix+'USER':'tensekai',
                 prefix+'DB':'tensekai',prefix+'PASSWORD':'tensekai-ci-only',prefix+'RSA_PUBLIC_KEY':key})
+    if split_mysql:
+        # The runtime limits one MySQL profile to 64 physical connections.
+        # Two independent identities allow all 128 worlds to wait without FIFO.
+        subprocess.run(['docker','exec','tensekai-plain-db','mysql','-uroot','-ptensekai-root-ci-only','-e',"CREATE USER IF NOT EXISTS 'tensekai_reactor2'@'%' IDENTIFIED BY 'tensekai-ci-only'; GRANT SELECT ON tensekai.* TO 'tensekai_reactor2'@'%';"],check=True)
+        env.update({'PHRUNNER_MYSQL_POOL_COUNT':'2','PHRUNNER_MYSQL_POOL_2_NAME':'scheduler2','PHRUNNER_MYSQL_POOL_2_MAX':'64','PHRUNNER_MYSQL_POOL_2_KEEPALIVE_SECONDS':'0','PHRUNNER_MYSQL_POOL_2_UPSTREAM':'127.0.0.1:13306','PHRUNNER_MYSQL_POOL_2_USER':'tensekai_reactor2','PHRUNNER_MYSQL_POOL_2_DB':'tensekai','PHRUNNER_MYSQL_POOL_2_PASSWORD':'tensekai-ci-only','PHRUNNER_MYSQL_POOL_2_RSA_PUBLIC_KEY':key})
 else:
     env[prefix+'DSN']='host=127.0.0.1 port=15432 dbname=tensekai sslmode=disable client_encoding=UTF8 connect_timeout=3 user=tensekai password=tensekai-ci-only'
 
@@ -64,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert 0<=owner<owners,r.getheaders()
                 data['owner']=owner
                 assert data['previous'] is None,data
-                if path in ('/slow','/short','/db'):
+                if path.split('?',1)[0] in ('/slow','/short','/db'):
                     assert data['marker'] is None and data['value']==1,data
                 return int(r.getheader('X-Tensei-World')),data
             finally:c.close()
@@ -140,7 +146,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 else:
                     with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
                         for _ in range(384 if config_width else (240 if width==32 else 120)):
-                            for slot,data in pool.map(call,['/short']*clients):
+                            paths=['/short']*clients if not split_mysql else ['/short']*64+['/short?fixture_pool=2']*64
+                            for slot,data in pool.map(call,paths):
                                 key=(data['owner'],slot)
                                 assert key in worlds and data['boot']==boots.setdefault(key,data['boot']),data
                                 worlds[key]+=1

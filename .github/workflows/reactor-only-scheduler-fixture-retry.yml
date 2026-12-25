@@ -1,0 +1,67 @@
+name: Reactor-only scheduler fixture retry
+on:
+  push:
+    branches: [ci/reactor-only-scheduler-fixture-20261226]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scheduler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [mysql, pgsql]
+        backend: [reactor-only]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+      - name: Verify exact optimized binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+          runtime/php -n -l tests/probe_scheduler_fixture.php
+          python3 -m py_compile tests/probe_scheduler.py
+      - name: Seed independent durable database
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Full verified K128, cancellation and all 128 worlds
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'fifo-only' && 'local' || 'reactor' }}
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+        run: |
+          if [[ "${{ matrix.backend }}" != reactor-only ]]; then export TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
+          TENSEKAI_CI_TEST_WORLD_WIDTH=32 python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi-by-32 "${{ matrix.driver }}" 4
+      - name: Saturate one native connection and verify waiters drain
+        if: matrix.backend != 'reactor-only'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'fifo-only' && 'local' || 'reactor' }}
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_TEST_SMALL_POOL: "1"
+        run: python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-single-connection "${{ matrix.driver }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-scheduler-${{ matrix.driver }}-${{ matrix.backend }}
+          path: results
