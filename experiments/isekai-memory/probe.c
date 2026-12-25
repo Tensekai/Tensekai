@@ -48,6 +48,12 @@ struct pm_scan_arg {
 #include "zend_exceptions.h"
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
+#include "Zend/zend_fibers.h"
+#include "main/php_streams.h"
+#include "main/rfc1867.h"
+#include "ext/standard/file.h"
+#include "ext/standard/basic_functions.h"
+#include "ext/session/php_session.h"
 #include "TSRM.h"
 extern int saker_tsrm_probe_create(int);
 extern int saker_tsrm_probe_select(int);
@@ -87,7 +93,17 @@ typedef struct {
     uint64_t alloc_calls,free_calls;
     int fd;
     const unsigned char *resident_image;
-    int uffd,pagemap;
+    int uffd,pagemap,maps_fd;
+    size_t sealed_length;
+    uint64_t sealed_inode,sealed_verified,sealed_full_checks;
+    unsigned sealed_major,sealed_minor;
+    php_stream_context *sealed_default_context;
+    zend_resource *sealed_default_resource;
+    zend_long sealed_resource_floor;
+    HashTable *sealed_shutdown;
+    HashTable sealed_shutdown_header;
+    void *sealed_shutdown_bytes;
+    size_t sealed_shutdown_length;
 #ifdef TENSEKAI_CORE_EPOCH
     pr_epoch *core_epoch;
 #endif
@@ -117,7 +133,7 @@ typedef struct {
 #define PROBE_WORLDS 4
 #endif
 static _Thread_local arena worlds[PROBE_WORLDS];
-static _Thread_local bool resident_reset,tracked_reset,tracked_verify;
+static _Thread_local bool resident_reset,tracked_reset,tracked_verify,sealed_verified_mode;
 static _Thread_local unsigned epoch_k,owner_rank,scan_vec_limit,native_copy_mode;
 static _Thread_local bool native_census,scan_detail;
 static _Thread_local unsigned prefix_mask,map_mode;
@@ -145,7 +161,7 @@ static void epoch_config(void){
     const char *s=getenv("TENSEI_TRACKED_EPOCH");
     if(s){CHECK(!strcmp(s,"1")||!strcmp(s,"8")||!strcmp(s,"32")||!strcmp(s,"64")||!strcmp(s,"128"),"epoch K");epoch_k=(unsigned)atoi(s);}
     epoch_detail=getenv("TENSEI_DETAIL")&&!strcmp(getenv("TENSEI_DETAIL"),"1");
-    CHECK(!epoch_k||tracked_reset,"epoch requires tracked mode");
+    CHECK(!epoch_k||tracked_reset||sealed_verified_mode,"epoch requires verified restore");
     s=getenv("TENSEI_SCAN_VEC");if(s){CHECK(!strcmp(s,"64")||!strcmp(s,"128")||!strcmp(s,"full"),"scan vec");scan_vec_limit=(unsigned)atoi(s);}
     s=getenv("TENSEI_NATIVE_COPY");if(s){CHECK(!strcmp(s,"full")||!strcmp(s,"equal")||!strcmp(s,"block256")||!strcmp(s,"block4096"),"native copy mode");native_copy_mode=!strcmp(s,"equal")?1:!strcmp(s,"block256")?256:!strcmp(s,"block4096")?4096:0;}
     native_census=getenv("TENSEI_NATIVE_CENSUS")&&!strcmp(getenv("TENSEI_NATIVE_CENSUS"),"1");
@@ -153,7 +169,7 @@ static void epoch_config(void){
     s=getenv("TENSEI_NATIVE_PREFIX");
     if(s){CHECK(!strcmp(s,"constants")||!strcmp(s,"all"),"native prefix selection");
         prefix_mask=!strcmp(s,"constants")?4:7;
-        CHECK(tracked_reset&&epoch_k&&!native_copy_mode,"prefix requires epoch tracker");
+        CHECK((tracked_reset||sealed_verified_mode)&&epoch_k&&!native_copy_mode,"prefix requires epoch tracker");
     }
     s=getenv("TENSEI_MAP_COPY");
     if(s){CHECK(!strcmp(s,"full")||!strcmp(s,"equal")||!strcmp(s,"block256")||!strcmp(s,"block4096"),"map copy");
@@ -690,7 +706,17 @@ static void epoch_restore(arena *a,size_t len){
         t=ns();epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
     }
 }
+#include "sealed_restore.inc"
 static void tracked_release(arena *a){
+    if(a->sealed_length){
+        fprintf(stderr,"TENSEI_SEALED_VERIFIED owner=%u world=%d requests=%llu full_checks=%llu epoch=%llu\n",
+                owner_rank,a->marker,(unsigned long long)a->sealed_verified,(unsigned long long)a->sealed_full_checks,
+                (unsigned long long)a->epoch_generation);
+        close(a->maps_fd);close(a->pagemap);free(a->dirty_regions);free(a->sealed_shutdown_bytes);
+        CHECK(munmap((void*)a->resident_image,a->sealed_length)==0,"sealed image release");
+        a->resident_image=NULL;a->sealed_length=0;
+        return;
+    }
     if(a->uffd<0)return;
     struct uffdio_range range={.start=(uintptr_t)a->track_base,.len=a->tracked_len};
     CHECK(ioctl(a->uffd,UFFDIO_UNREGISTER,&range)==0,"tracked unregister");
@@ -752,7 +778,15 @@ static void seal(arena *a,int id){
         memcpy(a->map_image,CG(map_ptr_real_base),entries*sizeof(void*));
     }
     // Replace exactly our own reserved mapping, not any external address.
-    if(resident_reset){
+    if(sealed_verified_mode){
+        size_t length=CAPACITY+a->prefix;
+        void *image=mmap(NULL,length,PROT_READ,MAP_SHARED,a->fd,0);
+        CHECK(image!=MAP_FAILED,"sealed read-only image");
+        a->resident_image=image;
+        void *mapped=mmap(a->track_base,length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,a->fd,0);
+        CHECK(mapped==a->track_base,"sealed same-address image");
+        sealed_setup(a);
+    }else if(resident_reset){
         // Same virtual addresses as bootstrap; retain writable anonymous
         // pages. Sealed read-only image is a separate source for comparisons.
         void *p=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
@@ -884,7 +918,10 @@ static void restore_world(int id){
     detail_step(6,&detail,(a->map_static_size+map_last)*sizeof(void*));
     if(restore_sample){restore_native_ns+=ns()-phase;phase=ns();}
     size_t len=(a->used+4095)&~(size_t)4095;
-    if(block_reset||bulk_reset){
+    if(sealed_verified_mode){
+        sealed_resource_boundary(a);
+        sealed_restore(a);
+    }else if(block_reset||bulk_reset){
         light_restore(a,len);
 #ifdef TENSEKAI_CORE_EPOCH
     }else if(a->core_epoch){
@@ -929,6 +966,10 @@ static void restore_world(int id){
     if(restore_sample){restore_context_ns+=ns()-phase;++restore_samples;}
     if(epoch_k&&a->verify_this){
         uint64_t t=ns();
+        if(sealed_verified_mode){
+            sealed_finish(a,len);
+            sealed_prefix_verify(a);
+        }else{
         CHECK(!memcmp(a->track_base,a->resident_image,a->image_len),"epoch final full-image mismatch");
         for(size_t i=a->image_len;i<a->tracked_len;i++)CHECK(a->track_base[i]==0,"epoch final tail mismatch");
         prefix_verify(a);
@@ -939,6 +980,7 @@ static void restore_world(int id){
         {
             size_t n=tracked_scan(a);epoch_bitmap(a,n);
             CHECK(!memcmp(a->epoch_seen,a->epoch_now,a->epoch_words*sizeof(uint64_t)),"epoch unexpected post-restore write");
+        }
         }
         for(int i=0;i<3;i++)CHECK(!memcmp(HT_GET_DATA_ADDR(a->native_tables[i].address),a->native_tables[i].data,a->native_tables[i].length),"epoch native table bytes");
         CHECK(a->precision_entry->value==a->precision_image.value&&a->precision_entry->modified==a->precision_image.modified,"epoch INI baseline");
@@ -995,13 +1037,14 @@ static void *owner_main(void *arg){
     owner_rank=(unsigned)job->id;
     const char *mode=getenv("TENSEI_RESET_MODE");
     tracked_reset=mode&&(!strcmp(mode,"tracked")||!strcmp(mode,"tracked-verified"));
-    tracked_verify=tracked_reset;
+    sealed_verified_mode=mode&&!strcmp(mode,"sealed-verified");
+    tracked_verify=tracked_reset||sealed_verified_mode;
     epoch_config();
     block_reset=mode&&!strcmp(mode,"resident-block");
     bulk_reset=mode&&!strcmp(mode,"resident-bulk");
     light_verify=block_reset||bulk_reset;
     resident_reset=tracked_reset||block_reset||bulk_reset||(mode&&!strcmp(mode,"resident"));
-    CHECK(!mode||resident_reset||!strcmp(mode,"cow"),"synthetic reset mode");
+    CHECK(!mode||resident_reset||sealed_verified_mode||!strcmp(mode,"cow"),"synthetic reset mode");
     (void)ts_resource(0);
     SG(options)|=SAPI_OPTION_NO_CHDIR;
     CHECK(php_request_startup()==SUCCESS,"owner root startup");

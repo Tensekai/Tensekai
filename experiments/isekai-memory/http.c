@@ -207,7 +207,8 @@ int tensei_owner_init(uint32_t owner){
     bulk_reset=mode&&!strcmp(mode,"resident-bulk");
     light_verify=(block_reset||bulk_reset)&&getenv("TENSEI_GATE_ONLY")&&!strcmp(getenv("TENSEI_GATE_ONLY"),"1");
     tracked_reset=mode&&(!strcmp(mode,"tracked")||!strcmp(mode,"tracked-verified"));
-    tracked_verify=mode&&!strcmp(mode,"tracked-verified");
+    sealed_verified_mode=mode&&!strcmp(mode,"sealed-verified");
+    tracked_verify=sealed_verified_mode||(mode&&!strcmp(mode,"tracked-verified"));
     const char *require_verified=getenv("TENSEI_REQUIRE_VERIFIED_FIXTURE");
     CHECK(!require_verified||!strcmp(require_verified,"1"),"invalid verified fixture setting");
     verified_fixture_required=require_verified!=NULL;
@@ -226,7 +227,7 @@ int tensei_owner_init(uint32_t owner){
         CHECK(getenv("TENSEI_NEUTRAL_CORPUS")&&!strcmp(getenv("TENSEI_NEUTRAL_CORPUS"),"1"),"diagnostic neutral only");
         diag_cost=atoi(diag);resident_reset=true; // same anonymous arena layout as T
     }
-    CHECK(!mode||resident_reset||warm_diagnostic||disposable||!strcmp(mode,"cow"),"reset mode");
+    CHECK(!mode||resident_reset||sealed_verified_mode||warm_diagnostic||disposable||!strcmp(mode,"cow"),"reset mode");
     if(disposable){
         // Warm compiled code and native engine before opening HTTP. The
         // application instance is discarded, never handed to a real request.
@@ -246,8 +247,8 @@ int tensei_owner_init(uint32_t owner){
         const int required=F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL;
         const int seals=fcntl(a->fd,F_GET_SEALS);
         CHECK(seals>=0&&(seals&required)==required&&a->resident_image&&a->image_len&&
-              a->tsrm_image&&a->gc_image&&a->uffd>=0&&a->pagemap>=0&&
-              a->epoch_seen&&a->epoch_now&&a->epoch_words,"verified fixture snapshot not ready");
+              a->tsrm_image&&a->gc_image&&a->pagemap>=0&&
+              ((sealed_verified_mode&&a->sealed_length&&a->maps_fd>=0)||(a->uffd>=0&&a->epoch_seen&&a->epoch_now&&a->epoch_words)),"verified fixture snapshot not ready");
         verified_fixture_ready=true;
         fprintf(stderr,"TENSEI_VERIFIED_FIXTURE_READY owner=%u\n",owner);
     }

@@ -1,0 +1,120 @@
+name: e34ad19 sealed restore matched qualification
+on:
+  push:
+    branches: [integration/e34ad19-verified-restore]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          bash scripts/probe-product-pgo.sh
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  matched:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact common build and runner
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php runtime/tensei-http-probe
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev wrk
+          mkdir -p results
+          uname -a > results/kernel.txt
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          git merge-base --is-ancestor e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249 HEAD || test "$(git rev-parse --verify HEAD^)" = e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249
+      - name: Same original framework fixture and alternating protection comparison
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          TENSEKAI_PAIR_SEALED_RESTORE: "1"
+          TENSEKAI_PAIRED_PRODUCT_PROFILE: PHP and Rust PGO, ThinLTO; same executable for both arms
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor"
+          case "$FRAMEWORK" in
+            laravel) package=laravel/framework; version=13.46.0 ;;
+            symfony) package=symfony/framework-bundle; version=8.2.1 ;;
+          esac
+          printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/vendor/composer.json"
+          runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+          cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
+          python3 "tests/${FRAMEWORK}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
+          python3 benchmarks/competitive_suite.py "$FRAMEWORK" "$RUNNER_TEMP/suite.json"
+          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-sealed-${{ matrix.framework }}
+          path: results
+  restore-gate:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify identical PGO runtime
+        run: |
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+      - name: Isolation, K128, native resource rejection and cancellation
+        run: python3 -u tests/sealed_restore_gate.py runtime/phrunner results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sealed-restore-gates
+          path: results

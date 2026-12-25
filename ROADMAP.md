@@ -1,5 +1,10 @@
 # Tensekai — roadmap and architectural decisions
 
+
+## Original owner restore qualification from e34ad19
+
+The original dispatch, bootstrap, PGO training and ThinLTO build remain the comparison entrypoint. The new protection uses a sealed private file mapping, verifies the exact VMA backing identity, discards every private resident/swapped page and proves the complete remaining mapping can only expose the immutable image. Independent full byte checks cross K128 boundaries; native table, GC, TSRM, map-pointer/INI and resource-boundary checks are retained. The old tracked timing arm is restricted to isolated CI and cannot qualify production. The two framework jobs alternate both arms on the same PGO binary and runner; the separate stress gate exercises growth, contamination, native-resource rejection, retained Fibers and disconnected requests. No FIFO/Reactor, streaming/upload, native session/shutdown or protected deployment changes are imported before the measured restore stage passes. The immutable checkpoint and fix tags preserve those later validated components for separate integration.
+
 ## Current release checkpoint — 2026-12-19
 
 The separate Classic acceleration candidate [b6d1023](https://github.com/Tensekai/Tensekai/commit/b6d1023d7d1337543f434ed9b0710dab8d58ea66) passed [paired Classic qualification](https://github.com/Tensekai/Tensekai/actions/runs/50422165493), [general regression](https://github.com/Tensekai/Tensekai/actions/runs/50422186815), and [consolidated core qualification](https://github.com/Tensekai/Tensekai/actions/runs/50422165429). The paired uninstrumented screen found RPS ratios 0.9954, 1.0037 and 1.0066; all gates passed, but these small differences do not establish a material throughput improvement. Further invasive ZendMM/startup/shutdown/lock optimization requires measured bottleneck evidence; preserve the full Classic lifecycle.

@@ -1196,7 +1196,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             &&inline_persistent&&php_enabled&&(1..=4).contains(&threads)&&inflight==128
             &&isekai.is_none()&&managed.is_empty()&&proxy.is_none()&&private_delivery.is_none()
             &&locked_ini.is_empty()&&required_extensions.is_empty()&&deploy_socket.is_none()
-            &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
+            &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"|"sealed-verified"))
             &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
             &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
                 k.starts_with("PHRUNNER_PROXY_")||k.starts_with("SAKER_MYSQL_HANDLE_")||
