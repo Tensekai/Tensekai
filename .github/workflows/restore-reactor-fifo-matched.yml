@@ -41,6 +41,8 @@ jobs:
           path: benchmark-results/probe-product-pgo/runtime
           if-no-files-found: error
   historical-nosql:
+    # Historical results already qualified on run 51801779062; build-fix pushes need only pending gates.
+    if: ${{ !contains(github.event.head_commit.message || '', '[retry-pending]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:

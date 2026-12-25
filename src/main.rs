@@ -309,6 +309,9 @@ fn response_headers(status:StatusCode,headers:&[u8],body:Body)->Reply{
         while val.first().is_some_and(|b|*b==b' '||*b==b'\t'){val=&val[1..]}
         if let Ok(value)=HeaderValue::from_bytes(val){res.headers_mut().append(name,value);}
     }
+    finish_response_headers(res)
+}
+fn finish_response_headers(mut res:Reply)->Reply{
     // Connection-nominated response fields must never escape the origin hop.
     for name in connection_tokens(res.headers()){res.headers_mut().remove(name);}
     res.headers_mut().remove(header::CONNECTION);
