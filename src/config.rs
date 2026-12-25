@@ -30,6 +30,8 @@ struct Tls { certificate:PathBuf, private_key:PathBuf, #[serde(default)] reject_
 #[serde(deny_unknown_fields)]
 struct Application { root:PathBuf, #[serde(default="default_public")] public:PathBuf, #[serde(default)] observer_root:Option<PathBuf> }
 fn default_isekai_count()->usize{32}
+fn default_restore_verify_interval()->u64{1024}
+fn default_restore_verify_step()->u64{1}
 #[derive(Clone,Copy,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IsekaiConfig{
@@ -45,8 +47,8 @@ impl IsekaiConfig{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Php { #[serde(default)] isekai:Option<IsekaiConfig>, #[serde(default)] extensions:Vec<String>, #[serde(default)] required_extensions:Vec<String>, #[serde(default,rename="runtime_id")] _runtime_id:Option<String>, #[serde(default)] locked_ini:Vec<String>, #[serde(default="default_ini")] ini:PathBuf, #[serde(default)] entrypoints:Option<Vec<String>>, #[serde(default)] application_roots:std::collections::BTreeMap<String,PathBuf>, #[serde(default="default_true")] forward_authorization:bool, #[serde(default)] persistent_bootstrap:Option<PathBuf>, #[serde(default)] persistent:bool, #[serde(default)] persistent_auto:bool, #[serde(default="crate::persistent_watch::default_excludes")] persistent_watch_exclude:Vec<PathBuf> }
-impl Default for Php { fn default()->Self { Self { isekai:None,extensions:Vec::new(),required_extensions:Vec::new(),_runtime_id:None,locked_ini:Vec::new(),ini:default_ini(),entrypoints:None,application_roots:Default::default(),forward_authorization:true,persistent_bootstrap:None,persistent:false,persistent_auto:false,persistent_watch_exclude:crate::persistent_watch::default_excludes() } } }
+struct Php { #[serde(default)] isekai:Option<IsekaiConfig>, #[serde(default="default_restore_verify_interval")] restore_verify_interval:u64, #[serde(default="default_restore_verify_step")] restore_verify_step:u64, #[serde(default)] extensions:Vec<String>, #[serde(default)] required_extensions:Vec<String>, #[serde(default,rename="runtime_id")] _runtime_id:Option<String>, #[serde(default)] locked_ini:Vec<String>, #[serde(default="default_ini")] ini:PathBuf, #[serde(default)] entrypoints:Option<Vec<String>>, #[serde(default)] application_roots:std::collections::BTreeMap<String,PathBuf>, #[serde(default="default_true")] forward_authorization:bool, #[serde(default)] persistent_bootstrap:Option<PathBuf>, #[serde(default)] persistent:bool, #[serde(default)] persistent_auto:bool, #[serde(default="crate::persistent_watch::default_excludes")] persistent_watch_exclude:Vec<PathBuf> }
+impl Default for Php { fn default()->Self { Self { isekai:None,restore_verify_interval:default_restore_verify_interval(),restore_verify_step:default_restore_verify_step(),extensions:Vec::new(),required_extensions:Vec::new(),_runtime_id:None,locked_ini:Vec::new(),ini:default_ini(),entrypoints:None,application_roots:Default::default(),forward_authorization:true,persistent_bootstrap:None,persistent:false,persistent_auto:false,persistent_watch_exclude:crate::persistent_watch::default_excludes() } } }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
@@ -78,6 +80,8 @@ pub struct Config {
     pub persistent:bool,
     pub persistent_auto:bool,
     pub isekai:Option<IsekaiConfig>,
+    pub restore_verify_interval:u64,
+    pub restore_verify_step:u64,
     pub persistent_watch_exclude:Vec<PathBuf>,
     pub tls:Option<(PathBuf,PathBuf)>,
     pub reject_expired:bool,
@@ -116,6 +120,9 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         return Err("nonzero loopback listener or explicitly managed public handoff required".into());
     }
     if !(1..=128).contains(&threads) {return Err("PHP threads must be 1..128".into());}
+    if raw.php.restore_verify_interval==0||raw.php.restore_verify_step>raw.php.restore_verify_interval{
+        return Err("restore_verify_interval must be positive and restore_verify_step must be 0..=restore_verify_interval".into())
+    }
     if let Some(settings)=raw.php.isekai{
         if !(1..=32).contains(&settings.count)||settings.prewarm_count()>settings.count{
             return Err("php.isekai.count must be 1..32; prewarm must be 0..count".into());
@@ -236,7 +243,7 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
     let proxy=raw.proxy.map(|c|c.compile(base,&root,listen)).transpose()?;
     let private_delivery=raw.private_delivery.map(|c|c.compile(&root,&public)).transpose()?;
     if bandwidth.is_some()&&proxy.as_ref().is_some_and(|p|p.has_websocket()){return Err("WebSocket routes cannot use HTTP response bandwidth policy".into())}
-    Ok(Config{listen,threads,inflight,root,observer_root,public,entrypoints:scripts,application_roots,ini,locked_ini:raw.php.locked_ini,required_extensions:raw.php.required_extensions,extensions:raw.php.extensions,forward_authorization:raw.php.forward_authorization,persistent_bootstrap:raw.php.persistent_bootstrap,persistent:raw.php.persistent,persistent_auto:raw.php.persistent_auto,isekai:raw.php.isekai,persistent_watch_exclude:raw.php.persistent_watch_exclude,tls,reject_expired,static_policy:raw.static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy,private_delivery})
+    Ok(Config{listen,threads,inflight,root,observer_root,public,entrypoints:scripts,application_roots,ini,locked_ini:raw.php.locked_ini,required_extensions:raw.php.required_extensions,extensions:raw.php.extensions,forward_authorization:raw.php.forward_authorization,persistent_bootstrap:raw.php.persistent_bootstrap,persistent:raw.php.persistent,persistent_auto:raw.php.persistent_auto,isekai:raw.php.isekai,restore_verify_interval:raw.php.restore_verify_interval,restore_verify_step:raw.php.restore_verify_step,persistent_watch_exclude:raw.php.persistent_watch_exclude,tls,reject_expired,static_policy:raw.static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy,private_delivery})
 }
 pub fn load(args:&[String])->Result<Config> {load_mode(args,false,false,false)}
 pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {

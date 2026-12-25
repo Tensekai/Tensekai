@@ -12,12 +12,14 @@ struct Header { name:Span, value:Span }
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }
 extern "C" {
     fn tensei_global_init(ini:*const c_char)->i32;
+    fn tensei_configure_restore_verification(interval:u64,step:u64)->i32;
     fn tensei_global_end();
     fn tensei_owner_init(owner:u32)->i32;
     fn tensei_owner_end();
     fn tensei_http_request(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,window:u32)->i32;
 }
-pub fn init(ini:&CString)->Result<(),Box<dyn std::error::Error>>{
+pub fn init(ini:&CString,interval:u64,step:u64)->Result<(),Box<dyn std::error::Error>>{
+    if unsafe{tensei_configure_restore_verification(interval,step)}!=1{return Err("invalid restore verification configuration".into())}
     if unsafe{tensei_global_init(ini.as_ptr())}!=1{return Err("probe startup failed".into())}
     Ok(())
 }

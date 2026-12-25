@@ -11,6 +11,9 @@ public = "public"
 
 [php]
 ini = "php.ini"
+# Additional complete restore checks in the original owner benchmark.
+restore_verify_interval = 1024
+restore_verify_step = 1
 
 # Optional, experimental: use the same public/index.php with native callbacks.
 # persistent = true

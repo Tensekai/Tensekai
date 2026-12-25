@@ -137,6 +137,21 @@ static bool block_pick(uint64_t seq,uint64_t seed,unsigned bits){
     uint64_t mask=(UINT64_C(1)<<bits)-1;
     return (seq&mask)==(mix64(seed^(seq>>bits))&mask);
 }
+/* Set before PHP owner creation. The original first-request and mandatory
+ * tracked-verified checks are independent of this additional schedule. */
+static uint64_t restore_verify_interval=1024,restore_verify_step=1;
+static bool restore_verify_pick(uint64_t seq,uint64_t seed){
+    const uint64_t interval=restore_verify_interval,step=restore_verify_step;
+    if(!step)return false;
+    if(step==interval)return true;
+    if(interval==1024&&step==1)return block_pick(seq,seed,10);
+    const uint64_t block=seq/interval,pos=seq%interval;
+    const uint64_t offset=mix64(seed^block)%interval;
+    const uint64_t relative=pos>=offset?pos-offset:interval-(offset-pos);
+    // Circularly shift equally spaced positions; exactly step selections
+    // per complete interval, without multiplication overflow.
+    return ((__uint128_t)relative*step)%interval<step;
+}
 static _Thread_local bool epoch_detail, epoch_word_ranges;
 static _Thread_local uint64_t epoch_new,epoch_overlap,epoch_final_diff,epoch_final_same,epoch_rearms,epoch_verify_ns,epoch_profiled,epoch_peak,epoch_growth_bytes;
 static _Thread_local uint64_t step_ns[10],step_bytes[10],step_calls[10];
@@ -853,7 +868,7 @@ static void restore_world(int id){
 #endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
-    a->verify_this=tracked_verify||a->restore_seq==0||block_pick(a->restore_seq,a->verify_seed,10);
+    a->verify_this=tracked_verify||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
     ++a->restore_seq;
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;

@@ -1043,7 +1043,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if args.iter().any(|x|x=="--help"||x=="-h"){
         println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
     }
-    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
+    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
     if handoff_sock.is_some()&&hosts.is_empty(){return Err("experimental handoff requires explicit site hosts".into())}
     let deploy_socket=std::env::var_os("TENSEKAI_DEPLOY_CONTROL_SOCKET").map(PathBuf::from);
@@ -1210,6 +1210,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
+    if !probe_owner&&(restore_verify_interval!=1024||restore_verify_step!=1){
+        return Err("restore verification tuning requires the original owner CI benchmark".into())
+    }
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
     let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){
@@ -1501,7 +1504,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             return Err("probe owner fixture path mismatch".into())
         }
         phrunner::mysql_wire::start_native_from_env()?;
-        probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?)?;
+        probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?,restore_verify_interval,restore_verify_step)?;
     }
     if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
         phrunner::mysql_wire::start_native_from_env()?;

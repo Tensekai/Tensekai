@@ -169,6 +169,14 @@ extern void pr_mysqlnd_probe_tracking_enable(void);
 extern void pr_pg_probe_tracking_enable(void);
 #endif
 static char *embed_argv[]={"tensei-http",NULL};
+#ifdef TENSEKAI_PRODUCT_PROBE
+int tensei_configure_restore_verification(uint64_t interval,uint64_t step){
+    if(!interval||step>interval)return 0;
+    restore_verify_interval=interval;
+    restore_verify_step=step;
+    return 1;
+}
+#endif
 int tensei_global_init(const char *ini){
     CHECK(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true"),"CI only");
     read_literal_plan();
@@ -478,6 +486,9 @@ void tensei_owner_end(void){
         CHECK(prefix_checked>=tracked_checks,"prefix HTTP coverage");
         fprintf(stderr,"TENSEI_PREFIX_PROFILE owner=%u bytes=%llu copied=%llu checks=%llu\n",owner_rank,(unsigned long long)prefix_bytes,(unsigned long long)prefix_copied,(unsigned long long)prefix_checked);
     }
+    if(tracked_reset)fprintf(stderr,"TENSEI_RESTORE_VERIFY owner=%u interval=%llu step=%llu full_mode=%d requests=%llu complete=%llu rearms=%llu\n",
+        owner_rank,(unsigned long long)restore_verify_interval,(unsigned long long)restore_verify_step,(int)tracked_verify,
+        (unsigned long long)http_requests,(unsigned long long)tracked_checks,(unsigned long long)epoch_rearms);
     if(epoch_k)fprintf(stderr,"TENSEI_EPOCH_PROFILE K=%u requests=%llu new_pages=%llu overlap_pages=%llu union_peak=%llu rearms=%llu final_diff=%llu final_same=%llu detail_requests=%llu growth_bytes=%llu verification_us=%.3f\n",
         epoch_k,(unsigned long long)http_requests,(unsigned long long)epoch_new,(unsigned long long)epoch_overlap,(unsigned long long)epoch_peak,(unsigned long long)epoch_rearms,(unsigned long long)epoch_final_diff,(unsigned long long)epoch_final_same,(unsigned long long)epoch_profiled,(unsigned long long)epoch_growth_bytes,tracked_checks?(double)epoch_verify_ns/tracked_checks/1000:0);
     if(epoch_detail){

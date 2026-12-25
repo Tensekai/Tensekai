@@ -8,9 +8,31 @@ from service_metrics import snapshot,delta
 product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:7])
 frozen=pathlib.Path(sys.argv[7]).resolve() if len(sys.argv)>7 else None
 training=os.getenv('TENSEKAI_PROBE_TRAIN')=='1'
+verify_matrix=os.getenv('TENSEKAI_RESTORE_VERIFY_MATRIX')=='1' and not training
 before_product=os.getenv('TENSEKAI_PAIRED_PRODUCT_CONTROL')
 arms=['product'] if training else ['probe','product']+(['historic'] if frozen else [])+(['before-product'] if before_product else [])
 product_arms={'product','before-product'}
+if verify_matrix:
+    arms=['step-0','step-1','step-10']
+    product_arms=set(arms)
+
+def expected_verifications(owner,requests,step):
+    # Independent construction of the evenly spaced slots in each block.
+    if not requests:return 0
+    if not step:return 1
+    mask=(1<<64)-1
+    def mix(x):
+        x=(x+0x9e3779b97f4a7c15)&mask
+        x=((x^(x>>30))*0xbf58476d1ce4e5b9)&mask
+        x=((x^(x>>27))*0x94d049bb133111eb)&mask
+        return x^(x>>31)
+    seed=mix(0x7ef105ac^(owner<<32))
+    def slots(block):
+        offset=mix(seed^block)%1024
+        return {(offset+(j*1024+step-1)//step)%1024 for j in range(step)}
+    whole,tail=divmod(requests,1024)
+    return whole*step+sum(slot<tail for slot in slots(whole))+(0 not in slots(0))
+
 
 out.mkdir(parents=True,exist_ok=True)
 suite=json.loads(suite.read_text())
@@ -40,15 +62,20 @@ with tempfile.TemporaryDirectory() as td:
             assert (app/'bootstrap/cache'/name).is_file(),name
     for repeat in (range(1) if training else range(-1,3)):
         for arm in arms[repeat%len(arms):]+arms[:repeat%len(arms)]:
+            if verify_matrix and repeat<0 and arm!='step-1':continue
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             conf=td/'server.toml'
             conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
+            if verify_matrix:
+                step=int(arm.removeprefix('step-'))
+                with conf.open('a') as settings:
+                    settings.write(f'restore_verify_interval=1024\nrestore_verify_step={step}\n')
             child=env.copy()
             child.update(TENSEI_RESET_MODE='tracked-verified' if repeat<0 else 'tracked',
                          TENSEI_PHASE_TELEMETRY='1' if repeat<0 else '0')
             if arm in product_arms:
                 child['TENSEKAI_CI_PROBE_OWNER']='1'
-                args=[str(product if arm=='product' else pathlib.Path(before_product).resolve()),'--config',str(conf)]
+                args=[str(product if arm=='product' or verify_matrix else pathlib.Path(before_product).resolve()),'--config',str(conf)]
             else:args=[str(frozen if arm=='historic' else probe),str(port),str(ini),'4']
             log=out/f'{repeat}-{arm}.log'
             with log.open('w') as stream:
@@ -120,6 +147,16 @@ with tempfile.TemporaryDirectory() as td:
                 assert p.returncode==0
                 assert log.read_text().count('TENSEI_HTTP_OWNER_DRAINED')==4
                 if arm in product_arms:assert 'TENSEKAI_PRODUCT_PROBE_DRAINED owners=4' in log.read_text()
-summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in ('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')} for c in (1,64)} for arm in arms}
+                if verify_matrix:
+                    proofs=re.findall(r'TENSEI_RESTORE_VERIFY owner=(\d+) interval=(\d+) step=(\d+) full_mode=(\d+) requests=(\d+) complete=(\d+) rearms=(\d+)',log.read_text())
+                    assert len(proofs)==4 and {int(row[0]) for row in proofs}==set(range(4)),proofs
+                    for owner,interval,configured,full,requests,complete,rearms in (map(int,row) for row in proofs):
+                        assert interval==1024 and configured==step and full==int(repeat<0),proofs
+                        assert requests>=128 and rearms==requests//128,proofs
+                        expected=requests if full else expected_verifications(owner,requests,step)
+                        assert complete==expected,(arm,owner,requests,complete,expected)
+
+metrics=('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')+ (('rss_kib','pss_kib') if verify_matrix else ())
+summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in metrics} for c in (1,64)} for arm in arms}
 (out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':os.getenv('TENSEKAI_PAIRED_PROBE_PROFILE','matched O2, no PGO'),'product':os.getenv('TENSEKAI_PAIRED_PRODUCT_PROFILE','matched O2, no PGO'),'before-product':'pinned same original owner, O2 no PGO','historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
 print('PRODUCT_PROBE_SUMMARY',json.dumps(summary),flush=True)
