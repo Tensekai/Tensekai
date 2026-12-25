@@ -42,7 +42,7 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         if(i){
             sched_db_scope(i+1);
             if(snapshot_stream_enabled){
-                create_with_seed_ex(i,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true);
+                create_with_seed_ex(i,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true,snapshot_lifecycle_capture);
                 CHECK(!snapshot_registration_target,"snapshot bootstrap registration missing");
             }else create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
@@ -225,6 +225,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
         /* On timeout/disconnect resume the trusted driver's original call
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
+        if(readable!=1)s->stream.cancelled=true;
         if(readable==1)sched_wait_scope(fiber);
         if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks){

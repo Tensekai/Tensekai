@@ -289,7 +289,7 @@ int tensei_owner_init(uint32_t owner){
 #endif
 #ifdef TENSEKAI_PRODUCT_PROBE
             if(snapshot_stream_enabled){
-                create_with_seed_ex(0,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true);
+                create_with_seed_ex(0,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true,snapshot_lifecycle_capture);
                 CHECK(!snapshot_registration_target,"snapshot bootstrap registration missing");
             }else create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
 #else

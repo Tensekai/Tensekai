@@ -69,3 +69,54 @@ function snapshotStreamUpload(\Symfony\Component\HttpFoundation\Request $request
     }
     return new JsonResponse(['path'=>$path,'digest'=>$digest,'field'=>$request->request->get('field'),'name'=>$file->getClientOriginalName()]);
 }
+
+function snapshotLifecycleResponse(\Symfony\Component\HttpFoundation\Request $request,string $id):Response {
+    snapshotStreamEvent($id,'handle');
+    if($id==='lifecycle-state')return new JsonResponse([
+        'id'=>session_id(),'status'=>session_status(),'name'=>session_name(),
+        'secure'=>ini_get('session.cookie_secure'),'session'=>$_SESSION??null,
+    ]);
+    if($id==='shutdown'||$id==='shutdown-exit'){
+        register_shutdown_function(static function()use($id):void {
+            snapshotStreamEvent($id,'shutdown');
+            echo '|shutdown:'.($_GET['lifecycle']??'missing');
+            if($id==='shutdown-exit')exit('|exit');
+            register_shutdown_function(static function()use($id):void {
+                snapshotStreamEvent($id,'appended');echo '|appended';
+            });
+        });
+        register_shutdown_function(static function()use($id):void {
+            snapshotStreamEvent($id,'next');
+            echo '|next';
+        });
+        return new Response('body');
+    }
+    if($id==='custom'){
+        session_name('CUSTOM');
+        session_set_cookie_params(['secure'=>true,'httponly'=>true]);
+    }
+    if(!session_start())throw new RuntimeException('Native session start failed');
+    if($id==='regenerate'&&!session_regenerate_id(true))throw new RuntimeException('Native session regeneration failed');
+    if($id==='session-stream-ok'){
+        $_SESSION['identity']='streamed';
+        register_shutdown_function(static function()use($id):void {
+            snapshotStreamEvent($id,'shutdown');echo '|shutdown';
+        });
+        return new StreamedResponse(static function():void {echo 'first';},200,['Content-Type'=>'text/plain']);
+    }
+    if($id==='session-stream'){
+        $_SESSION['identity']='cancelled';
+        register_shutdown_function(static function()use($id):void {
+            snapshotStreamEvent($id,'shutdown');
+        });
+        return new StreamedResponse(static function():void {
+            for($i=0;$i<256;$i++)echo str_repeat('S',65536);
+        },200,['Content-Type'=>'application/octet-stream']);
+    }
+    if($request->query->has('value'))$_SESSION['identity']=$request->query->getString('value');
+    $row=['id'=>session_id(),'identity'=>$_SESSION['identity']??null,'name'=>session_name()];
+    if($id==='close')session_write_close();
+    if($id==='abort'){$_SESSION['identity']='aborted';session_abort();}
+    if($id==='destroy')session_destroy();
+    return new JsonResponse($row);
+}

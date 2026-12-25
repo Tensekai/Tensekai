@@ -3,6 +3,7 @@
 #include "main/php_output.h"
 #include "main/php_streams.h"
 #include "main/rfc1867.h"
+#include "Zend/zend_smart_str.h"
 #include <sys/socket.h>
 extern int pr_snapshot_stream_start(void *,int,const unsigned char *,size_t);
 extern int pr_snapshot_stream_budget(void *,size_t);
@@ -16,9 +17,13 @@ typedef struct {
     sapi_request_info neutral_request;
     zend_string *input_method,*input_uri,*input_query,*input_type;
     zend_long resource_floor;
-    uint32_t shutdown_count;
     HashTable *shutdown_table;
-    bool input_open,body_parsed,upload_progress;
+    arena *world;
+    sapi_headers_struct neutral_headers;
+    unsigned char neutral_headers_sent;
+    smart_str shutdown_output;
+    zval cleanup;
+    bool input_open,body_parsed,upload_progress,invoked,finished,finishing,cancelled;
 
 } snapshot_stream;
 static _Thread_local snapshot_stream *selected_stream;
@@ -26,6 +31,7 @@ static size_t (*snapshot_original_write)(const char *,size_t);
 
 static size_t (*snapshot_original_read)(char *,size_t);
 static zif_handler snapshot_original_parse_body;
+#include "probe_lifecycle.inc"
 
 static size_t snapshot_input_read(char *buf,size_t len){
     snapshot_stream *s=selected_stream;
@@ -55,8 +61,8 @@ static void snapshot_input_begin(snapshot_stream *s,span body,zval *params){
     s->neutral_request=SG(request_info);
     s->input=body;s->input_offset=0;s->input_open=true;
     s->resource_floor=EG(regular_list).nNextFreeElement;
-    s->shutdown_table=BG(user_shutdown_function_names);
-    s->shutdown_count=s->shutdown_table?zend_hash_num_elements(s->shutdown_table):0;
+    ZVAL_UNDEF(&s->cleanup);
+    snapshot_lifecycle_begin(s);
     s->input_method=zend_string_copy(Z_STR(params[0]));
     s->input_uri=zend_string_copy(Z_STR(params[1]));
     zval *query=zend_hash_str_find(Z_ARRVAL(params[4]),"QUERY_STRING",sizeof("QUERY_STRING")-1);
@@ -97,12 +103,7 @@ static void snapshot_input_end(snapshot_stream *s){
     if(s->input_query)zend_string_release(s->input_query);
     if(s->input_type)zend_string_release(s->input_type);
     s->input_open=false;s->input=(span){0};
-    bool session_active=PS(session_status)==php_session_active;
-    if(session_active)php_session_flush(0);
-    CHECK(!session_active,"snapshot request retained a native session");
-    CHECK(BG(user_shutdown_function_names)==s->shutdown_table&&
-          (!s->shutdown_table||zend_hash_num_elements(s->shutdown_table)==s->shutdown_count),
-          "snapshot request retained a shutdown callback");
+    snapshot_lifecycle_end(s);
     CHECK(!retained,"snapshot request retained a native resource");
 }
 
@@ -110,6 +111,12 @@ static void snapshot_input_end(snapshot_stream *s){
 static size_t snapshot_stream_write(const char *buf,size_t len){
     snapshot_stream *s=selected_stream;
     if(!s)return snapshot_original_write(buf,len);
+    if(s->finishing&&(s->cancelled||s->failed))return len;
+    if(s->finishing&&s->fd<0){
+        size_t used=s->shutdown_output.s?ZSTR_LEN(s->shutdown_output.s):0;
+        if(len>16u*1024u*1024u-used){s->failed=1;return len;}
+        smart_str_appendl(&s->shutdown_output,buf,len);return len;
+    }
     if(!s->active){
         s->failed=1;pr_snapshot_stream_fail(s->transport);return 0;
     }
@@ -127,6 +134,7 @@ static size_t snapshot_stream_write(const char *buf,size_t len){
     }
     s->failed=1;
     pr_snapshot_stream_fail(s->transport);
+    if(s->finishing)return len;
     if(!EG(exception)){
         zend_throw_exception(zend_ce_exception,"Snapshot response interrupted",0);
         if(EG(exception)){
@@ -159,9 +167,14 @@ PHP_FUNCTION(tensekai_snapshot_stream){
         zend_throw_error(NULL,"Snapshot streaming unavailable in this request");
         RETURN_THROWS();
     }
+    SG(sapi_headers).http_response_code=(int)status;
+    if(sapi_send_headers()==FAILURE&&!EG(exception))zend_throw_error(NULL,"Snapshot native headers failed");
+    if(EG(exception))RETURN_THROWS();
+    status=SG(sapi_headers).http_response_code;
+    zval merged;snapshot_merge_headers(headers,&merged);
     unsigned char lines[16384];size_t used=0;
     zval *pair;
-    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(headers),pair){
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL(merged),pair){
         zval *k,*v;
         if(Z_TYPE_P(pair)!=IS_ARRAY||
            !(k=zend_hash_index_find(Z_ARRVAL_P(pair),0))||
@@ -173,6 +186,7 @@ PHP_FUNCTION(tensekai_snapshot_stream){
            memchr(Z_STRVAL_P(k),':',Z_STRLEN_P(k))||
            strpbrk(Z_STRVAL_P(k),"\r\n")||strpbrk(Z_STRVAL_P(v),"\r\n")||
            memchr(Z_STRVAL_P(k),0,Z_STRLEN_P(k))||memchr(Z_STRVAL_P(v),0,Z_STRLEN_P(v))){
+            zval_ptr_dtor(&merged);
             zend_throw_error(NULL,"Invalid snapshot stream header");
             RETURN_THROWS();
         }
@@ -181,6 +195,7 @@ PHP_FUNCTION(tensekai_snapshot_stream){
         memcpy(lines+used,Z_STRVAL_P(v),Z_STRLEN_P(v));used+=Z_STRLEN_P(v);
         lines[used++]='\n';
     }ZEND_HASH_FOREACH_END();
+    zval_ptr_dtor(&merged);
     s->fd=pr_snapshot_stream_start(s->transport,(int)status,lines,used);
     if(s->fd<0)RETURN_FALSE;
     s->active=1;
@@ -198,6 +213,123 @@ PHP_FUNCTION(tensekai_snapshot_stream){
     }
     if(EG(exception))RETURN_THROWS();
     RETURN_BOOL(!s->failed);
+}
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_snapshot_cleanup,0,1,_IS_BOOL,0)
+    ZEND_ARG_OBJ_INFO(0,callback,Closure,0)
+ZEND_END_ARG_INFO()
+PHP_FUNCTION(tensekai_snapshot_cleanup){
+    zval *callback;
+    ZEND_PARSE_PARAMETERS_START(1,1)
+        Z_PARAM_OBJECT_OF_CLASS(callback,zend_ce_closure)
+    ZEND_PARSE_PARAMETERS_END();
+    snapshot_stream *s=selected_stream;
+    if(!s||!s->invoked||s->finishing||s->finished||!Z_ISUNDEF(s->cleanup)){
+        zend_throw_error(NULL,"Snapshot cleanup registration closed");RETURN_THROWS();
+    }
+    ZVAL_COPY(&s->cleanup,callback);
+    RETURN_TRUE;
+}
+ZEND_BEGIN_ARG_INFO_EX(arginfo_snapshot_invoke,0,0,5)
+    ZEND_ARG_TYPE_INFO(0,method,IS_STRING,0)
+    ZEND_ARG_TYPE_INFO(0,uri,IS_STRING,0)
+    ZEND_ARG_TYPE_INFO(0,body,IS_STRING,0)
+    ZEND_ARG_TYPE_INFO(0,headers,IS_ARRAY,0)
+    ZEND_ARG_TYPE_INFO(0,server,IS_ARRAY,0)
+ZEND_END_ARG_INFO()
+PHP_FUNCTION(tensekai_snapshot_invoke){
+    zval *args[5];
+    ZEND_PARSE_PARAMETERS_START(5,5)
+        Z_PARAM_ZVAL(args[0])
+        Z_PARAM_ZVAL(args[1])
+        Z_PARAM_ZVAL(args[2])
+        Z_PARAM_ZVAL(args[3])
+        Z_PARAM_ZVAL(args[4])
+    ZEND_PARSE_PARAMETERS_END();
+    snapshot_stream *s=selected_stream;
+    if(!s||!s->input_open||s->invoked||!pr_isekai_wait_active()){
+        zend_throw_error(NULL,"Snapshot invocation unavailable");RETURN_THROWS();
+    }
+    s->invoked=true;
+    zval params[5];
+    for(unsigned i=0;i<5;i++)ZVAL_COPY(&params[i],args[i]);
+    zend_result called=call_user_function(EG(function_table),NULL,&s->world->callable,return_value,5,params);
+    for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
+    bool unwind=EG(exception)&&zend_is_unwind_exit(EG(exception));
+    if(unwind){zend_clear_exception();EG(exit_status)=0;}
+    bool application_error=EG(exception)!=NULL||(called!=SUCCESS&&!unwind);
+    if(application_error){
+        s->failed=1;pr_snapshot_stream_fail(s->transport);
+        zend_exception_save();
+    }
+    if(Z_TYPE_P(return_value)!=IS_ARRAY){
+        if(!Z_ISUNDEF_P(return_value))zval_ptr_dtor(return_value);
+        array_init_size(return_value,3);
+        add_next_index_long(return_value,application_error?500:SG(sapi_headers).http_response_code);
+        zval headers;array_init(&headers);add_next_index_zval(return_value,&headers);
+        add_next_index_string(return_value,"");
+    }
+    SEPARATE_ARRAY(return_value);
+    zval *status=zend_hash_index_find(Z_ARRVAL_P(return_value),0);
+    zval *headers=zend_hash_index_find(Z_ARRVAL_P(return_value),1);
+    zval *body=zend_hash_index_find(Z_ARRVAL_P(return_value),2);
+    CHECK(status&&Z_TYPE_P(status)==IS_LONG&&headers&&Z_TYPE_P(headers)==IS_ARRAY&&
+          body&&Z_TYPE_P(body)==IS_STRING,"snapshot lifecycle response");
+    if(s->fd<0&&!SG(headers_sent))SG(sapi_headers).http_response_code=(int)Z_LVAL_P(status);
+    s->finishing=true;s->active=s->fd>=0;
+    if(BG(user_shutdown_function_names))zend_hash_apply(BG(user_shutdown_function_names),snapshot_shutdown_entry);
+    if(EG(exception)&&zend_is_unwind_exit(EG(exception))){zend_clear_exception();EG(exit_status)=0;}
+    if(EG(exception)){s->failed=1;pr_snapshot_stream_fail(s->transport);}
+    php_free_shutdown_functions();
+    BG(user_shutdown_function_names)=s->shutdown_table;
+    if(s->fd<0&&!s->failed&&!EG(exception)&&sapi_send_headers()==FAILURE)s->failed=1;
+
+    // Run the adapter's resource release once, after the last shutdown
+    // callback has had access to the application and its request globals.
+    zend_object *shutdown_error=EG(exception);EG(exception)=NULL;
+    if(!Z_ISUNDEF(s->cleanup)){
+        zval ignored;ZVAL_UNDEF(&ignored);
+        if(call_user_function(EG(function_table),NULL,&s->cleanup,&ignored,0,NULL)!=SUCCESS)s->failed=1;
+        if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
+        zval_ptr_dtor(&s->cleanup);ZVAL_UNDEF(&s->cleanup);
+    }
+    if(shutdown_error){
+        if(EG(exception))OBJ_RELEASE(shutdown_error);
+        else EG(exception)=shutdown_error;
+    }
+    bool live=!application_error&&!s->cancelled&&!s->failed&&!EG(exception);
+    bool headers_sent=SG(headers_sent);
+    // Session save/abort runs after shutdown callbacks and exactly once.
+    zend_object *cleanup_error=EG(exception);EG(exception)=NULL;
+    bool session_ok=snapshot_session_finish(s,live);
+    if(cleanup_error){
+        if(EG(exception))OBJ_RELEASE(cleanup_error);
+        else EG(exception)=cleanup_error;
+    }
+    SG(headers_sent)=headers_sent;
+    if(!session_ok){s->failed=1;pr_snapshot_stream_fail(s->transport);}
+    if(s->fd<0&&!s->failed){
+        if(sapi_send_headers()==FAILURE||EG(exception)){s->failed=1;}
+        else{
+            zval merged;snapshot_merge_headers(headers,&merged);
+            zend_hash_index_update(Z_ARRVAL_P(return_value),1,&merged);
+            Z_LVAL_P(status)=SG(sapi_headers).http_response_code;
+            if(s->shutdown_output.s){
+                size_t a=Z_STRLEN_P(body),b=ZSTR_LEN(s->shutdown_output.s);
+                if(b>16u*1024u*1024u||a>16u*1024u*1024u-b)s->failed=1;
+                else{
+                    zend_string *combined=zend_string_alloc(a+b,0);
+                    memcpy(ZSTR_VAL(combined),Z_STRVAL_P(body),a);
+                    memcpy(ZSTR_VAL(combined)+a,ZSTR_VAL(s->shutdown_output.s),b);
+                    ZSTR_VAL(combined)[a+b]=0;zval_ptr_dtor(body);ZVAL_STR(body,combined);
+                }
+            }
+        }
+    }
+    s->active=0;s->finishing=false;s->finished=true;
+    if(application_error)zend_exception_restore();
+    if(EG(exception))RETURN_THROWS();
+    CHECK(session_ok,"snapshot files session cleanup");
+    CHECK(php_output_get_level()==0,"snapshot shutdown output boundary");
 }
 /* Registration belongs to the selected neutral world and is closed before
  * capture. The ordinary Composer entrypoint supplies the callback once. */
@@ -227,6 +359,8 @@ PHP_FUNCTION(tensekai_snapshot_register){
 }
 static const zend_function_entry snapshot_stream_functions[]={
     PHP_FE(tensekai_snapshot_stream,arginfo_snapshot_stream)
+    PHP_FE(tensekai_snapshot_invoke,arginfo_snapshot_invoke)
+    PHP_FE(tensekai_snapshot_cleanup,arginfo_snapshot_cleanup)
     PHP_FE(tensekai_snapshot_registration,arginfo_snapshot_registration)
     PHP_FE(tensekai_snapshot_register,arginfo_snapshot_register)
     PHP_FE_END

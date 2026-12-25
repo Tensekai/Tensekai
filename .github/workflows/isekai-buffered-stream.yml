@@ -85,11 +85,11 @@ jobs:
           - framework: laravel
             package: laravel/framework
             version: 13.46.0
-            adapter: 7eee82ff2ff0f72ec09a183418fab05afb42c719
+            adapter: ba69c6d9043af256ff86e6f612c87f12ba7ed7eb
           - framework: symfony
             package: symfony/framework-bundle
             version: 8.2.1
-            adapter: 53185dc426a888c7bdf73f2d562ab44cfba07a04
+            adapter: eafac8ab2aefa5d42023d1c20353cb52b2b2e603
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,7 +133,7 @@ jobs:
           runtime/php -n "$(command -v composer)" --working-dir=vendor-install install --no-dev --no-interaction --prefer-dist
           cp vendor-install/composer.lock results/
           printf '%s\n' "$ADAPTER_SHA" > results/adapter-sha.txt
-      - name: Stream, file, backpressure, disconnect, exact-once and K128
+      - name: Native session, shutdown, uploads, streaming, TLS and K128
         run: |
           python3 -u tests/buffered_stream.py runtime/phrunner "${{ matrix.framework }}" "$PWD/vendor-install/vendor" results
       - uses: actions/upload-artifact@v4

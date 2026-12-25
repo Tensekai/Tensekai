@@ -30,6 +30,10 @@ if framework=='laravel':
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
         Route::match(['GET','POST'],'/metadata',static fn()=>snapshotStreamMetadata(request()));
+        Route::get('/lifecycle/{id}',static function(string $id) {
+            app()->terminating(static fn()=>snapshotStreamEvent($id,'terminate'));
+            return snapshotLifecycleResponse(request(),$id);
+        });
         Route::post('/upload/{id}',static function(string $id) {
             app()->terminating(static fn()=>snapshotStreamEvent($id,'terminate'));
             return snapshotStreamUpload(request(),$id);
@@ -51,7 +55,7 @@ else:
     source=path.read_text()
     anchor="        $routes->add('probe'"
     assert source.count(anchor)==1
-    source=source.replace(anchor,"        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('upload','/upload/{id}')->controller('snapshotStreamUpload')->methods(['POST']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
+    source=source.replace(anchor,"        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('upload','/upload/{id}')->controller('snapshotStreamUpload')->methods(['POST']);\n        $routes->add('lifecycle','/lifecycle/{id}')->controller('snapshotLifecycleResponse')->methods(['GET']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
     anchor='    public function getProjectDir()'
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
@@ -68,15 +72,17 @@ if (!\Tensekai\Adapters\Symfony\Symfony::serve(static fn()=>new FixtureKernel(bi
     throw new RuntimeException('Official Symfony registration failed');"""
 path.write_text(source)
 bootstrap=app/'public/index.php'
-source=f"<?php\ndeclare(strict_types=1);\n$root=dirname(__DIR__);\nrequire $root.'/vendor/autoload.php';\nrequire {json.dumps(str(fixture))};\n"+registration+"\nunset($root);\n"
+source=f"<?php\ndeclare(strict_types=1);\n$root=dirname(__DIR__);\nrequire $root.'/vendor/autoload.php';\nrequire {json.dumps(str(fixture))};\n"+r'''register_shutdown_function(static function():void {if(isset($_GET['lifecycle']))echo '|boot:'.$_GET['lifecycle'];});'''+'\n'+registration+"\nunset($root);\n"
 bootstrap.write_text(source)
 (app/'.phrunner-generation').write_text('1\n')
 events=out/'events.log'
 events.write_text('')
 file=out/'download.bin'
 file.write_bytes(bytes(range(256))*4096)
+sessions=out/'sessions';sessions.mkdir()
 ini=out/'php.ini'
-ini.write_text('max_execution_time=0\nmax_input_time=-1\noutput_buffering=0\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nsession.auto_start=0\ndisplay_errors=0\nlog_errors=1\n')
+ini.write_text('max_execution_time=0\nmax_input_time=-1\noutput_buffering=0\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nsession.auto_start=0\nsession.save_handler=files\nsession.use_only_cookies=1\nsession.use_strict_mode=1\nsession.use_trans_sid=0\nsession.cookie_secure=0\nsession.gc_probability=0\ndisplay_errors=0\nlog_errors=1\n')
+with ini.open('a') as f:f.write(f'session.save_path={json.dumps(str(sessions))}\n')
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
 config=out/'server.toml'
@@ -173,6 +179,65 @@ with log.open('w') as stream:
         wait(lambda:one('upload-disconnect','terminate') and not upload_path.exists())
         assert one('upload-disconnect','handle') and one('upload-disconnect','content-end')
         state()
+        def lifecycle(id,cookie=None,query='',slow=False):
+            c=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
+            c.connect()
+            if slow:c.sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,32768)
+            c.request('GET','/lifecycle/'+id+query,headers={'Cookie':cookie} if cookie else {})
+            return c,c.getresponse()
+        def session_call(id,cookie=None,query=''):
+            c,r=lifecycle(id,cookie,query)
+            try:
+                assert r.status==200,(id,r.status,r.read())
+                return json.loads(r.read()),r.getheaders()
+            finally:c.close()
+        alpha,headers=session_call('close',query='?value=alpha')
+        cookie=next(v.split(';',1)[0] for k,v in headers if k.lower()=='set-cookie' and v.startswith('PHPSESSID='))
+        assert cookie=='PHPSESSID='+alpha['id']
+        beta,beta_headers=session_call('close',query='?value=beta')
+        beta_cookie=next(v.split(';',1)[0] for k,v in beta_headers if k.lower()=='set-cookie' and v.startswith('PHPSESSID='))
+        assert beta['id']!=alpha['id'] and beta_cookie!='PHPSESSID='+alpha['id']
+        assert session_call('read',cookie)[0]['identity']=='alpha'
+        assert session_call('abort',cookie)[0]['identity']=='alpha'
+        assert session_call('read',cookie)[0]['identity']=='alpha'
+        assert session_call('read',beta_cookie)[0]['identity']=='beta'
+        custom,custom_headers=session_call('custom',query='?value=custom')
+        assert custom['name']=='CUSTOM' and any(k.lower()=='set-cookie' and v.startswith('CUSTOM=') and 'secure' in v.lower() for k,v in custom_headers)
+        clean,_=session_call('lifecycle-state')
+        assert clean=={'id':'','status':1,'name':'PHPSESSID','secure':'0','session':None},clean
+        c,r=lifecycle('session-stream-ok')
+        streamed_cookie=next(v.split(';',1)[0] for k,v in r.getheaders() if k.lower()=='set-cookie' and v.startswith('PHPSESSID='))
+        assert r.status==200 and r.read()==b'first|shutdown'
+        c.close()
+        assert one('session-stream-ok','handle') and one('session-stream-ok','terminate') and one('session-stream-ok','shutdown')
+        assert session_call('read',streamed_cookie)[0]['identity']=='streamed'
+        old_cookie=cookie
+        rotated,rotate_headers=session_call('regenerate',cookie)
+        cookie=next(v.split(';',1)[0] for k,v in rotate_headers if k.lower()=='set-cookie' and v.startswith('PHPSESSID='))
+        assert cookie!=old_cookie and rotated['identity']=='alpha'
+        # Contended files lock must yield the same owner. On disconnect the
+        # uncommitted session mutation is aborted and the waiter sees alpha.
+        c,r=lifecycle('session-stream',cookie,slow=True)
+        assert r.status==200 and r.read(65536)==b'S'*65536
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            pending=executor.submit(session_call,'read',cookie)
+            state()
+            assert not pending.done(),'contended session returned before lock release'
+            c.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+            c.sock.close();r.close();c.close()
+            assert pending.result(timeout=15)[0]['identity']=='alpha'
+        wait(lambda:one('session-stream','terminate') and one('session-stream','shutdown'))
+        for id,expected in [('shutdown',b'body|boot:token|shutdown:token|next|appended'),
+                            ('shutdown-exit',b'body|boot:token|shutdown:token|exit')]:
+            c,r=lifecycle(id,query='?lifecycle=token')
+            assert r.status==200 and r.read()==expected,(id,r.status)
+            c.close()
+            assert one(id,'handle') and one(id,'terminate') and one(id,'shutdown')
+        assert one('shutdown','next') and one('shutdown','appended') and not one('shutdown-exit','next')
+        # A destroyed ID cannot be read by a subsequent request.
+        session_call('destroy',cookie)
+        assert session_call('read',cookie)[0]['identity'] is None
+        assert session_call('read',beta_cookie)[0]['identity']=='beta'
         def db_request():
             c,r=request('db')
             try:
@@ -244,14 +309,17 @@ with log.open('w') as stream:
                         '-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));tls_port=sock.getsockname()[1]
+        second_sessions=out/'sessions-b';second_sessions.mkdir()
+        second_ini=out/'site-b.ini'
+        second_ini.write_text(ini.read_text().replace(str(sessions),str(second_sessions)))
         tls_config=out/'site-b.toml'
         tls_config.write_text(f'[server]\nlisten="127.0.0.1:{tls_port}"\nphp_threads=1\nmax_inflight=32\nhosts=["site-b.test"]\n'
             f'[server.tls]\ncertificate={json.dumps(str(cert))}\nprivate_key={json.dumps(str(key))}\n'
-            f'[application]\nroot={json.dumps(str(second_app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n[php.isekai]\ncount=32\nprewarm=32\n')
+            f'[application]\nroot={json.dumps(str(second_app))}\n[php]\nini={json.dumps(str(second_ini))}\npersistent=true\n[php.isekai]\ncount=32\nprewarm=32\n')
         second_events=out/'site-b-events.log';second_events.write_text('')
         second_env=dict(env,BUFFERED_STREAM_EVENTS=str(second_events))
         if framework=='laravel':
-            subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=second_app,
+            subprocess.run([str(binary.parent/'php'),'-c',str(second_ini),'-r',preboot],cwd=second_app,
                            env=dict(second_env,TENSEI_APP=str(second_app)),check=True)
         second_log=(out/'site-b-server.log').open('w')
         second=subprocess.Popen([str(binary),'--config',str(tls_config)],cwd=second_app,
@@ -261,10 +329,12 @@ with log.open('w') as stream:
             return 'PHrunner listening on https://' in (out/'site-b-server.log').read_text()
         wait(tls_ready,240)
         assert 'TENSEKAI_PRODUCTION_BUFFERED_READY' in (out/'site-b-server.log').read_text()
-        def tls_request(path):
+        def tls_request(path,cookie=None):
             c=http.client.HTTPSConnection('127.0.0.1',tls_port,timeout=15,context=ssl.create_default_context(cafile=str(cert)))
             try:
-                c.request('GET',path,headers={'Host':f'site-b.test:{tls_port}'})
+                headers={'Host':f'site-b.test:{tls_port}'}
+                if cookie:headers['Cookie']=cookie
+                c.request('GET',path,headers=headers)
                 r=c.getresponse()
                 assert r.status==200,(r.status,r.read())
                 return json.loads(r.read())
@@ -272,6 +342,7 @@ with log.open('w') as stream:
         metadata=tls_request('/metadata')
         assert metadata['host']=='site-b.test' and metadata['scheme']=='https' and metadata['port']==tls_port,metadata
         assert tls_request('/stream/state')=={'previous':None}
+        assert tls_request('/lifecycle/read',beta_cookie)['identity'] is None
         (app/'.phrunner-generation').write_text('2\n')
         def invalidated():
             conn,response=request('state')

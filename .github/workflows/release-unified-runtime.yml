@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-${{ matrix.framework }}
-          ref: ${{ matrix.framework == 'laravel' && '7eee82ff2ff0f72ec09a183418fab05afb42c719' || '53185dc426a888c7bdf73f2d562ab44cfba07a04' }}
+          ref: ${{ matrix.framework == 'laravel' && 'ba69c6d9043af256ff86e6f612c87f12ba7ed7eb' || 'eafac8ab2aefa5d42023d1c20353cb52b2b2e603' }}
           path: _official_adapter
           persist-credentials: false
       - uses: actions/download-artifact@v4

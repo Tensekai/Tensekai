@@ -46,6 +46,9 @@ struct pm_scan_arg {
 #include "zend_alloc.h"
 #include "zend_virtual_cwd.h"
 #include "zend_exceptions.h"
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "ext/standard/basic_functions.h"
+#endif
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
 #ifdef TENSEKAI_PRODUCT_PROBE
@@ -115,6 +118,9 @@ typedef struct {
     zval callable;
 #ifdef TENSEKAI_PRODUCT_PROBE
     zval standby_fiber;
+    bool registered_scheduler;
+    struct {zend_ini_entry *entry;zend_string *value;} session_ini[64];
+    size_t session_ini_count;
 #endif
     int marker;
 } arena;
@@ -782,7 +788,7 @@ static void seal(arena *a,int id){
     CHECK(zend_mm_get_heap()==a->heap,"heap identity after mapping");
     fprintf(stderr,"ISEKAI_MEMORY_BASELINE world=%d heap_bytes=%zu tsrm_bytes=%zu owner=%u thread=%lu map_last=%zu\n",id,a->baseline,isekai_tsrm_image_size(a->tsrm_image),owner_rank,(unsigned long)pthread_self(),a->map_last);
 }
-static void create_with_seed_ex(int id,const char *bootstrap,const char *function,void (*seed)(void),bool registered_scheduler){
+static void create_with_seed_ex(int id,const char *bootstrap,const char *function,void (*seed)(void),bool registered_scheduler,void (*capture)(arena *)){
     arena *a=&worlds[id];reserve(a);arena *ptr=a;
     isekai_mm_arm(&handlers,&ptr,sizeof(ptr));
     CHECK(saker_tsrm_probe_create(id),"create detached TSRM");
@@ -812,13 +818,18 @@ static void create_with_seed_ex(int id,const char *bootstrap,const char *functio
     }
     CHECK(!Z_ISUNDEF(a->callable)&&zend_is_callable(&a->callable,0,NULL),"bootstrap HTTP callback");
 #ifdef TENSEKAI_PRODUCT_PROBE
+    a->registered_scheduler=registered_scheduler;
+    if(capture)capture(a);
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
     if(registered_scheduler||(preborn&&!strcmp(preborn,"1"))){
         CHECK((function||(registered_scheduler&&tracked_reset&&tracked_verify))&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);
-        zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&a->callable);
+        zval invoke;ZVAL_UNDEF(&invoke);
+        if(registered_scheduler)ZVAL_STRING(&invoke,"tensekai_snapshot_invoke");
+        zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,registered_scheduler?&invoke:&a->callable);
+        if(!Z_ISUNDEF(invoke))zval_ptr_dtor(&invoke);
         CHECK(!EG(exception),"preborn constructor");
         if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
         zend_fiber *f=(zend_fiber *)Z_OBJ(a->standby_fiber);
@@ -835,7 +846,7 @@ static void create_with_seed_ex(int id,const char *bootstrap,const char *functio
     CHECK(saker_tsrm_probe_select(-1),"root after capture");
 }
 static void create_with_seed(int id,const char *bootstrap,const char *function,void (*seed)(void)){
-    create_with_seed_ex(id,bootstrap,function,seed,false);
+    create_with_seed_ex(id,bootstrap,function,seed,false,NULL);
 }
 static void create_with_boot(int id,const char *bootstrap,const char *function){
     create_with_seed(id,bootstrap,function,NULL);
@@ -1031,6 +1042,11 @@ static void destroy_worlds_range(int width,int first){
         tracked_release(a);
         prefix_unbind(a);
 #ifdef TENSEKAI_PRODUCT_PROBE
+        if(a->registered_scheduler){
+            php_free_shutdown_functions();
+            for(size_t n=0;n<a->session_ini_count;n++)
+                if(a->session_ini[n].value)zend_string_release(a->session_ini[n].value);
+        }
         if(!Z_ISUNDEF(a->standby_fiber)){
             CHECK(((zend_fiber *)Z_OBJ(a->standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"preborn shutdown boundary");
             zval_ptr_dtor(&a->standby_fiber);ZVAL_UNDEF(&a->standby_fiber);
