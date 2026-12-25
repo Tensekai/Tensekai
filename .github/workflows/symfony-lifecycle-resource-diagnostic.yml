@@ -1,0 +1,143 @@
+name: Symfony lifecycle retained resource diagnostic
+on:
+  push:
+    branches: [ci/buffered-lifecycle-symfony-diagnostics-20261225]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+      - name: Restore patched PHP ZTS SDK
+        id: sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: .build/buffered-stream/php
+          key: buffered-stream-sdk-8.5.13-${{ runner.arch }}-${{ hashFiles('experiments/isekai-tsrm/patch.py','experiments/isekai-memory/patch.py','scripts/patch-mysqlnd-handle.py') }}
+      - name: Build pinned PHP ZTS SDK without benchmark or PGO training
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          mkdir -p .build/buffered-stream
+          cd .build/buffered-stream
+          curl -fL --retry 3 https://www.php.net/distributions/php-8.5.13.tar.xz -o php.tar.xz
+          echo '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f  php.tar.xz' | sha256sum -c -
+          tar -xf php.tar.xz
+          cd php-8.5.13
+          python3 "$root/experiments/isekai-tsrm/patch.py" "$PWD"
+          python3 "$root/experiments/isekai-memory/patch.py" "$PWD"
+          python3 "$root/scripts/patch-mysqlnd-handle.py" "$PWD"
+          ./configure --prefix="$root/.build/buffered-stream/php" --enable-zts --enable-embed=static --disable-cgi --without-pear \
+            --with-openssl --with-curl --with-zlib --enable-mbstring --enable-bcmath --enable-intl \
+            --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --with-pdo-pgsql --with-pgsql \
+            --with-zip --enable-gd --with-jpeg --with-freetype --with-sodium --enable-exif --enable-sockets
+          make -j"$(nproc)"
+          make install
+      - uses: actions/cache/save@v4
+        if: steps.sdk.outputs.cache-hit != 'true'
+        with:
+          path: .build/buffered-stream/php
+          key: buffered-stream-sdk-8.5.13-${{ runner.arch }}-${{ hashFiles('experiments/isekai-tsrm/patch.py','experiments/isekai-memory/patch.py','scripts/patch-mysqlnd-handle.py') }}
+      - name: Build candidate with retained-resource diagnostic
+        run: |
+          export PHP_CONFIG="$PWD/.build/buffered-stream/php/bin/php-config"
+          export CARGO_PROFILE_RELEASE_LTO=thin
+          cargo build --release --features probe-owner-integration --bin phrunner
+          mkdir -p runtime
+          cp target/release/phrunner .build/buffered-stream/php/bin/php runtime/
+          git rev-parse HEAD > runtime/core-sha.txt
+          (cd runtime; sha256sum phrunner php core-sha.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buffered-stream-runtime
+          path: runtime
+          if-no-files-found: error
+  framework:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: stream
+          POSTGRES_PASSWORD: stream-ci-only
+          POSTGRES_DB: stream
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U stream" --health-interval=10s --health-timeout=5s --health-retries=10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: symfony
+            package: symfony/framework-bundle
+            version: 8.2.1
+            adapter: eafac8ab2aefa5d42023d1c20353cb52b2b2e603
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: official-adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: buffered-stream-runtime
+          path: runtime
+      - name: Install runtime dependencies and official Composer package
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+          ADAPTER_SHA: ${{ matrix.adapter }}
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          test "$(git -C official-adapter rev-parse HEAD)" = "$ADAPTER_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          mkdir -p vendor-install results
+          python3 - <<'PY'
+          import json,os,pathlib
+          name='tensekai/adapter-'+os.environ['FRAMEWORK']
+          require={os.environ['PACKAGE']:os.environ['VERSION'],name:'dev-main'}
+          if os.environ['FRAMEWORK']=='symfony':
+              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'^8.2','doctrine/dbal':'^4.3'})
+          data={'name':'tensekai/stream-gate','require':require,'config':{'platform':{'php':'8.5.13'},'allow-plugins':{'symfony/runtime':True}},
+                'repositories':[{'type':'path','url':str(pathlib.Path('official-adapter').resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]}
+          pathlib.Path('vendor-install/composer.json').write_text(json.dumps(data))
+          PY
+          runtime/php -n "$(command -v composer)" --working-dir=vendor-install install --no-dev --no-interaction --prefer-dist
+          cp vendor-install/composer.lock results/
+          printf '%s\n' "$ADAPTER_SHA" > results/adapter-sha.txt
+      - name: Native session, shutdown, uploads, streaming, TLS and K128
+        run: |
+          python3 -u tests/buffered_stream.py runtime/phrunner "${{ matrix.framework }}" "$PWD/vendor-install/vendor" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buffered-stream-${{ matrix.framework }}
+          path: |
+            results/*.log
+            results/*.txt
+            results/composer.lock
+            results/fixture/*.json
+

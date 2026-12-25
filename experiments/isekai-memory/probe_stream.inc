@@ -93,6 +93,9 @@ static void snapshot_input_end(snapshot_stream *s){
             php_stream *stream=resource->ptr;
             if(stream&&(stream==body||stream->enclosing_stream==body))continue;
         }
+        const char *resource_type=zend_rsrc_list_get_rsrc_type(resource);
+        fprintf(stderr,"TENSEKAI_SNAPSHOT_RETAINED_RESOURCE world=%d handle=%lu type=%s refcount=%u cancelled=%d\n",
+                *(int *)SG(server_context),(unsigned long)index,resource_type?resource_type:"unknown",GC_REFCOUNT(resource),(int)s->cancelled);
         retained=true;
     }ZEND_HASH_FOREACH_END();
     if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
