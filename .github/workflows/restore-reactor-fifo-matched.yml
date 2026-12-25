@@ -1,0 +1,303 @@
+name: Original owner checkpoint, Reactor and cooperative pool matched
+on:
+  push:
+    branches: [integration/78c49579-reactor-fifo]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          bash scripts/probe-product-pgo.sh
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner local_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner probe_wake::tests
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  historical-nosql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+          run-id: 51796072585
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: before
+          run-id: 50703564905
+          github-token: ${{ github.token }}
+      - name: Verify exact common PGO runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "78c495796fd8caa1e9956c7b922e0d88f6c5f0cc"
+          (cd before; sha256sum -c SHA256SUMS)
+          test "$(cat before/core-sha.txt)" = "e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249"
+          chmod +x before/phrunner
+          chmod +x runtime/phrunner runtime/tensei-http-probe runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev wrk
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          cp before/core-sha.txt results/before-sha.txt
+          cp before/SHA256SUMS results/before-SHA256SUMS
+      - name: Matched original and sampled-restore checkpoint (NoSQL C1/C64)
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          TENSEKAI_COMPARE_CHECKPOINTS: "1"
+          TENSEKAI_PAIRED_PRODUCT_CONTROL: ${{ github.workspace }}/before/phrunner
+          TENSEKAI_BEFORE_PRODUCT_PROFILE: historical PHP and Rust PGO, ThinLTO
+          TENSEKAI_PAIRED_PRODUCT_PROFILE: Same PHP and Rust PGO, ThinLTO executable
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor"
+          case "$FRAMEWORK" in
+            laravel) package=laravel/framework; version=13.46.0 ;;
+            symfony) package=symfony/framework-bundle; version=8.2.1 ;;
+          esac
+          printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/vendor/composer.json"
+          runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+          cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
+          python3 "tests/${FRAMEWORK}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
+          python3 benchmarks/competitive_suite.py "$FRAMEWORK" "$RUNNER_TEMP/suite.json"
+          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-nosql-${{ matrix.framework }}
+          path: results
+  integrated-nosql:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: before
+          run-id: 51796072585
+          github-token: ${{ github.token }}
+      - name: Verify exact common PGO runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd before; sha256sum -c SHA256SUMS)
+          test "$(cat before/core-sha.txt)" = "78c495796fd8caa1e9956c7b922e0d88f6c5f0cc"
+          chmod +x before/phrunner
+          chmod +x runtime/phrunner runtime/tensei-http-probe runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev wrk
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          cp before/core-sha.txt results/before-sha.txt
+          cp before/SHA256SUMS results/before-SHA256SUMS
+      - name: Matched original and sampled-restore checkpoint (NoSQL C1/C64)
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          TENSEKAI_COMPARE_CHECKPOINTS: "1"
+          TENSEKAI_PAIRED_PRODUCT_CONTROL: ${{ github.workspace }}/before/phrunner
+          TENSEKAI_BEFORE_PRODUCT_PROFILE: historical PHP and Rust PGO, ThinLTO
+          TENSEKAI_PAIRED_PRODUCT_PROFILE: Same PHP and Rust PGO, ThinLTO executable
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor"
+          case "$FRAMEWORK" in
+            laravel) package=laravel/framework; version=13.46.0 ;;
+            symfony) package=symfony/framework-bundle; version=8.2.1 ;;
+          esac
+          printf '{"name":"tensekai/core-fixture","require":{"%s":"%s"},"config":{"platform":{"php":"8.5.13"}}}\n' "$package" "$version" > "$RUNNER_TEMP/vendor/composer.json"
+          runtime/php -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --no-scripts --prefer-dist
+          cp "$RUNNER_TEMP/vendor/composer.lock" results/composer.lock
+          python3 "tests/${FRAMEWORK}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/app" --output results/fixture
+          python3 benchmarks/competitive_suite.py "$FRAMEWORK" "$RUNNER_TEMP/suite.json"
+          python3 -u tests/probe_owner_integration.py runtime/phrunner runtime/tensei-http-probe runtime/php "$RUNNER_TEMP/app" "$RUNNER_TEMP/suite.json" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-nosql-${{ matrix.framework }}
+          path: results
+  scheduler:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [mysql, pgsql]
+        backend: [reactor-only, fifo-only, combined]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact optimized binary and dependencies
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+          runtime/php -n -l tests/probe_scheduler_fixture.php
+          python3 -m py_compile tests/probe_scheduler.py
+      - name: Seed independent durable database
+        run: python3 experiments/isekai-memory/plain-php-db.py "${{ matrix.driver }}" results
+      - name: Full verified K128, cancellation and all 128 worlds
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'fifo-only' && 'local' || 'reactor' }}
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+        run: |
+          if [[ "${{ matrix.backend }}" != reactor-only ]]; then export TENSEKAI_CI_ASYNC_SQL_RESET=1 TENSEKAI_CI_COOPERATIVE_ACQUIRE=1; fi
+          python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler "${{ matrix.driver }}"
+          TENSEKAI_CI_TEST_WORLD_WIDTH=32 python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-multi-by-32 "${{ matrix.driver }}" 4
+      - name: Saturate one native connection and verify waiters drain
+        if: matrix.backend != 'reactor-only'
+        env:
+          TENSEKAI_PROBE_WAIT_BACKEND: ${{ matrix.backend == 'fifo-only' && 'local' || 'reactor' }}
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+          TENSEKAI_CI_TEST_SMALL_POOL: "1"
+        run: python3 -u tests/probe_scheduler.py runtime/phrunner results/scheduler-single-connection "${{ matrix.driver }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-scheduler-${{ matrix.driver }}-${{ matrix.backend }}
+          path: results
+
+  sql:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        latency_us: [0, 500, 1000, 2000, 5000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: baseline
+          run-id: 51796072585
+          github-token: ${{ github.token }}
+      - name: Build the drained HTTP load client
+        run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Verify exact runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner
+          (cd baseline; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "78c495796fd8caa1e9956c7b922e0d88f6c5f0cc"
+          python3 -m py_compile benchmarks/probe-framework-sql.py
+          bash -n scripts/probe-framework-sql-fixture.sh
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp baseline/core-sha.txt results/baseline-sha.txt
+          cp baseline/SHA256SUMS results/baseline-SHA256SUMS
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
+      - name: Seed durable SQL server and identical real framework fixture
+        env:
+          SQL_PG_MAX_CONNECTIONS: "300"
+        run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
+      - name: Inject measured DB response-path delay only
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Matched baseline, Reactor, cooperative FIFO and combined; Classic control
+        env:
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_RESTORE_REACTOR_FIFO_MATRIX: "1"
+          SQL_BASELINE_RUNTIME: ${{ github.workspace }}/baseline
+          SQL_POOL_LIMIT: "64"
+          SQL_EPOCH_WARMUP: "0"
+        run: DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/cairo" "$PWD/results"
+      - name: Restore loopback and record delayed packet counts
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sql-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          path: results
+      - name: Cleanup disposable containers
+        if: always()
+        run: docker rm -f saker-fixture-db tensekai-sql-reference || true
+

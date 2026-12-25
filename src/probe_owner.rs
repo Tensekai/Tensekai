@@ -3,6 +3,8 @@
 //! Not a production activation: a generation change invalidates the fixture;
 //! generic SAPI lifecycle, DB reset and concurrent suspended worlds are pending.
 use super::*;
+#[path="probe_scheduler.rs"]
+mod scheduler;
 #[repr(C)]
 struct Span { ptr:*const u8, len:usize }
 impl Span { fn of(v:&[u8])->Self{Self{ptr:v.as_ptr(),len:v.len()}} }
@@ -27,7 +29,10 @@ pub fn shutdown(owners:usize){
     unsafe{tensei_global_end()};
     println!("TENSEKAI_PRODUCT_PROBE_DRAINED owners={owners}");
 }
-pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize){
+pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
+    if let Ok(width)=std::env::var("TENSEKAI_PROBE_FIBER_SLOTS"){
+        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake);
+    }
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
     let _guard=FailClosed;

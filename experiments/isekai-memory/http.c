@@ -6,6 +6,9 @@
 #include <limits.h>
 #include <openssl/sha.h>
 #include <sys/stat.h>
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "../../native/isekai_wait.h"
+#endif
 typedef struct {const unsigned char *ptr;size_t len;} span;
 typedef struct {span name,value;} http_header;
 typedef struct {
@@ -333,17 +336,22 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
     zend_first_try{
-        ok=call_user_function(EG(function_table),NULL,callable,&retval,4,params)==SUCCESS&&!EG(exception)&&Z_TYPE(retval)==IS_ARRAY;
+        ok=call_user_function(EG(function_table),NULL,callable,&retval,4,params)==SUCCESS&&!EG(exception);
     }zend_catch{ok=0;}zend_end_try();
     if(!ok&&EG(exception)){
         zend_object *ex=EG(exception);zval rv;
         zval *msg=zend_read_property(ex->ce,ex,"message",sizeof("message")-1,1,&rv);
         fprintf(stderr,"TENSEI_HTTP_EXCEPTION class=%s message=%s\n",ZSTR_VAL(ex->ce->name),msg&&Z_TYPE_P(msg)==IS_STRING?Z_STRVAL_P(msg):"unknown");
     }
-    CHECK(ok,"HTTP dispatch");
+    bool discard_reply=false;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    discard_reply=pr_isekai_direct_cancelled();
+#endif
+    CHECK(ok&&(discard_reply||Z_TYPE(retval)==IS_ARRAY),"HTTP dispatch");
     uint64_t marshal_start=ns();
     http_execute+=marshal_start-execute_start;
     if(trace)fprintf(stderr,"TENSEI_HTTP_DISPATCH_OK thread=%lu seq=%llu\n",(unsigned long)pthread_self(),(unsigned long long)http_requests);
+    if(!discard_reply){
     zval *status=zend_hash_index_find(Z_ARRVAL(retval),0),*h=zend_hash_index_find(Z_ARRVAL(retval),1),*b=zend_hash_index_find(Z_ARRVAL(retval),2);
     CHECK(status&&Z_TYPE_P(status)==IS_LONG&&Z_LVAL_P(status)>=100&&Z_LVAL_P(status)<=599&&h&&Z_TYPE_P(h)==IS_ARRAY&&b&&Z_TYPE_P(b)==IS_STRING,"response shape");
     CHECK(Z_STRLEN_P(b)<=out->body_cap,"response body bound");
@@ -377,7 +385,8 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         p[0]=(unsigned char)(kl>>8);p[1]=(unsigned char)kl;p[2]=(unsigned char)(vl>>8);p[3]=(unsigned char)vl;
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
-    zval_ptr_dtor(&retval);
+    }
+    if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
     for(int i=0;i<4;i++)zval_ptr_dtor(&params[i]);
     mm_end(a);
     uint64_t dispatch_end=ns();
@@ -462,7 +471,7 @@ void tensei_owner_end(void){
         (unsigned long long)fault_samples,fault_samples?(double)dispatch_minor/fault_samples:0,fault_samples?(double)dispatch_major/fault_samples:0,
         fault_samples?(double)reset_minor/fault_samples:0,fault_samples?(double)reset_major/fault_samples:0,(unsigned long long)resident_compared,(unsigned long long)resident_copied);
     if(tracked_reset){
-        CHECK(tracked_scans==http_requests&&tracked_pages>0&&tracked_checks>0,"tracked HTTP coverage");
+        CHECK(tracked_scans==http_requests&&(http_requests==0||(tracked_pages>0&&tracked_checks>0)),"tracked HTTP coverage");
         if(tracked_verify)CHECK(tracked_checks==tracked_scans,"tracked verified coverage");
         fprintf(stderr,"TENSEI_TRACKED_PROFILE mode=%s scans=%llu checks=%llu pages_mean=%.3f ranges_mean=%.3f scan_mean_us=%.3f copy_mean_us=%.3f arm_mean_us=%.3f\n",
             tracked_verify?"tracked-verified":"tracked",(unsigned long long)tracked_scans,(unsigned long long)tracked_checks,
@@ -513,3 +522,7 @@ void tensei_owner_end(void){
         destroy_worlds(1);php_request_shutdown(NULL);SG(server_context)=NULL;ts_free_thread();
     }
 }
+
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "probe_scheduler.inc"
+#endif

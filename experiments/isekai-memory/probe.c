@@ -48,6 +48,10 @@ struct pm_scan_arg {
 #include "zend_exceptions.h"
 #include "zend_ini.h"
 #include "zend_map_ptr.h"
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "Zend/zend_fibers.h"
+#include "Zend/zend_interfaces.h"
+#endif
 #include "TSRM.h"
 extern int saker_tsrm_probe_create(int);
 extern int saker_tsrm_probe_select(int);
@@ -109,9 +113,12 @@ typedef struct {
     zend_ini_entry precision_image;
     zend_mm_heap *heap;
     zval callable;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    zval standby_fiber;
+#endif
     int marker;
 } arena;
-#ifdef TENSEKAI_CORE_EPOCH
+#if defined(TENSEKAI_CORE_EPOCH) || defined(TENSEKAI_PRODUCT_PROBE)
 #define PROBE_WORLDS 32
 #else
 #define PROBE_WORLDS 4
@@ -814,6 +821,20 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     if(seed)seed();
     eval_ok(bootstrap,"bootstrap");
     ZVAL_STRING(&a->callable,function);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    ZVAL_UNDEF(&a->standby_fiber);
+    const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
+    if(preborn&&!strcmp(preborn,"1")){
+        CHECK(function&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
+        zval ignored;ZVAL_UNDEF(&ignored);
+        object_init_ex(&a->standby_fiber,zend_ce_fiber);
+        zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&a->callable);
+        CHECK(!EG(exception),"preborn constructor");
+        if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
+        zend_fiber *f=(zend_fiber *)Z_OBJ(a->standby_fiber);
+        CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(a->standby_fiber))==1,"preborn neutral Fiber");
+    }
+#endif
     seal(a,id);
     if(mm_census||mm_split){a->mm_touched=calloc(CAPACITY/4096,1);a->mm_sealed=calloc(CAPACITY/4096,1);CHECK(a->mm_touched&&a->mm_sealed,"allocator census buffer");CHECK(tensei_mm_seal_pages(a->heap,a->base,CAPACITY,a->mm_sealed),"Z1 seal classifier");size_t counts[4]={0};for(size_t i=0;i<a->baseline/4096;i++)++counts[a->mm_sealed[i]];fprintf(stderr,"TENSEI_Z1_SEAL unknown=%zu metadata=%zu free=%zu allocated=%zu\n",counts[0],counts[1],counts[2],counts[3]);}
     if(prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){
@@ -983,8 +1004,8 @@ static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     start=ns();restore_world(id);*reset+=ns()-start;
     CHECK(saker_tsrm_probe_select(-1),"root after discard");
 }
-static void destroy_worlds(int width){
-    for(int i=width-1;i>=0;i--){
+static void destroy_worlds_range(int width,int first){
+    for(int i=width-1;i>=first;i--){
         arena *a=&worlds[i];
         CHECK(saker_tsrm_probe_select(i),"select for shutdown");
 #ifdef TENSEKAI_CORE_EPOCH
@@ -997,6 +1018,12 @@ static void destroy_worlds(int width){
 #endif
         tracked_release(a);
         prefix_unbind(a);
+#ifdef TENSEKAI_PRODUCT_PROBE
+        if(!Z_ISUNDEF(a->standby_fiber)){
+            CHECK(((zend_fiber *)Z_OBJ(a->standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"preborn shutdown boundary");
+            zval_ptr_dtor(&a->standby_fiber);ZVAL_UNDEF(&a->standby_fiber);
+        }
+#endif
         zval_ptr_dtor(&a->callable);
         php_request_shutdown(NULL);
         SG(server_context)=NULL;
@@ -1005,6 +1032,7 @@ static void destroy_worlds(int width){
         free(a->mm_sealed);free(a->mm_touched);free(a->tsrm_image);free(a->gc_image);free(a->map_image);for(int t=0;t<3;t++)free(a->native_tables[t].data);if(a->resident_image)CHECK(munmap((void*)a->resident_image,a->image_len)==0,"release resident image");CHECK(munmap(a->base-a->reserved_prefix,CAPACITY+a->reserved_prefix)==0,"release arena");close(a->fd);
     }
 }
+static void destroy_worlds(int width){destroy_worlds_range(width,0);}
 static void *owner_main(void *arg){
     owner_job *job=arg;
     owner_rank=(unsigned)job->id;

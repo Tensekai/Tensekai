@@ -12,6 +12,10 @@ verify_matrix=os.getenv('TENSEKAI_RESTORE_VERIFY_MATRIX')=='1' and not training
 before_product=os.getenv('TENSEKAI_PAIRED_PRODUCT_CONTROL')
 arms=['product'] if training else ['probe','product']+(['historic'] if frozen else [])+(['before-product'] if before_product else [])
 product_arms={'product','before-product'}
+checkpoint_compare=os.getenv('TENSEKAI_COMPARE_CHECKPOINTS')=='1' and not training
+if checkpoint_compare:
+    assert before_product
+    arms=['before-product','product']
 if verify_matrix:
     arms=['step-0','step-1','step-10']
     product_arms=set(arms)
@@ -156,7 +160,7 @@ with tempfile.TemporaryDirectory() as td:
                         expected=requests if full else expected_verifications(owner,requests,step)
                         assert complete==expected,(arm,owner,requests,complete,expected)
 
-metrics=('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')+ (('rss_kib','pss_kib') if verify_matrix else ())
+metrics=('rps','p50_ms','p95_ms','p99_ms','cpu_us_per_response')+ (('rss_kib','pss_kib') if verify_matrix or checkpoint_compare else ())
 summary={arm:{str(c):{k:statistics.median(r[k] for r in rows if r['arm']==arm and r['c']==c) for k in metrics} for c in (1,64)} for arm in arms}
-(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':os.getenv('TENSEKAI_PAIRED_PROBE_PROFILE','matched O2, no PGO'),'product':os.getenv('TENSEKAI_PAIRED_PRODUCT_PROFILE','matched O2, no PGO'),'before-product':'pinned same original owner, O2 no PGO','historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
+(out/'paired.json').write_text(json.dumps(dict(samples=rows,summary=summary,build_profiles={'probe':os.getenv('TENSEKAI_PAIRED_PROBE_PROFILE','matched O2, no PGO'),'product':os.getenv('TENSEKAI_PAIRED_PRODUCT_PROFILE','matched O2, no PGO'),'before-product':os.getenv('TENSEKAI_BEFORE_PRODUCT_PROFILE','pinned same original owner, O2 no PGO'),'historic':'frozen PHP/Rust PGO + ThinLTO'},cpu_affinity={'server':server,'driver':driver,'shared':bool(set(server.split(','))&set(driver.split(',')))}),indent=2))
 print('PRODUCT_PROBE_SUMMARY',json.dumps(summary),flush=True)

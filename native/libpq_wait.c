@@ -52,10 +52,16 @@ static PGresult *pg_finish(PGconn *conn, int sent)
     // libpq has drained the command can clear its connection error message.
     if (PQsetnonblocking(conn, 0)) goto abandon;
     for (;;) {
-        if (!PQconsumeInput(conn)) goto abandon;
+        // PQisBusy parses already-buffered input without reading the socket.
+        // Consume only when libpq actually lacks a complete result. This
+        // avoids another read/probe on a buffered command completion.
+        if (pg_now_ms() >= until) goto abandon;
         if (PQisBusy(conn)) {
-            if (!pg_wait(conn, until, PR_WAIT_READ)) goto abandon;
-            continue;
+            if (!PQconsumeInput(conn)) goto abandon;
+            if (PQisBusy(conn)) {
+                if (!pg_wait(conn, until, PR_WAIT_READ)) goto abandon;
+                continue;
+            }
         }
         PGresult *next = PQgetResult(conn);
         if (!next) break;

@@ -9,6 +9,7 @@
 #include <ext/mysqlnd/mysqlnd_alloc.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <stdlib.h>
 
 extern int pr_mysql_native_enabled(void);
 extern int pr_mysql_native_matches(const uint8_t *,size_t);
@@ -24,7 +25,10 @@ typedef struct {
 extern int pr_mysql_native_direct_enabled(void);
 extern int pr_mysql_native_mysqli_scoped(void);
 extern size_t pr_mysql_native_select(const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t);
-extern void *pr_mysql_native_open_authenticated(size_t,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t,pr_backend_meta *,int *);
+extern void *pr_mysql_native_open_authenticated(size_t,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,size_t,pr_backend_meta *,int *,int,void **);
+extern int pr_mysql_native_acquire_fd(void *);
+extern void *pr_mysql_native_acquire_finish(void *,pr_backend_meta *);
+extern void pr_mysql_native_acquire_cancel(void *);
 /* Unlike VIO, mysqlnd_conn_data_set_methods retains the pointer, not a
    copy. Both tables must outlive all mysqlnd objects and PHP workers. */
 static MYSQLND_CLASS_METHODS_TYPE(mysqlnd_conn_data) *original_conn;
@@ -37,7 +41,45 @@ static int scoped_mode;
 static int probe_tracking;
 void pr_mysqlnd_probe_tracking_enable(void){probe_tracking=1;}
 static _Thread_local unsigned active_leases;
-unsigned pr_mysqlnd_active_leases(void){return active_leases;}
+/* Scope zero preserves the original synchronous accounting. The scheduler
+ * holds the physical lease in its original detached world, and may not
+ * close another world's stream. Match identity, not just a global count. */
+enum { MYSQL_PROBE_SCOPE_COUNT=33, MYSQL_PROBE_SCOPE_LEASES=64 };
+static _Thread_local unsigned probe_scope;
+static _Thread_local void *probe_world_leases[MYSQL_PROBE_SCOPE_COUNT][MYSQL_PROBE_SCOPE_LEASES];
+void pr_mysqlnd_probe_scope(unsigned scope){
+    if(scope>=MYSQL_PROBE_SCOPE_COUNT||(!probe_tracking&&scope))abort();
+    probe_scope=scope;
+}
+unsigned pr_mysqlnd_active_leases(void){
+    if(!probe_scope)return active_leases;
+    unsigned n=0;
+    for(unsigned i=0;i<MYSQL_PROBE_SCOPE_LEASES;i++)n+=probe_world_leases[probe_scope][i]!=NULL;
+    return n;
+}
+static void mysql_lease_acquired(void *handle){
+    if(!scoped_mode&&!probe_tracking)return;
+    if(!probe_scope){++active_leases;return;}
+    for(unsigned i=0;i<MYSQL_PROBE_SCOPE_LEASES;i++){
+        if(!probe_world_leases[probe_scope][i]){
+            probe_world_leases[probe_scope][i]=handle;
+            return;
+        }
+    }
+    abort();
+}
+static void mysql_lease_released(void *handle){
+    if(!handle)abort();
+    if(!scoped_mode&&!probe_tracking)return;
+    if(!probe_scope){if(!active_leases)abort();--active_leases;return;}
+    for(unsigned i=0;i<MYSQL_PROBE_SCOPE_LEASES;i++){
+        if(probe_world_leases[probe_scope][i]==handle){
+            probe_world_leases[probe_scope][i]=NULL;
+            return;
+        }
+    }
+    abort();
+}
 /* mysqli_init uses mysqlnd's persistent allocator even for noncached
  * connections. Never grant this exception to a PDO persistent object. */
 static bool scoped_mysqli_call(void){
@@ -57,44 +99,41 @@ static ssize_t native_write(php_stream *s,const char *p,size_t n) {
 #include <stdlib.h>
 
 #include "isekai_wait.h"
-extern int pr_mysql_native_wait_target(void *,int *,uint64_t *);
+extern ssize_t pr_mysql_native_read_cooperative(void *,uint8_t *,size_t,int *,uint64_t *);
 extern void pr_mysql_native_wait_cancel(void *);
 
 /* Scheduler-owned Fiber only. Never suspend a nested application Fiber,
  * Classic execution, bootstrap, or a cancellation unwind. */
-static _Thread_local zend_fiber *mysql_wait_owner;
 static _Thread_local int mysql_wait_enabled=-1;
 void pr_mysql_wait_scope(zend_fiber *owner){
     if(mysql_wait_enabled<0){
         const char *mode=getenv("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT");
         mysql_wait_enabled=mode && strcmp(mode,"1")==0;
     }
-    mysql_wait_owner=owner;
+    (void)owner;
 }
 
 static ssize_t native_read(php_stream *s,char *p,size_t n) {
-    // The scheduler retains the world and its exclusive physical lease.
-    if(n && mysql_wait_enabled==1 && mysql_wait_owner && !EG(exception)
-        && EG(active_fiber)==mysql_wait_owner && !zend_fiber_switch_blocked()){
+    // One PHP/Rust transition for buffered and immediately ready reads.
+    // A ticket exists only if recv returned EAGAIN; no SQL replay.
+    ssize_t k;
+    if(n && mysql_wait_enabled==1 && pr_isekai_wait_active()){
         int fd;uint64_t ms;
-        while(pr_mysql_native_wait_target(s->abstract,&fd,&ms)){
-            int ready=pr_isekai_wait_fd(fd,ms,PR_WAIT_READ);
-            if(ready==0)break; /* no qualified scheduler owner */
-            if(ready<0){
+        while((k=pr_mysql_native_read_cooperative(s->abstract,(uint8_t *)p,n,&fd,&ms))==-2){
+            if(pr_isekai_wait_fd(fd,ms,PR_WAIT_READ)!=1){
                 pr_mysql_native_wait_cancel(s->abstract);
                 s->eof=1;
                 return -1;
             }
         }
-    }
-    ssize_t k=pr_mysql_native_read(s->abstract,(uint8_t *)p,n);
+    }else k=pr_mysql_native_read(s->abstract,(uint8_t *)p,n);
     if(k<=0) s->eof=1;
     return k;
 }
 static int native_close(php_stream *s,int close_handle) {
     (void)close_handle;
     void *h=s->abstract;s->abstract=NULL;
-    if(scoped_mode||probe_tracking){if(!active_leases)abort();--active_leases;}
+    mysql_lease_released(h);
     pr_mysql_native_close(h);return 0;
 }
 static int native_flush(php_stream *s){(void)s;return 0;}
@@ -115,7 +154,7 @@ static php_stream *native_stream(void *h){
         efree(s->res);s->res=NULL;
     }
     s->flags|=PHP_STREAM_FLAG_NO_SEEK|PHP_STREAM_FLAG_NO_BUFFER|PHP_STREAM_FLAG_SUPPRESS_ERRORS;
-    if(scoped_mode||probe_tracking)++active_leases;
+    mysql_lease_acquired(h);
     return s;
 }
 static php_stream *native_open(MYSQLND_VIO * const vio,const MYSQLND_CSTRING scheme,
@@ -180,11 +219,17 @@ static enum_func_status native_handshake(MYSQLND_CONN_DATA *conn,
         SET_CLIENT_ERROR(conn->error_info,CR_CONNECTION_ERROR,UNKNOWN_SQLSTATE,"Unsupported native MySQL handshake options");
         return FAIL;
     }
-    pr_backend_meta meta={0};int err=2002;
+    pr_backend_meta meta={0};int err=2002;void *pending=NULL;
+    const int cooperative=pr_isekai_cooperative_acquire();
     void *h=pr_mysql_native_open_authenticated(profile,
         (const uint8_t *)username->s,username->l,
         (const uint8_t *)password->s,password->l,
-        (const uint8_t *)database->s,database->l,&meta,&err);
+        (const uint8_t *)database->s,database->l,&meta,&err,cooperative,&pending);
+    if(pending){
+        if(pr_isekai_wait_fd(pr_mysql_native_acquire_fd(pending),5000,PR_WAIT_READ)==1){
+            h=pr_mysql_native_acquire_finish(pending,&meta);
+        }else{pr_mysql_native_acquire_cancel(pending);}
+    }
     if(!h){
         if(err==1045){SET_CLIENT_ERROR(conn->error_info,1045,"28000","Access denied");}
         else{SET_CLIENT_ERROR(conn->error_info,CR_CONNECTION_ERROR,UNKNOWN_SQLSTATE,"Native MySQL lease unavailable");}
