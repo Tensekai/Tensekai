@@ -41,7 +41,10 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         ZVAL_UNDEF(&sched_slots[i].fiber);
         if(i){
             sched_db_scope(i+1);
-            create_with_seed(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch",snapshot_stream_enabled?snapshot_stream_seed:NULL);
+            if(snapshot_stream_enabled){
+                create_with_seed_ex(i,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true);
+                CHECK(!snapshot_registration_target,"snapshot bootstrap registration missing");
+            }else create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
     }
     if(sched_reuse_stacks){
@@ -132,12 +135,12 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,void *transport){
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,const http_header *server,size_t server_n,http_reply *out,void *transport){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;
     s->stream=(snapshot_stream){.transport=transport,.fd=-1};
-    zval params[4],ignored,result;
+    zval params[5],ignored,result;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
@@ -146,6 +149,11 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         span_string(&name,headers[i].name);span_string(&value,headers[i].value);
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
+    }
+    array_init_size(&params[4],server_n);
+    for(size_t i=0;i<server_n;i++){
+        zval value;span_string(&value,server[i].value);
+        zend_hash_str_update(Z_ARRVAL(params[4]),(const char *)server[i].name.ptr,server[i].name.len,&value);
     }
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
@@ -166,13 +174,13 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks)
             CHECK(isekai_fiber_stack_arm(id,&((zend_fiber *)Z_OBJ(s->fiber))->context),"scheduler native stack arm");
-        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
+        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,5,params);
         if(sched_reuse_stacks)CHECK(isekai_fiber_stack_disarm(),"scheduler native stack arm consumed");
         selected_stream=NULL;
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
-    for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
     return sched_step_complete(id,1,0,&result);
 }
 /* Slot zero is the historical non-Fiber path. The owner guarantees that

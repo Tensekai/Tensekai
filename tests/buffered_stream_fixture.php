@@ -12,7 +12,7 @@ function snapshotStreamResponse(string $id):Response {
     if($id==='state')return new JsonResponse(['previous'=>$GLOBALS['snapshotStreamCanary']??null]);
     $GLOBALS['snapshotStreamCanary']=$id;
     snapshotStreamEvent($id,'handle');
-    if($id==='file')return new BinaryFileResponse(getenv('TENSEI_STREAM_FILE'));
+    if(in_array($id,['file','range','head'],true))return new BinaryFileResponse(getenv('TENSEI_STREAM_FILE'));
     $response=new StreamedResponse(static function()use($id):void {
         snapshotStreamEvent($id,'content');
         try {
@@ -25,4 +25,15 @@ function snapshotStreamResponse(string $id):Response {
     },201,['Content-Type'=>'application/octet-stream','X-Stream-Id'=>$id]);
     $response->headers->set('X-Multiple',['first','second']);
     return $response;
+}
+
+function snapshotStreamMetadata(\Symfony\Component\HttpFoundation\Request $request):Response {
+    snapshotStreamEvent('metadata','handle');
+    return new JsonResponse([
+        'host'=>$request->getHost(),'port'=>$request->getPort(),'scheme'=>$request->getScheme(),
+        'protocol'=>$request->server->get('SERVER_PROTOCOL'),'remote'=>$request->server->get('REMOTE_ADDR'),
+        'uri'=>$request->getRequestUri(),'query'=>$request->query->all(),'form'=>$request->request->all(),
+        'headers'=>$request->headers->all('x-multiple'),'cookies'=>$request->cookies->all(),
+        'raw'=>$request->getContent(),'global_query'=>$_GET,'global_form'=>$_POST,'global_cookie'=>$_COOKIE,
+    ]);
 }

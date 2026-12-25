@@ -278,7 +278,10 @@ int tensei_owner_init(uint32_t owner){
             }else
 #endif
 #ifdef TENSEKAI_PRODUCT_PROBE
-            create_with_seed(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch",snapshot_stream_enabled?snapshot_stream_seed:NULL);
+            if(snapshot_stream_enabled){
+                create_with_seed_ex(0,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true);
+                CHECK(!snapshot_registration_target,"snapshot bootstrap registration missing");
+            }else create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
 #else
             create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
 #endif

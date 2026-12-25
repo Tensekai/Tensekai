@@ -6,6 +6,8 @@
 
 ## Buffered dispatch release boundary
 
+- Buffered streaming transport qualified on `ec7c8275abacfd8523ae3a13897f656de0f19d5c` with Laravel [51580709892](https://github.com/Tensekai/Tensekai/actions/runs/51580709892) and Symfony [51584986269](https://github.com/Tensekai/Tensekai/actions/runs/51584986269). The next gate uses the regular Composer entrypoint registration, real ingress metadata, independent repeated headers, request globals, range/HEAD, disconnect and K128. Multipart admission remains fail-closed until the PHP upload/input lifecycle and secure production admission are verified. No default promotion or performance claim before these gates.
+
 - The fast checkpoint invokes a four-argument buffered callback. The separately admitted single-application buffered path carries an explicit fifth server-metadata argument. The official checkpoint `SnapshotDispatcher` implementations synthesize request metadata and can reject streamed output only after calling the application. A generic production replacement therefore still needs ingress metadata and request/response parity with native SAPI, plus protected multi-application admission and restoration evidence. Keep the native SAPI lifecycle as the production default while these contracts differ. Compare the buffered checkpoint as an experimental measurement. A request already dispatched must never be replayed through Classic.
 - Apply the acknowledged-reset and cooperative-capacity test corrections from `27de983f` and `e52a7d01`. Check MySQL, PostgreSQL and simultaneous use of both pools on the exact main build. Preserve all existing lifecycle and performance gates.
 

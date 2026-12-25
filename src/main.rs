@@ -130,11 +130,20 @@ extern "C" {
     fn pr_auto_execute(req:*const NativeRequest,res:*mut NativeResponse,generation:u64,lifecycle_observed:*mut c_int)->c_int;
     fn pr_persistent_shutdown();
 }
+struct SnapshotHeaders(Vec<(String,String)>);
+impl Drop for SnapshotHeaders{
+    fn drop(&mut self){
+        for (_,value) in &mut self.0{
+            // Clear the extra ingress copy before releasing its allocation.
+            unsafe{value.as_mut_vec().fill(0);}
+        }
+    }
+}
 struct Job {
     cache:Option<http_cache::Ticket>,
     telemetry:Option<(Arc<telemetry::Log>,Arc<str>)>,
     method: String, uri: String, query: String, content_type: String, cookie: String,
-    authorization: String, body: Bytes, vars: Vec<(std::borrow::Cow<'static,str>, String)>, proto_num:c_int, script:Arc<Script>,
+    authorization: String, body: Bytes, snapshot_headers:Option<SnapshotHeaders>, vars: Vec<(std::borrow::Cow<'static,str>, String)>, proto_num:c_int, script:Arc<Script>,
     queued_at:Option<Instant>,
     reply: Option<oneshot::Sender<Reply>>,
     // Hold admission until the job completes or is discarded, even if HTTP times out.
@@ -148,7 +157,7 @@ struct App {
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_wordpress_fixture:bool,
-    persistent_php:bool, cache:Arc<http_cache::Cache>,rules:sakerfile_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
+    snapshot_headers:bool, persistent_php:bool, cache:Arc<http_cache::Cache>,rules:sakerfile_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
 fn plain(status: StatusCode, msg: &'static str) -> Reply {
     Response::builder().status(status).header(header::CONTENT_TYPE,"text/plain; charset=utf-8")
         .body(Body::from(msg)).unwrap()
@@ -773,10 +782,17 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     // HeaderMap keys are unique; combine repeated field values in wire order.
     // Underscores would collide with CGI's dash-to-underscore conversion.
     // Proxy/connection fields must not become HTTP_PROXY or hop-by-hop CGI vars.
+    let mut snapshot_headers=app.snapshot_headers.then(||SnapshotHeaders(Vec::new()));
+    if let Some(headers)=snapshot_headers.as_mut(){
+        headers.0.extend(req.headers().get_all(header::COOKIE).iter().filter_map(|v|v.to_str().ok().map(|v|("cookie".into(),v.to_owned()))));
+    }
     for name in req.headers().keys(){
         let n=name.as_str();
         if n.contains('_') || hop_by_hop(n) || nominated.contains(name) || (app.access.is_some()&&access::forwarding_header(n)) ||
             matches!(n,"host"|"cookie"|"authorization"|"content-type"|"proxy" ) || private_delivery::is_control(n){continue}
+        if let Some(headers)=snapshot_headers.as_mut(){
+            headers.0.extend(req.headers().get_all(name).iter().filter_map(|v|v.to_str().ok().map(|v|(n.to_owned(),v.to_owned()))));
+        }
         let mut values=req.headers().get_all(name).iter().filter_map(|v|v.to_str().ok());
         if let Some(first)=values.next(){
             let mut combined=first.to_owned();
@@ -800,8 +816,14 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
         Err(_)=>return plain(StatusCode::REQUEST_TIMEOUT,"Request body timeout")
     };
     vars.push(("CONTENT_LENGTH".into(),body.len().to_string()));
+    if let Some(headers)=snapshot_headers.as_mut(){
+        for (name,value) in [("host",authority.as_ref().map(|a|a.as_str()).unwrap_or("")),("content-type",content_type.as_str()),("authorization",authorization.as_str())]{
+            if !value.is_empty(){headers.0.push((name.to_owned(),value.to_owned()));}
+        }
+        headers.0.push(("content-length".into(),body.len().to_string()));
+    }
     let (tx,rx)=oneshot::channel();
-    if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
+    if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,snapshot_headers,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
         return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
     }
     #[cfg(feature="experimental-fixed32")]
@@ -1801,7 +1823,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         ci_snapshot_bridge,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_wordpress_fixture,
-        persistent_php:persistent.is_some()||persistent_auto||experimental_fixed32,cache,rules:rules.snapshot.clone(),tx:tx.clone(),admission,public_fd,public,static_policy:Arc::new(static_policy),access,requests,basic_auth,response,hotlink,bandwidth,logging,proxy,private_delivery,scripts,mounts,default_script,forward_authorization,local,profile,tls:tls.is_some(),hosts});
+        snapshot_headers:probe_owner, persistent_php:persistent.is_some()||persistent_auto||experimental_fixed32,cache,rules:rules.snapshot.clone(),tx:tx.clone(),admission,public_fd,public,static_policy:Arc::new(static_policy),access,requests,basic_auth,response,hotlink,bandwidth,logging,proxy,private_delivery,scripts,mounts,default_script,forward_authorization,local,profile,tls:tls.is_some(),hosts});
     let result=rt.block_on(async move{
         if let Some(proxy)=&app.proxy{proxy.start_reaper();}
         if let (Some(endpoint),Some(log))=(metrics_endpoint,app.logging.as_ref()){

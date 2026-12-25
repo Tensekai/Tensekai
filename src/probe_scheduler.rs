@@ -45,7 +45,7 @@ fn summarize(v:&mut Vec<u64>)->String{
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_owner_end();
-    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,stream:*mut std::ffi::c_void)->i32;
+    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,server_n:usize,out:*mut Output,stream:*mut std::ffi::c_void)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
@@ -117,6 +117,11 @@ impl Frame {
     }
     fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
+        if !direct{
+            let server:Vec<_>=job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+            let headers:Vec<_>=job.snapshot_headers.as_ref().expect("buffered ingress headers").0.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+            return (unsafe{tensei_scheduler_begin(id as u32,Span::of(job.method.as_bytes()),Span::of(job.uri.as_bytes()),Span::of(&job.body),headers.as_ptr(),headers.len(),server.as_ptr(),server.len(),&mut self.output,(self.stream.as_mut().unwrap() as *mut streaming::cooperative::Stream).cast())},0)
+        }
         let mut fields=Vec::new();let mut hs=Vec::new();
         if optimized{
             self.names.reserve(job.vars.iter().map(|(k,_)|k.len().max(14)).sum());
@@ -143,12 +148,10 @@ impl Frame {
         hs.extend(fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));}
         let hs=if optimized{&self.spans}else{&hs};
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
-        let result=if direct{
-            assert_eq!(id,0);
-            let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
-                direct_cancel,(self.stream.as_ref().unwrap() as *const streaming::cooperative::Stream).cast())};
-            (0,wait)
-        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output,(self.stream.as_mut().unwrap() as *mut streaming::cooperative::Stream).cast())},0)};
+        assert_eq!(id,0);
+        let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
+            direct_cancel,(self.stream.as_ref().unwrap() as *const streaming::cooperative::Stream).cast())};
+        let result=(0,wait);
         self.spans.clear();self.names.fill(0);self.names.clear();result
     }
     fn closed(&self)->bool{self.stream.as_ref().unwrap().closed()}
@@ -168,6 +171,7 @@ impl Frame {
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
         let mut lines=Vec::new();let mut pos=0;
+        let mut head_length=None;
         if !optimized{lines.reserve(self.output.header_len);}
         let job=self.job.as_mut().expect("bound scheduler frame");
         let body=admitted_body(self.body[..self.output.body_len].to_vec(),job._admission.clone());
@@ -179,6 +183,9 @@ impl Frame {
             pos+=4;assert!(k+v<=self.output.header_len-pos);
             let name=HeaderName::from_bytes(&self.headers[pos..pos+k]).unwrap();pos+=k;
             let value=HeaderValue::from_bytes(&self.headers[pos..pos+v]).unwrap();pos+=v;
+            if job.method=="HEAD"&&name==header::CONTENT_LENGTH{
+                if let Ok(length)=value.to_str().unwrap_or("").parse::<u64>(){head_length=Some(length);}
+            }
             if optimized{
                 if name!=header::CONNECTION&&hop_by_hop(name.as_str()){continue}
                 let mut bytes=value.as_bytes();
@@ -190,6 +197,7 @@ impl Frame {
             }
         }
         let mut r=if optimized{finish_response_headers(r)}else{response_headers(status,&lines,r.into_body())};
+        if let Some(length)=head_length{r.headers_mut().insert(header::CONTENT_LENGTH,HeaderValue::from_str(&length.to_string()).unwrap());}
         r.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&owner.to_string()).unwrap());
         r.headers_mut().insert("x-tensei-world",HeaderValue::from_str(&id.to_string()).unwrap());
         self.stream.as_mut().unwrap().reply.take().unwrap().send(r).is_ok()
@@ -297,7 +305,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if p.generation().ok()!=Some(generation){
                 let _=job.reply.take().unwrap().send(plain(StatusCode::SERVICE_UNAVAILABLE,"Probe generation invalidated"));continue
             }
-            if job.body.len()>65536||!matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE"){
+            if job.content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase().starts_with("multipart/"){
+                let _=job.reply.take().unwrap().send(plain(StatusCode::UNSUPPORTED_MEDIA_TYPE,"Multipart requires native upload lifecycle"));continue
+            }
+            if job.body.len()>65536||!matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE"|"PUT"|"PATCH"|"OPTIONS"){
                 let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
             }
             let mut f=match idle[id].take(){

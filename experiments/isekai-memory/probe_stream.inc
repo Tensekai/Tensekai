@@ -106,11 +106,43 @@ PHP_FUNCTION(tensekai_snapshot_stream){
     if(EG(exception))RETURN_THROWS();
     RETURN_BOOL(!s->failed);
 }
+/* Registration belongs to the selected neutral world and is closed before
+ * capture. The ordinary Composer entrypoint supplies the callback once. */
+static _Thread_local arena *snapshot_registration_target;
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_snapshot_registration,0,0,_IS_BOOL,0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_snapshot_register,0,1,_IS_BOOL,0)
+    ZEND_ARG_OBJ_INFO(0,callback,Closure,0)
+ZEND_END_ARG_INFO()
+PHP_FUNCTION(tensekai_snapshot_registration){
+    ZEND_PARSE_PARAMETERS_NONE();
+    RETURN_BOOL(snapshot_registration_target!=NULL);
+}
+PHP_FUNCTION(tensekai_snapshot_register){
+    zval *callback;
+    ZEND_PARSE_PARAMETERS_START(1,1)
+        Z_PARAM_OBJECT_OF_CLASS(callback,zend_ce_closure)
+    ZEND_PARSE_PARAMETERS_END();
+    arena *target=snapshot_registration_target;
+    if(!target||!Z_ISUNDEF(target->callable)||EG(active_fiber)){
+        zend_throw_error(NULL,"Snapshot registration is closed");
+        RETURN_THROWS();
+    }
+    ZVAL_COPY(&target->callable,callback);
+    snapshot_registration_target=NULL;
+    RETURN_TRUE;
+}
 static const zend_function_entry snapshot_stream_functions[]={
     PHP_FE(tensekai_snapshot_stream,arginfo_snapshot_stream)
+    PHP_FE(tensekai_snapshot_registration,arginfo_snapshot_registration)
+    PHP_FE(tensekai_snapshot_register,arginfo_snapshot_register)
     PHP_FE_END
 };
 static bool snapshot_stream_enabled;
 static void snapshot_stream_seed(void){
+    CHECK(!snapshot_registration_target&&SG(server_context),"snapshot seed boundary");
+    int id=*(int *)SG(server_context);
+    CHECK(id>=0&&id<(int)(sizeof(worlds)/sizeof(worlds[0])),"snapshot registration world");
+    snapshot_registration_target=&worlds[id];
     CHECK(zend_register_functions(NULL,snapshot_stream_functions,CG(function_table),MODULE_TEMPORARY)==SUCCESS,"snapshot stream functions");
 }

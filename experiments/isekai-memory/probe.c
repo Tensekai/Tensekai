@@ -782,7 +782,7 @@ static void seal(arena *a,int id){
     CHECK(zend_mm_get_heap()==a->heap,"heap identity after mapping");
     fprintf(stderr,"ISEKAI_MEMORY_BASELINE world=%d heap_bytes=%zu tsrm_bytes=%zu owner=%u thread=%lu map_last=%zu\n",id,a->baseline,isekai_tsrm_image_size(a->tsrm_image),owner_rank,(unsigned long)pthread_self(),a->map_last);
 }
-static void create_with_seed(int id,const char *bootstrap,const char *function,void (*seed)(void)){
+static void create_with_seed_ex(int id,const char *bootstrap,const char *function,void (*seed)(void),bool registered_scheduler){
     arena *a=&worlds[id];reserve(a);arena *ptr=a;
     isekai_mm_arm(&handlers,&ptr,sizeof(ptr));
     CHECK(saker_tsrm_probe_create(id),"create detached TSRM");
@@ -815,7 +815,7 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
     if(preborn&&!strcmp(preborn,"1")){
-        CHECK(function&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
+        CHECK((function||(registered_scheduler&&tracked_reset&&tracked_verify))&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);
         zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&a->callable);
@@ -833,6 +833,9 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
         CHECK(false,"prefix forbidden resize unexpectedly returned");
     }
     CHECK(saker_tsrm_probe_select(-1),"root after capture");
+}
+static void create_with_seed(int id,const char *bootstrap,const char *function,void (*seed)(void)){
+    create_with_seed_ex(id,bootstrap,function,seed,false);
 }
 static void create_with_boot(int id,const char *bootstrap,const char *function){
     create_with_seed(id,bootstrap,function,NULL);
