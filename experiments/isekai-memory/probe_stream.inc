@@ -3,6 +3,7 @@
 #include "main/php_output.h"
 #include "main/php_streams.h"
 #include "main/rfc1867.h"
+#include "ext/standard/file.h"
 #include "Zend/zend_smart_str.h"
 #include <sys/socket.h>
 extern int pr_snapshot_stream_start(void *,int,const unsigned char *,size_t);
@@ -17,6 +18,7 @@ typedef struct {
     sapi_request_info neutral_request;
     zend_string *input_method,*input_uri,*input_query,*input_type;
     zend_long resource_floor;
+    php_stream_context *neutral_default_context;
     HashTable *shutdown_table;
     arena *world;
     sapi_headers_struct neutral_headers;
@@ -61,6 +63,7 @@ static void snapshot_input_begin(snapshot_stream *s,span body,zval *params){
     s->neutral_request=SG(request_info);
     s->input=body;s->input_offset=0;s->input_open=true;
     s->resource_floor=EG(regular_list).nNextFreeElement;
+    s->neutral_default_context=FG(default_context);
     ZVAL_UNDEF(&s->cleanup);
     snapshot_lifecycle_begin(s);
     s->input_method=zend_string_copy(Z_STR(params[0]));
@@ -84,11 +87,25 @@ static void snapshot_input_end(snapshot_stream *s){
      * already been removed by PHP's move_uploaded_file implementation. */
     if(SG(rfc1867_uploaded_files))destroy_uploaded_files_hash();
     php_stream *body=SG(request_info).request_body;
+    /* PHP lazily creates the request default stream context (e.g. file_put_contents).
+     * Stock request shutdown destroys it through the resource list; a snapshot
+     * must release that exact request-owned reference, not any other resource. */
+    zend_resource *request_context=NULL;
+    if(FG(default_context)!=s->neutral_default_context){
+        CHECK(FG(default_context)&&!s->neutral_default_context,"snapshot default context replaced neutral state");
+        request_context=FG(default_context)->res;
+        CHECK(request_context&&request_context->type==php_le_stream_context()&&
+              request_context->handle>=s->resource_floor,"snapshot default stream context ownership");
+        zval *registered=zend_hash_index_find(&EG(regular_list),(zend_ulong)request_context->handle);
+        CHECK(registered&&Z_TYPE_P(registered)==IS_RESOURCE&&Z_RES_P(registered)==request_context,
+              "snapshot default stream context registered");
+    }
     bool retained=false;
     zend_ulong index;zval *value;
     ZEND_HASH_FOREACH_NUM_KEY_VAL(&EG(regular_list),index,value){
         if(index<(zend_ulong)s->resource_floor||Z_TYPE_P(value)!=IS_RESOURCE||Z_RES_P(value)->type<0)continue;
         zend_resource *resource=Z_RES_P(value);
+        if(resource==request_context)continue;
         if(body&&(resource->type==php_file_le_stream()||resource->type==php_file_le_pstream())){
             php_stream *stream=resource->ptr;
             if(stream&&(stream==body||stream->enclosing_stream==body))continue;
@@ -99,6 +116,14 @@ static void snapshot_input_end(snapshot_stream *s){
         retained=true;
     }ZEND_HASH_FOREACH_END();
     if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
+    if(request_context){
+        CHECK(GC_REFCOUNT(request_context)==1,"snapshot default stream context retained by application");
+        php_stream_context *context=request_context->ptr;
+        CHECK(context&&!context->notifier&&Z_TYPE(context->options)==IS_ARRAY&&
+              zend_hash_num_elements(Z_ARRVAL(context->options))==0,"snapshot default stream context has unsupported options");
+        FG(default_context)=s->neutral_default_context;
+        CHECK(zend_list_delete(request_context)==SUCCESS,"snapshot default stream context released");
+    }
     if(SG(request_info).content_type_dup)efree(SG(request_info).content_type_dup);
     SG(request_info)=s->neutral_request;
     PS(rfc1867_enabled)=s->upload_progress;
