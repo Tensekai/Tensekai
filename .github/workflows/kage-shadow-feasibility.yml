@@ -1,0 +1,29 @@
+name: Kage cross-process shadow memory feasibility (no PHP runtime changes)
+on:
+  push:
+    branches: [ci/kage-shadow-feasibility-20261226]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build standalone experimental epoch gate
+        run: |
+          mkdir -p results
+          uname -a | tee results/kernel.txt
+          cc -O2 -Wall -Wextra -pthread -I native tests/kage_epoch_experiment.c tests/kage_shadow_gate.c -o "$RUNNER_TEMP/kage-gate"
+      - name: Four processes, 32 worlds, K128 exact restore and cross-process PSS
+        run: |
+          set -o pipefail
+          sudo timeout 300 "$RUNNER_TEMP/kage-gate" | tee results/kage.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kage-shadow-feasibility
+          path: results
