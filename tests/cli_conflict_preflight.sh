@@ -37,7 +37,7 @@ rmdir "$tmp/occupied/tensekai"
     rm tensekai
 )
 if /bin/bash "$check" unexpected; then exit 1; fi
-for name in tensekai tensekai tensekai-server; do
+for name in legacy-preview-tool unrelated-runtime tensekai-server; do
     printf 'unrelated tool\n' > "$tmp/occupied/$name"
     PATH="$tmp/occupied:$tmp/clean" /bin/bash "$check"
     rm "$tmp/occupied/$name"

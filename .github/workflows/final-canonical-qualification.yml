@@ -7,6 +7,8 @@ on:
       - 'build.rs'
       - 'Cargo.toml'
       - 'master/Cargo.toml'
+      - 'scripts/build.sh'
+      - 'tests/cli_conflict_preflight.sh'
       - 'scripts/probe-product-pgo.sh'
       - 'benchmarks/training-suite.py'
       - 'experiments/isekai-tsrm/patch.py'
@@ -117,12 +119,6 @@ jobs:
           sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
           dist/tensekai-linux-x86_64/tensekai installer check "$PWD/dist/tensekai-linux-x86_64" "$sha"
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
-          bash tests/public_php_cli.sh
-          bash tests/cli_conflict_preflight.sh
-          sudo python3 tests/installer_stage.py
-          cargo test --manifest-path master/Cargo.toml --target-dir target/master --release
-          bash scripts/package-deb.sh 0.3.0~rc2 "$sha"
-          test "$(dpkg-deb -f dist/tensekai_0.3.0~rc2_amd64.deb Package)" = tensekai
       - uses: actions/upload-artifact@v4
         with:
           name: packaged-unified-release
@@ -141,6 +137,16 @@ jobs:
           name: probe-owner-pgo-runtime
           path: benchmark-results/probe-product-pgo/runtime
           if-no-files-found: error
+      - name: Verify public CLI, installer and Debian package after preserving build evidence
+        run: |
+          set -euo pipefail
+          sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+          bash tests/public_php_cli.sh
+          bash tests/cli_conflict_preflight.sh
+          sudo python3 tests/installer_stage.py
+          cargo test --manifest-path master/Cargo.toml --target-dir target/master --release
+          bash scripts/package-deb.sh 0.3.0~rc2 "$sha"
+          test "$(dpkg-deb -f dist/tensekai_0.3.0~rc2_amd64.deb Package)" = tensekai
   declared-stream:
     needs: build
     strategy:
