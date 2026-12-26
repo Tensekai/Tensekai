@@ -104,6 +104,7 @@ typedef struct {
     bool verify_this;
     bool kage_shadow;
     uint64_t kage_reclaims,kage_reclaimed_pages;
+    uint64_t *kage_private_pages;
     unsigned char *mm_touched,*mm_sealed;
     uint64_t mm_alloc[32],mm_free[32],mm_bytes[32],mm_slow[32],mm_realloc,mm_outside;
     void *tsrm_image;
@@ -558,6 +559,7 @@ static void tracked_setup(arena *a){
         CHECK(madvise(a->track_base,a->tracked_len,MADV_DONTNEED)==0,"Kage discard directed selftest shadows");
         CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage selftest source bytes");
         tracked_arm(a);CHECK(tracked_scan(a)==0,"Kage selftest rearm clean");
+        a->kage_private_pages=calloc(a->epoch_words,sizeof(uint64_t));CHECK(a->kage_private_pages,"Kage private page bitmap");
         fprintf(stderr,"TENSEKAI_KAGE_READY owner=%u world=%d pages=%zu\n",owner_rank,a->marker,a->dirty_capacity);
     }
     fprintf(stderr,"TENSEI_TRACKED_READY pages=%zu verify=%d\n",a->dirty_capacity,(int)tracked_verify);
@@ -723,16 +725,31 @@ static void epoch_restore(arena *a,size_t len){
     if(++a->epoch_pos==epoch_k){
         t=ns();
         if(a->kage_shadow){
-            // The cumulative bitmap has already been checked and every dirty
-            // byte restored. Verify BEFORE discard so no missing dirty page
-            // can be concealed by returning to the file-backed image.
-            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage pre-reclaim exact verification");
-            for(size_t i=0;i<n;i++){
-                const struct page_region *r=&a->dirty_regions[i];
-                CHECK(madvise((void *)(uintptr_t)r->start,r->end-r->start,MADV_DONTNEED)==0,"Kage discard private dirty range");
-                a->kage_reclaimed_pages+=(r->end-r->start)/4096;
+            CHECK(a->kage_private_pages&&a->epoch_now,"Kage cold-page bitmap");
+            // Keep pages written in this epoch private: immediately reclaiming
+            // hot pages repeats COW faults every K128. Only reclaim pages
+            // written in the preceding epoch but untouched in this one.
+            // Validate each complete range BEFORE discarding it, so a missed
+            // dirty write cannot be hidden by an automatic source restore.
+            size_t i=0;
+            while(i<a->dirty_capacity){
+                uint64_t bit=UINT64_C(1)<<(i%64);
+                if(!(a->kage_private_pages[i/64]&bit)||(a->epoch_now[i/64]&bit)){
+                    ++i;continue;
+                }
+                size_t first=i++;
+                while(i<a->dirty_capacity){
+                    bit=UINT64_C(1)<<(i%64);
+                    if(!(a->kage_private_pages[i/64]&bit)||(a->epoch_now[i/64]&bit))break;
+                    ++i;
+                }
+                size_t off=first*4096,bytes=(i-first)*4096;
+                CHECK(!memcmp(a->track_base+off,a->resident_image+off,bytes),"Kage cold pre-reclaim exact verification");
+                CHECK(madvise(a->track_base+off,bytes,MADV_DONTNEED)==0,"Kage discard cold private range");
+                CHECK(!memcmp(a->track_base+off,a->resident_image+off,bytes),"Kage cold post-reclaim exact verification");
+                a->kage_reclaimed_pages+=i-first;
             }
-            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage post-reclaim exact verification");
+            memcpy(a->kage_private_pages,a->epoch_now,a->epoch_words*sizeof(uint64_t));
             ++a->kage_reclaims;
         }
         epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
@@ -743,7 +760,7 @@ static void tracked_release(arena *a){
     if(a->kage_shadow)fprintf(stderr,"TENSEKAI_KAGE_DRAINED owner=%u world=%d reclaims=%llu pages=%llu\n",owner_rank,a->marker,(unsigned long long)a->kage_reclaims,(unsigned long long)a->kage_reclaimed_pages);
     struct uffdio_range range={.start=(uintptr_t)a->track_base,.len=a->tracked_len};
     CHECK(ioctl(a->uffd,UFFDIO_UNREGISTER,&range)==0,"tracked unregister");
-    close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);
+    close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);free(a->kage_private_pages);a->kage_private_pages=NULL;
     a->uffd=a->pagemap=-1;
 }
 #ifdef TENSEKAI_PRODUCT_PROBE
