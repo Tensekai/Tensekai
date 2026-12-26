@@ -14,7 +14,57 @@ jobs:
         with:
           persist-credentials: false
       - run: php adapters/runtime/tests/entrypoint-inspector.php
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-symfony
+          ref: ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+          path: _training_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51935167429
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Reproduce training fixture on exact existing stage13 binary
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "d17453bd1d74d78fd148eaa8fbd6d1a6a812b938"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          root="$RUNNER_TEMP/pgo-preflight"
+          mkdir -p "$root/training-vendor" results
+          python3 - "$root/training-vendor/composer.json" "$PWD/_training_adapter" <<'PYTRAIN'
+          import json,pathlib,sys
+          pathlib.Path(sys.argv[1]).write_text(json.dumps({"name":"tensekai/probe-training",
+              "repositories":[{"type":"path","url":sys.argv[2],"options":{"symlink":False,"versions":{"tensekai/adapter-symfony":"dev-training"}}}],
+              "require":{"symfony/framework-bundle":"8.2.1","tensekai/adapter-symfony":"dev-training"},
+              "config":{"platform":{"php":"8.5.13"}}}))
+          PYTRAIN
+          runtime/php -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
+          python3 tests/symfony_native_lifecycle.py --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$PWD/results/training-fixture"
+          docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then exit 1; fi
+          TENSEKAI_TRAIN_PREFLIGHT=1 python3 -u tests/stage13-pgo-actual-product.py "$PWD/runtime/phrunner" "$root/training-app" "$PWD/results/preflight"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-pgo-preflight
+          path: results
   build:
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:

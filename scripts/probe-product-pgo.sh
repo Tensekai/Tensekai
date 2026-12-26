@@ -56,10 +56,11 @@ train_owner(){
 }
 # The held-out benchmark also uses PG but the training data is just a
 # distinct bounded synthetic SELECT, not the held-out application dataset.
-docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
 trap 'docker rm -f tensekai-pgo-training >/dev/null 2>&1 || true' EXIT
 for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
 docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then exit 1; fi
 train_actual_product(){
   local label="$1"
   ln -sfn "$prefix/bin/php" "$CARGO_TARGET_DIR/release/php"
