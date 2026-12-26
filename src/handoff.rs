@@ -109,12 +109,24 @@ pub(crate) fn classify(buf:&[u8])->io::Result<Option<String>>{
  // An incomplete initial header always follows the same bounded asynchronous path.
 // Stable host slots: a generation is published only after readiness.
 pub type RouteSlot=Arc<RwLock<Option<Arc<UnixDatagram>>>>;
-pub type LiveRoutes=HashMap<String,RouteSlot>;
+pub type LiveRoutes=HashMap<String,Vec<RouteSlot>>;
+static ROUTE_SEQUENCE:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
 pub(crate) fn transfer(routes:&LiveRoutes,host:&str,fd:RawFd)->io::Result<()>{
-    let slot=routes.get(host).ok_or_else(||invalid("unknown host"))?;
-    let guard=slot.read().map_err(|_|invalid("route state poisoned"))?;
-    let sock=guard.as_ref().ok_or_else(||invalid("worker unavailable"))?;
-    send_fd(sock,fd)
+    let slots=routes.get(host).ok_or_else(||invalid("unknown host"))?;
+    if slots.is_empty(){return Err(invalid("worker unavailable"))}
+    let start=ROUTE_SEQUENCE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)%slots.len();
+    for offset in 0..slots.len(){
+        let guard=slots[(start+offset)%slots.len()].read().map_err(|_|invalid("route state poisoned"))?;
+        let Some(sock)=guard.as_ref() else{continue};
+        match send_fd(sock,fd){
+            Ok(())=>return Ok(()),
+            // Datagram send failed before any FD was transferred. A
+            // successful send is never retried on any other worker.
+            Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::ConnectionRefused|io::ErrorKind::NotConnected)=>continue,
+            Err(e)=>return Err(e)
+        }
+    }
+    Err(invalid("all workers unavailable"))
 }
 fn try_route_now(stream:&TcpStream,routes:&LiveRoutes)->io::Result<bool>{
     let mut buf=[0u8;HEADER_LIMIT];
@@ -165,7 +177,7 @@ async fn route(stream:TcpStream,routes:Arc<LiveRoutes>,tls:bool)->io::Result<()>
 }
 pub async fn dispatch(listen:SocketAddr,routes:HashMap<String,Arc<UnixDatagram>>)->io::Result<()>{dispatch_mode(listen,routes,false).await}
 pub async fn dispatch_mode(listen:SocketAddr,routes:HashMap<String,Arc<UnixDatagram>>,tls:bool)->io::Result<()>{
-    let routes=routes.into_iter().map(|(host,sock)|(host,Arc::new(RwLock::new(Some(sock))))).collect();
+    let routes=routes.into_iter().map(|(host,sock)|(host,vec![Arc::new(RwLock::new(Some(sock)))])).collect();
     dispatch_live(listen,routes,tls).await
 }
 pub async fn dispatch_live(listen:SocketAddr,routes:LiveRoutes,tls:bool)->io::Result<()>{

@@ -2,7 +2,7 @@
 //! No recursive scanning, and no file checks in HTTP request handling.
 use serde::Deserialize;
 use std::{ffi::CString,fs::{self,File,OpenOptions},io::{self,Read,Write},os::{fd::{FromRawFd,AsRawFd},unix::{ffi::OsStrExt,fs::{MetadataExt,OpenOptionsExt}}},path::{Path,PathBuf},time::{Duration,Instant}};
-#[derive(Deserialize)]
+#[derive(Clone,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeployConfig{
     pub marker:PathBuf,

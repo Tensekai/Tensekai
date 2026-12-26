@@ -286,9 +286,10 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
     println!("SAKER_RUNTIME_PACKAGE_VERIFIED php={} cli={}",runtime.php_version,runtime.cli.is_some());
     Ok(())
 }
-#[derive(Deserialize)]
+fn default_http_processes()->usize{1}
+#[derive(Clone,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Site{#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_sakerfile:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
+struct Site{#[serde(default="default_http_processes")] http_processes:usize,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_sakerfile:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
 fn site_endpoint(site:&Site,listen:SocketAddr,tls:bool,http_listen:Option<SocketAddr>)->Result<(SocketAddr,bool)>{
     if site.initial_tls&&(!tls||http_listen.is_none()||site.transport.as_deref()!=Some("both")||site.acme_webroot.is_none()||site.redirect_https){return Err("initial_tls requires dual application transport with protected ACME webroot".into())}
     match (http_listen,site.transport.as_deref()){
@@ -664,8 +665,18 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
     let stop=Arc::new(AtomicBool::new(false));
     let mut routes=HashMap::new();
     let mut http_routes=HashMap::new();
+    let mut pool_groups=Vec::new();
     let mut managed=Vec::new();
     for (site,watch) in sites{
+        let count=site.http_processes;
+        if !(1..=8).contains(&count){return Err("http_processes must be 1..8".into())}
+        if count>1{
+            if !cfg.isolate_users||!cfg.restart_workers||site.deploy.is_some()||site.quic_relay.is_some()||
+                site.persist_sakerfile||site.shared_downloads||watch.is_some(){
+                return Err("HTTP process pool requires isolated restart-enabled static generation and exclusive worker capabilities".into())
+            }
+        }
+
         let source=if let Some((root,marker,scope,owner))=site.deploy.as_ref().and_then(|d|d.source_root.as_ref().map(|r|(r,d.marker.as_path(),d.source_observer_root.as_deref(),d.source_owner_uid))){
             Some(crate::source_deploy::Source::new(root.clone(),scope,marker,owner.or(site.uid).ok_or("source site uid required")?,site.gid.ok_or("source site gid required")?)?)
         }else{None};
@@ -680,6 +691,36 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
             },
             _=>None,
         };
+        if count>1{
+            let parent=group.ok_or("HTTP process pool requires a bounded satellite cgroup")?;
+            let limits=site.limits.as_ref().ok_or("HTTP process pool requires limits")?;
+            parent.prepare_generations()?;
+            let mut worker_site=site.clone();
+            // The declared capacity belongs to the satellite. Each worker
+            // receives a disjoint bounded share; no multiplication of DB limits.
+            let pooled=worker_site.env.keys().any(|k|k.starts_with("PHRUNNER_MYSQL_POOL_")||k.starts_with("PHRUNNER_PG_POOL_"));
+            if pooled&&!worker_site.env.contains_key("PHRUNNER_DB_POOL_MAX_TOTAL"){return Err("HTTP process pool requires explicit aggregate DB capacity".into())}
+            if worker_site.env.contains_key("PHRUNNER_PG_POOL_DSN")||worker_site.env.contains_key("PHRUNNER_PG_POOL_SIZE"){return Err("HTTP process pool requires indexed native DB profiles".into())}
+            for (key,value) in &mut worker_site.env{
+                if key=="PHRUNNER_DB_POOL_MAX_TOTAL"||((key.starts_with("PHRUNNER_MYSQL_POOL_")||key.starts_with("PHRUNNER_PG_POOL_"))&&key.ends_with("_MAX")){
+                    let cap:usize=value.parse()?;
+                    if cap<count||cap%count!=0{return Err("DB pool capacity must divide evenly among HTTP processes".into())}
+                    *value=(cap/count).to_string();
+                }
+            }
+            for index in 0..count{
+                let leaf=parent.generation(index as u64,limits.memory_mib,limits.pids_max)?;
+                let (child,channel,quic,owner_input)=launch(&worker_site,&worker_site.config,&runtimes,&stop,Some(&leaf),None)?;
+                let slot=Arc::new(RwLock::new(Some(channel)));
+                let table=if cfg.http_listen.is_some()&&site.public_http{&mut http_routes}else{&mut routes};
+                for host in &site.hosts{table.entry(host.clone()).or_insert_with(Vec::new).push(slot.clone());}
+                if site.secondary_http.is_some(){for host in &site.hosts{http_routes.entry(host.clone()).or_insert_with(Vec::new).push(slot.clone());}}
+                println!("TENSEKAI_HTTP_POOL_READY host={} index={} pid={}",site.hosts[0],index,child.id());
+                managed.push(Managed{site:worker_site.clone(),slot,child:Some(child),generation:None,retired:None,group:Some(leaf),watch:None,source:None,sequence:0,owner_input,quic,started:Instant::now(),retry_at:Instant::now(),attempts:0,downloads:None,download_cleanup:Instant::now()});
+            }
+            pool_groups.push(parent);
+            continue
+        }
         let generation=if let Some(d)=site.deploy.as_ref(){
             let parent=group.as_ref().ok_or("missing deployment cgroup")?;
             parent.prepare_generations()?;
@@ -693,8 +734,8 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         *slot.write().map_err(|_|"route lock poisoned")?=Some(channel);
         if let Some(q)=&quic{q.publish();}
         let table=if cfg.http_listen.is_some()&&site.public_http{&mut http_routes}else{&mut routes};
-        for h in &site.hosts{table.insert(h.clone(),slot.clone());}
-        if site.secondary_http.is_some(){for h in &site.hosts{http_routes.insert(h.clone(),slot.clone());}}
+        for h in &site.hosts{table.entry(h.clone()).or_insert_with(Vec::new).push(slot.clone());}
+        if site.secondary_http.is_some(){for h in &site.hosts{http_routes.entry(h.clone()).or_insert_with(Vec::new).push(slot.clone());}}
         if let Some(a)=&audit_sink{a.emit("worker_started",Some(&site.hosts[0]),Some(child.id()),Some(0),Some(true));}
         managed.push(Managed{site,slot,child:Some(child),generation,retired:None,group,watch,source,sequence:0,owner_input,quic,started:Instant::now(),retry_at:Instant::now(),attempts:0,downloads,download_cleanup:Instant::now()});
     }
@@ -817,6 +858,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
             std::thread::sleep(Duration::from_millis(25));
         }
         for m in &mut managed{if let Some(mut c)=m.child.take(){if !matches!(c.try_wait(),Ok(Some(_))){let _=c.kill();let _=c.wait();}}}
+        drop(managed);drop(pool_groups);
     })?;
     let result=rt.block_on(async{
         if let Some(http)=cfg.http_listen{
