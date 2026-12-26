@@ -740,3 +740,14 @@ if pgo_training:report['pgo_stage']='training'
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
+
+# Reject real regression in the newly registered hot path versus the otherwise
+# identical fresh build, and against the exact archived fast checkpoint.
+ref=next(x for x in summary if x['arm'].endswith('-archive'))
+fresh=next(x for x in summary if x['arm'].endswith('-fresh'))
+new=next(x for x in summary if x['arm'].endswith('-registered'))
+ratios={'rps_vs_fresh':new['rps']/fresh['rps'],'rps_vs_checkpoint':new['rps']/ref['rps'],
+        'p99_vs_fresh':new['p99_ms']/fresh['p99_ms'],'p99_vs_checkpoint':new['p99_ms']/ref['p99_ms']}
+(out/'stage1-parity.json').write_text(json.dumps(ratios,indent=2))
+print('STAGE1_PARITY',json.dumps(ratios),flush=True)
+assert ratios['rps_vs_fresh']>=.97 and ratios['rps_vs_checkpoint']>=.95 and ratios['p99_vs_fresh']<=1.10 and ratios['p99_vs_checkpoint']<=1.15,ratios

@@ -30,3 +30,9 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
     }
     return [200,[['Content-Type','application/json']],json_encode($result,JSON_THROW_ON_ERROR)];
 }
+
+
+if (!function_exists('tensekai_snapshot_registration') || !tensekai_snapshot_registration()
+    || !tensekai_snapshot_register(\Closure::fromCallable('tensei_http_dispatch'))) {
+    throw new \RuntimeException('Registered scheduler fixture failed to register');
+}
