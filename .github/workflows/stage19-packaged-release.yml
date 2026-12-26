@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-symfony
-          ref: ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+          ref: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
           path: _training_adapter
           persist-credentials: false
       - name: Install runtime toolchain
@@ -95,13 +95,19 @@ jobs:
           bash scripts/build.sh
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
-          cmp benchmark-results/probe-product-pgo/runtime/phrunner dist/tensekai-linux-x86_64/tensekai-runtime
+          cmp benchmark-results/probe-product-pgo/runtime/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-runtime
           test -x dist/tensekai-linux-x86_64/tensekai
           test ! -L dist/tensekai-linux-x86_64/tensekai
           dist/tensekai-linux-x86_64/tensekai version
           sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
           dist/tensekai-linux-x86_64/tensekai installer check "$PWD/dist/tensekai-linux-x86_64" "$sha"
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          bash tests/public_php_cli.sh
+          bash tests/cli_conflict_preflight.sh
+          sudo python3 tests/installer_stage.py
+          cargo test --manifest-path master/Cargo.toml --target-dir target/master --release
+          bash scripts/package-deb.sh 0.3.0~rc2 "$sha"
+          test "$(dpkg-deb -f dist/tensekai_0.3.0~rc2_amd64.deb Package)" = tensekai
       - uses: actions/upload-artifact@v4
         with:
           name: packaged-unified-release
@@ -127,10 +133,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: 9a3e81e1dd09fba4746a6136a11ab60daf3fca8a
+            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: ee5d9c1d2cfe2606e9e24503d3409b146f2e01c2
+            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -173,10 +179,10 @@ jobs:
         run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" none "$PWD/runtime" "$PWD/results"
       - name: Start separate indexed PostgreSQL for real scheduler wait
         run: |
-          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
-          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
-          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
-          if docker exec -e PGPASSWORD=deliberately-wrong saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then exit 1; fi
+          docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
       - name: Declared stream, SSE, backpressure, cancellation and mixed app
         run: python3 -u tests/stage15-declared-stream.py "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$PWD/results" "${{ matrix.framework }}"
       - uses: actions/upload-artifact@v4
@@ -194,7 +200,7 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: 9a3e81e1dd09fba4746a6136a11ab60daf3fca8a
+            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
             fixture: scripts/stage2-metadata-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -216,7 +222,7 @@ jobs:
         run: |
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
-          chmod +x runtime/phrunner runtime/php
+          chmod +x runtime/tensekai-runtime runtime/php
           mkdir -p results
           ldd runtime/php | tee results/linked-libraries.txt
           if grep -q 'not found' results/linked-libraries.txt; then
@@ -245,10 +251,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: 9a3e81e1dd09fba4746a6136a11ab60daf3fca8a
+            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: ee5d9c1d2cfe2606e9e24503d3409b146f2e01c2
+            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -270,7 +276,7 @@ jobs:
         run: |
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
-          chmod +x runtime/phrunner runtime/php
+          chmod +x runtime/tensekai-runtime runtime/php
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
@@ -297,10 +303,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: 9a3e81e1dd09fba4746a6136a11ab60daf3fca8a
+            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: ee5d9c1d2cfe2606e9e24503d3409b146f2e01c2
+            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -323,7 +329,7 @@ jobs:
         run: |
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
-          chmod +x runtime/phrunner runtime/php
+          chmod +x runtime/tensekai-runtime runtime/php
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
@@ -336,10 +342,10 @@ jobs:
         run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" none "$PWD/runtime" "$PWD/results"
       - name: Start separate indexed PostgreSQL for real scheduler wait
         run: |
-          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
-          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
-          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
-          if docker exec -e PGPASSWORD=deliberately-wrong saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then echo 'Password incorrectly accepted'; exit 1; fi
+          docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then echo 'Password incorrectly accepted'; exit 1; fi
       - name: Native session cookies, same-owner cooperative lock and reset
         run: python3 -u tests/stage14-native-session.py "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$PWD/results" "${{ matrix.framework }}"
       - uses: actions/upload-artifact@v4
@@ -348,3 +354,80 @@ jobs:
           name: stage14-native-session-${{ matrix.framework }}
           path: results
 
+
+  plain-maseki:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: 765adfc6fe76f50eeb08b7b9c86881129411d59f
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          path: release
+      - name: Verify exact canonical archive and dependencies
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          jq -e --arg sha "$GITHUB_SHA" '.release == $sha' runtime/release-manifest.json
+          test -x runtime/tensekai-runtime && test -x runtime/tensekai-kami && test -x runtime/php-cli
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          test "$(sha256sum runtime/tensekai-runtime | cut -d' ' -f1)" = "$(jq -r '.files["tensekai-runtime"].sha256' runtime/release-manifest.json)"
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+      - name: Start isolated authenticated MySQL and PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-plain-mysql --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+          docker run -d --name tensekai-plain-pg --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..90}; do docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+          docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1'
+          for i in {1..60}; do docker exec tensekai-plain-pg pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+      - name: Real independent PHP Maseki in canonical package
+        run: python3 -u tests/plain-php-maseki.py "$PWD/runtime" "$PWD/_php_maseki" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canonical-plain-php-lifecycle
+          path: results
+
+  routing-rules:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          path: release
+      - name: Verify actual package and test real routing rules
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p package target/release target/master/release
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C package --strip-components=1
+          jq -e --arg sha "$GITHUB_SHA" '.release == $sha' package/release-manifest.json
+          cp package/tensekai-runtime target/release/tensekai-runtime
+          cp package/tensekai-kami target/master/release/tensekai-kami
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          python3 tests/madosho_rules_live.py
+          python3 tests/madosho_rules_authorization.py
+          sudo python3 tests/madosho_rules_state.py
