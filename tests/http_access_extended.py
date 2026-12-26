@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='saker-http-access-') as td:
         assert proc.returncode==0,log.read_text()
     # Now use the same authenticated listener with real PHP and a cache-eligible route.
     (pub/'index.html').unlink()
-    (app/'SakerFile').write_text('Cache On\nCache Prefix /cached/ TTL=60\n')
+    (app/'Madosho.rules').write_text('Cache On\nCache Prefix /cached/ TTL=60\n')
     (pub/'index.php').write_text('''<?php
 header("Content-Type: application/json");
 $path=parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);

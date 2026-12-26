@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protected, revision-scoped SakerFile state under real isolated cgroups."""
+"""Protected, revision-scoped Madosho.rules state under real isolated cgroups."""
 import http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MASTER=ROOT/'target/master/release/phrunner-master'
@@ -14,11 +14,11 @@ try:
         runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         sites=[('a.test',23401),('b.test',23402)]
-        states={h:base/f'.{h}.toml.{uid}.sakerfile-state' for h,uid in sites}
+        states={h:base/f'.{h}.toml.{uid}.madosho_rules-state' for h,uid in sites}
         text=f'listen="127.0.0.1:{PORT}"\nisolate_users=true\nrestart_workers=true\ncgroup_parent={json.dumps(str(parent))}\n'
         def publish(host,source):
             app=base/host;uid=dict(sites)[host]
-            tmp=app/'rules.tmp';tmp.write_text(source);os.chown(tmp,uid,uid);tmp.chmod(0o600);tmp.replace(app/'SakerFile')
+            tmp=app/'rules.tmp';tmp.write_text(source);os.chown(tmp,uid,uid);tmp.chmod(0o600);tmp.replace(app/'Madosho.rules')
         for host,uid in sites:
             app=base/host;(app/'public').mkdir(parents=True)
             (app/'public/index.php').write_text('<?php echo json_encode(["pid"=>getmypid(),"site"=>'+json.dumps(host)+',"state"=>@file_get_contents('+json.dumps(str(states[host]))+'),"other"=>@file_get_contents('+json.dumps(str(states[sites[1 if host=="a.test" else 0][0]]))+')]);')
@@ -29,7 +29,7 @@ try:
             cfg=base/f'{host}.toml'
             cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\n')
             os.chown(cfg,0,uid);cfg.chmod(0o640)
-            text+=f'[[sites]]\nhosts=["{host}"]\nruntime={json.dumps(str(runtime))}\nconfig={json.dumps(str(cfg))}\nuid={uid}\ngid={uid}\npersist_sakerfile=true\n[sites.limits]\ncpu_millis=1000\nmemory_mib=512\npids_max=64\n'
+            text+=f'[[sites]]\nhosts=["{host}"]\nruntime={json.dumps(str(runtime))}\nconfig={json.dumps(str(cfg))}\nuid={uid}\ngid={uid}\npersist_madosho_rules=true\n[sites.limits]\ncpu_millis=1000\nmemory_mib=512\npids_max=64\n'
         cfg=base/'master.toml';cfg.write_text(text);cfg.chmod(0o600)
         logfile=base/'master.log'
         def get(host,path='/'):
@@ -69,13 +69,13 @@ try:
                 committed=states['a.test'].read_bytes()
                 assert b'Redirect' in committed
                 publish('a.test','Deny [')
-                wait_for(lambda:'E_PATTERN' in (base/'a.test'/'SakerFile.errors.log').read_text() if (base/'a.test'/'SakerFile.errors.log').exists() else False)
+                wait_for(lambda:'E_PATTERN' in (base/'a.test'/'Madosho.rules.errors.log').read_text() if (base/'a.test'/'Madosho.rules.errors.log').exists() else False)
                 assert states['a.test'].read_bytes()==committed
                 os.kill(a,signal.SIGKILL)
                 wait_for(lambda:info('a.test')!=a)
                 assert get('a.test','/secret.txt')[0]==403 and get('a.test','/old')[0]==301
                 assert info('b.test')==b and get('b.test','/secret.txt')[0]==200
-                (base/'a.test'/'SakerFile').unlink()
+                (base/'a.test'/'Madosho.rules').unlink()
                 stop(p)
                 p=start()
                 wait_for(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==2)
@@ -94,7 +94,7 @@ try:
         rejected=subprocess.run([str(MASTER),'--config',str(cfg)],cwd='/',capture_output=True,timeout=25)
         assert rejected.returncode!=0
         assert not list(parent.glob('saker-site-*'))
-    print('PHRUNNER_SAKERFILE_STATE_OK root-owned state live update worker crash master restart missing source explicit empty reset tenant read veto corrupt state rejection',flush=True)
+    print('TENSEKAI_MADOSHO_RULES_STATE_OK root-owned state live update worker crash master restart missing source explicit empty reset tenant read veto corrupt state rejection',flush=True)
 finally:
     for g in parent.glob('saker-site-*'):
         (g/'cgroup.kill').write_text('1')

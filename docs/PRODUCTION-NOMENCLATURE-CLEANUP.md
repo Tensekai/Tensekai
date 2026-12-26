@@ -26,9 +26,9 @@ The approved product is Tensekai (one word). All new public labels, binary/packa
 
 Inventory first, using the exact checkout rather than only search index results. The following patterns deliberately name obsolete strings so the migration can be audited:
 
-- Case-insensitive text: phrunner, franner, saker, sakerserver, sakerfile, PHrunnerFile, PHPRUNNER, PH_RUNNER.
+- Case-insensitive text: phrunner, franner, saker, sakerserver, madosho_rules, Madosho.rules, PHPRUNNER, PH_RUNNER.
 - Environment/log prefixes: PHRUNNER_, PHPRUNNER_, SAKER_, FRANNER_; lowercase equivalents in Rust, C, PHP, shell, Python, TOML, JSON and YAML.
-- File and directory names: phrunner.toml, phrunner-master, phrunner-linux*, sakerserver, SakerFile, .phrunner-generation, sakerfile state/lock filenames, lib/package/artifact names.
+- File and directory names: phrunner.toml, phrunner-master, phrunner-linux*, sakerserver, Madosho.rules, .phrunner-generation, madosho_rules state/lock filenames, lib/package/artifact names.
 - CLI/deployment: public command tensekai, worker, supervisor, PHP CLI companion, service users, systemd units, installer/APT package and updater manifests, runtime catalogs, process manager, TLS/ACME state, socket names, protected descriptor environment names.
 - Internal code: Rust crate/bin/package metadata, C exported native symbols, PHP native functions and compatibility shim, configuration validation errors, log/event/metric prefixes, integration tools and Docker image names.
 - Docs/site/API examples: README, docs/manual/**, ROADMAP and STATUS, installation commands, diagram labels, examples, use statements, URLs and Composer package links, PHP INI/config references, GitHub workflow job names and artifact paths.
@@ -57,7 +57,7 @@ Parameter inventory sources:
 4. master/src/supervisor.rs, master/src/observer.rs, master/src/main.rs, master/src/source_deploy.rs, master/src/installer.rs, master/src/acme_*, master/src/tls_*, master/src/process_*: Kami configuration, sites, catalogs, installation, privileged deployment, TLS and process management.
 5. src/main.rs, src/mysql_wire.rs, src/mysql_direct.rs, src/libpq_pool.rs, native/*.c, scripts/build*.sh, deployment/: environment variables, native pool keys, compatibility switches, packaging and administrator settings.
 6. Current Maseki repositories README/composer/src and tests: package-supported PHP/framework versions, API and extension capability.
-7. docs/manual/sakerfile.md and corresponding routing parser: the separate routing grammar must be migrated to its approved new name.
+7. docs/manual/madosho_rules.md and corresponding routing parser: the separate routing grammar must be migrated to its approved new name.
 
 For every parameter record exact spelling/case, source location, type, default, permitted values/range, units, applicable mode, dependencies, conflict rules, changes on reload vs restart, examples, and test. Mark environment/debug/test-only switches separately from supported production options. Cross-check documentation mechanically against parser structs and discovered environment reads; unknown or unsupported parameters must fail clearly, not be made to look documented. Add drift checks and fixtures for valid and rejected combinations. No claim of completeness until every item has evidence.
 

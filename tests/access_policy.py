@@ -7,7 +7,7 @@ PORT=18195
 with tempfile.TemporaryDirectory(prefix='saker-access-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
     (pub/'index.html').write_text('public')
-    (app/'SakerFile').write_text('When Path ^/return$ {\nReturn 410\n}\n')
+    (app/'Madosho.rules').write_text('When Path ^/return$ {\nReturn 410\n}\n')
     cfg=base/'worker.toml'
     original=f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n'
     def get(path='/',headers=None,source='127.0.0.1'):
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='saker-access-') as td:
             s,h,d=get(path,{'X-Forwarded-For':'192.0.2.1','CF-Connecting-IP':'192.0.2.1'})
             assert s==403 and h['cache-control']=='no-store',(path,s)
     run('deny','[access]\nallow=["127.0.0.0/8"]\ndeny=["127.0.0.1"]\n',200,denied)
-    assert (app/'SakerFile').is_file()
+    assert (app/'Madosho.rules').is_file()
     def proxy():
         def check(v):return get(headers={'X-Forwarded-For':v})[0]
         assert check('192.0.2.5')==200

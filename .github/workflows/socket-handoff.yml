@@ -225,11 +225,11 @@ jobs:
         if: ${{ (github.event_name == 'push' && (contains(github.event.head_commit.message, '[checkpoint]') || contains(github.event.head_commit.message, '[benchmark]'))) || (github.event_name == 'workflow_dispatch' && (!inputs.master_only || inputs.benchmark)) }}
         run: |
           PHP_CONFIG="$PWD/.build/php/bin/php-config" cargo test --release --bin phrunner handoff::tests::
-          PHP_CONFIG="$PWD/.build/php/bin/php-config" cargo test --release --bin phrunner sakerfile::tests::
+          PHP_CONFIG="$PWD/.build/php/bin/php-config" cargo test --release --bin phrunner madosho_rules::tests::
           PHP_CONFIG="$PWD/.build/php/bin/php-config" cargo test --release --bin phrunner routing::tests::
           PHP_CONFIG="$PWD/.build/php/bin/php-config" cargo test --release --bin phrunner http_cache::tests::
-          python3 -u tests/sakerfile_live.py
-          python3 -u tests/sakerfile_authorization.py
+          python3 -u tests/madosho_rules_live.py
+          python3 -u tests/madosho_rules_authorization.py
           python3 -u tests/php_admin_policy.py
           python3 -u tests/http_cache_live.py
           python3 -u tests/socket_handoff.py
@@ -239,7 +239,7 @@ jobs:
           sudo python3 -u tests/hosting_cgroups.py
           sudo python3 -u tests/hot_deploy.py
           sudo python3 -u tests/process_master_crash.py
-          sudo python3 -u tests/sakerfile_state.py
+          sudo python3 -u tests/madosho_rules_state.py
           python3 -u tests/vhost_edge.py
           python3 -u tests/direct_buffer_admission.py
       - name: Verify TLS SNI and HTTP2 handoff

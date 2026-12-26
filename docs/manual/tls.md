@@ -16,7 +16,7 @@ Absolute canonical protected root paths; source key private 0600, validate match
 
 ## Let's Encrypt
 
-Use dual public HTTP:80 / HTTPS:443, isolated runtime catalog, protected hot deploy, unique root-owned ACME webroot and valid public DNS aliases. Ensure external challenge reachability and CAA authorization. Create .well-known/acme-challenge under webroot with root-owned traversable nonwritable directories, token files 0644. Reserved GET challenge path before SakerFile/cache/PHP, validates token, no-store, no PHP fallback. HTTPS-only site challenge handled on shared HTTP ingress; dual application site handled per HTTP request including keepalive.
+Use dual public HTTP:80 / HTTPS:443, isolated runtime catalog, protected hot deploy, unique root-owned ACME webroot and valid public DNS aliases. Ensure external challenge reachability and CAA authorization. Create .well-known/acme-challenge under webroot with root-owned traversable nonwritable directories, token files 0644. Reserved GET challenge path before Madosho.rules/cache/PHP, validates token, no-store, no PHP fallback. HTTPS-only site challenge handled on shared HTTP ingress; dual application site handled per HTTP request including keepalive.
 
 For first issuance without any certificate use site transport="both", initial_tls=true, acme_webroot, worker server.listen equal to HTTPS endpoint but omit server.tls. HTTP works, HTTPS rejects until validated certificate revision. Once active a certificate-free revision is rejected. See complete example in configuration.md. Do not use this mode for an application that cannot serve HTTP before TLS activation.
 

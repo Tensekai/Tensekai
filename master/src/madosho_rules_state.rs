@@ -1,13 +1,13 @@
 //! Privileged persistence broker. A worker can propose only its own bounded
-//! SakerFile source, never a filename, command or another site's identity.
+//! Madosho.rules source, never a filename, command or another site's identity.
 use std::{fs::{self,File,OpenOptions},io::{self,Read,Write},os::{fd::AsRawFd,unix::{fs::{MetadataExt,OpenOptionsExt},net::UnixStream}},path::{Path,PathBuf},sync::atomic::{AtomicU64,Ordering},time::Duration};
 const MAX:usize=16*1024;
 const MISSING:u32=u32::MAX;
 static SEQ:AtomicU64=AtomicU64::new(0);
-fn invalid()->io::Error{io::Error::new(io::ErrorKind::InvalidData,"invalid SakerFile state")}
+fn invalid()->io::Error{io::Error::new(io::ErrorKind::InvalidData,"invalid Madosho.rules state")}
 fn validate(bytes:&[u8])->io::Result<()>{
     if bytes.len()>MAX{return Err(invalid())}
-    crate::sakerfile::Policy::compile(std::str::from_utf8(bytes).map_err(|_|invalid())?).map_err(|_|invalid())?;
+    crate::madosho_rules::Policy::compile(std::str::from_utf8(bytes).map_err(|_|invalid())?).map_err(|_|invalid())?;
     Ok(())
 }
 pub struct State{path:PathBuf,initial:Option<Vec<u8>>,_lock:File}
@@ -16,11 +16,11 @@ impl State{
         let dir=config.parent().ok_or_else(invalid)?;
         let name=config.file_name().and_then(|s|s.to_str()).ok_or_else(invalid)?;
         if name.len()>128{return Err(invalid())}
-        let path=dir.join(format!(".{name}.{uid}.sakerfile-state"));
+        let path=dir.join(format!(".{name}.{uid}.madosho_rules-state"));
         // Lock the revision namespace for the lifetime of its broker. A
         // previous generation with a pending write cannot overwrite a newer
         // generation's committed state after the new broker reads it.
-        let lock=OpenOptions::new().read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(dir.join(format!(".{name}.{uid}.sakerfile-lock")))?;
+        let lock=OpenOptions::new().read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(dir.join(format!(".{name}.{uid}.madosho_rules-lock")))?;
         let m=lock.metadata()?;
         if !m.is_file()||m.uid()!=0||m.nlink()!=1||m.mode()&0o077!=0{return Err(invalid())}
         if unsafe{libc::flock(lock.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{return Err(io::Error::last_os_error())}
@@ -39,12 +39,12 @@ impl State{
     fn commit(&self,bytes:&[u8])->io::Result<()>{
         validate(bytes)?;
         let dir=self.path.parent().ok_or_else(invalid)?;
-        let tmp=dir.join(format!(".sakerfile-tmp-{}-{}",std::process::id(),SEQ.fetch_add(1,Ordering::Relaxed)));
+        let tmp=dir.join(format!(".madosho_rules-tmp-{}-{}",std::process::id(),SEQ.fetch_add(1,Ordering::Relaxed)));
         let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
         let result=(||->io::Result<()>{f.write_all(bytes)?;f.sync_all()?;fs::rename(&tmp,&self.path)?;Ok(())})();
         if result.is_err(){let _=fs::remove_file(&tmp);return result}
         if let Err(e)=File::open(dir).and_then(|d|d.sync_all()){
-            eprintln!("PHRUNNER_SAKERFILE_STATE_DURABILITY_WARNING: {e}");
+            eprintln!("TENSEKAI_MADOSHO_RULES_STATE_DURABILITY_WARNING: {e}");
         }
         Ok(())
     }

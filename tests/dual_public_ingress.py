@@ -79,7 +79,7 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
             with worker.open('a') as out:out.write('\n[private_delivery]\nallow_php=true\nghost_links=true\ndynamic_spool_mapping="files"\n[private_delivery.mappings]\nfiles="private"\n')
         if DUAL:
             text=text.replace('transport="https"','transport="both"')
-            app=base/'b.test';rules=app/'SakerFile'
+            app=base/'b.test';rules=app/'Madosho.rules'
             rules.write_text('Cache On\nCache Exact /cached TTL=60\n');os.chown(rules,23302,23302);rules.chmod(0o600)
             script=app/'public/index.php'
             script.write_text('<?php if ($_SERVER["REQUEST_URI"]==="/cached") header("Cache-Control: public, s-maxage=60"); echo json_encode(["host"=>"b.test","pid"=>getmypid(),"ip"=>$_SERVER["REMOTE_ADDR"],"https"=>$_SERVER["HTTPS"]??"off","scheme"=>$_SERVER["REQUEST_SCHEME"],"port"=>$_SERVER["SERVER_PORT"],"nonce"=>$_SERVER["REQUEST_URI"]==="/cached"?bin2hex(random_bytes(8)):null]);')

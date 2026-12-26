@@ -1,4 +1,4 @@
-//! Shared path policy for standalone routing and future PHrunnerFile.
+//! Shared path policy for standalone routing and Madosho.rules.
 use std::{borrow::Cow,ffi::CString,fs::File,io::{self,Read},os::fd::{AsRawFd,FromRawFd},path::Path};
 pub const MAX_STATIC:usize=16*1024*1024;
 const MAX_PATH:usize=8192;
@@ -25,6 +25,9 @@ pub fn normalize(raw:&str)->Option<Cow<'_,str>>{
     if decoded.contains("//") || decoded.bytes().any(|b|b<32||b==127||matches!(b,b'\\'|b'%'|b'?'|b'#')) {return None}
     for segment in decoded.split('/'){
         if segment.starts_with('.') || segment.eq_ignore_ascii_case("vendor") ||
+            segment.eq_ignore_ascii_case("Madosho.rules") ||
+            segment.eq_ignore_ascii_case("Madosho.rules.errors.log") ||
+            // Historical private configuration filenames stay blocked; they are not loaded.
             segment.eq_ignore_ascii_case("PHrunnerFile") ||
             segment.eq_ignore_ascii_case("PHrunnerFile.errors.log") ||
             segment.eq_ignore_ascii_case("Madosho") ||
@@ -162,7 +165,7 @@ mod tests{
     }
 
     #[test]fn canonical_path_policy(){
-        for path in ["/../x","/%2e%2e/x","/%252e%252e/x","/a%2fb","/a%5cb","/a%00b","/a%0ab","/a%ff","/a%","//host/x","/x//y","/a%23b","/a%3fb","/.env","/%76endor/x","/PHrunnerFile","/phrunnerfile.ERRORS.LOG","/SakerFile","/sakerfile.ERRORS.LOG","/x.php.css","/INDEX.PHP","/x.php/path","/composer.lock"]{
+        for path in ["/../x","/%2e%2e/x","/%252e%252e/x","/a%2fb","/a%5cb","/a%00b","/a%0ab","/a%ff","/a%","//host/x","/x//y","/a%23b","/a%3fb","/.env","/%76endor/x","/Madosho.rules","/madosho.rules.ERRORS.LOG","/PHrunnerFile","/phrunnerfile.ERRORS.LOG","/SakerFile","/sakerfile.ERRORS.LOG","/x.php.css","/INDEX.PHP","/x.php/path","/composer.lock"]{
             assert!(normalize(path).is_none(),"{path}");
         }
         for (raw,expected) in [("/","/"),("/index.php","/index.php"),("/%69ndex.php","/index.php"),("/hello%20world","/hello world"),("/%E6%97%A5%E6%9C%AC.css","/日本.css"),("/a+b","/a+b"),("/a/","/a/"),("/api/index.php","/api/index.php")]{

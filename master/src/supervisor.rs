@@ -1,5 +1,5 @@
 //! Trusted loopback-only prototype supervisor. Optional distinct Linux UID/GID, no public bind or hot reload yet.
-use crate::{handoff,cgroup,observer,sakerfile_state,download_broker::SiteBroker,quic_relay::{Relay,GenerationHandle}};
+use crate::{handoff,cgroup,observer,madosho_rules_state,download_broker::SiteBroker,quic_relay::{Relay,GenerationHandle}};
 use serde::{Deserialize,Serialize};
 use std::{collections::HashMap,io,net::SocketAddr,os::{fd::AsRawFd,unix::{fs::MetadataExt,net::{UnixDatagram,UnixStream},process::CommandExt}},path::{Path,PathBuf},process::{Child,Command},sync::{Arc,RwLock,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
@@ -288,7 +288,7 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Site{#[serde(skip)] restart_snapshot:bool,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_sakerfile:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
+struct Site{#[serde(skip)] restart_snapshot:bool,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_madosho_rules:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
 fn site_endpoint(site:&Site,listen:SocketAddr,tls:bool,http_listen:Option<SocketAddr>)->Result<(SocketAddr,bool)>{
     if site.initial_tls&&(!tls||http_listen.is_none()||site.transport.as_deref()!=Some("both")||site.acme_webroot.is_none()||site.redirect_https){return Err("initial_tls requires dual application transport with protected ACME webroot".into())}
     match (http_listen,site.transport.as_deref()){
@@ -618,8 +618,8 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
             return Err("portable INI guard requires isolated catalog-managed site".into())
         }
         if site.shared_downloads&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("shared downloads require isolated cgroups".into())}
-        if site.persist_sakerfile&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected SakerFile persistence requires isolated cgroups".into())}
-        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_SNAPSHOT_RESTART"|"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
+        if site.persist_madosho_rules&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected Madosho.rules persistence requires isolated cgroups".into())}
+        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_SNAPSHOT_RESTART"|"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"TENSEKAI_MADOSHO_RULES_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
         site.hosts.sort();
         let watch=if let Some(d)=site.deploy.as_mut(){
             if d.source_owner_uid.is_some_and(|u|u<1000||u==65534||u==u32::MAX)||d.source_owner_uid.is_some()&&d.source_root.is_none(){return Err("invalid authorized source owner".into())}
@@ -1083,9 +1083,9 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
     if site.validate_portable_ini{
         validate_portable_ini(&runtime,expected_php.as_deref().ok_or("INI guard requires exact runtime version")?,config)?;
     }
-        let state=if site.persist_sakerfile{
+        let state=if site.persist_madosho_rules{
             if group.is_none(){return Err("missing state broker cgroup".into())}
-            let state=sakerfile_state::State::open(config,site.uid.ok_or("missing site uid")?)?;
+            let state=madosho_rules_state::State::open(config,site.uid.ok_or("missing site uid")?)?;
             let (broker,client)=UnixStream::pair()?;
             Some((state,broker,client))
         }else{None};
@@ -1112,7 +1112,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         if let Some(fd)=admission_scope_fd{cmd.env("TENSEKAI_MANAGED_SCOPE_FD",fd.to_string());}
         if let Some(fd)=admission_cli_fd{cmd.env("TENSEKAI_MANAGED_CLI_FD",fd.to_string());}
         if let Some(fd)=plan_fd{cmd.env("TENSEKAI_MANAGED_PLAN_OFFER_FD",fd.to_string());}
-        if let Some(state_fd)=state_fd{cmd.env("PHRUNNER_SAKERFILE_STATE_FD",state_fd.to_string());}
+        if let Some(state_fd)=state_fd{cmd.env("TENSEKAI_MADOSHO_RULES_STATE_FD",state_fd.to_string());}
         if let Some(version)=&expected_php{cmd.env("PHRUNNER_EXPECTED_PHP_VERSION",version);}
         if !managed_extensions.is_empty(){cmd.env("PHRUNNER_MANAGED_EXTENSIONS",managed_extensions);}
         if site.validate_portable_ini{cmd.env("PHRUNNER_VERIFY_LOCKED_INI","1");}
@@ -1153,8 +1153,8 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         }
         if let Some((state,broker,client))=state{
             drop(client);
-            if let Err(e)=std::thread::Builder::new().name("sakerfile-state".into()).spawn(move||{
-                if let Err(e)=state.serve(broker){eprintln!("PHRUNNER_SAKERFILE_BROKER_EXIT: {e}");}
+            if let Err(e)=std::thread::Builder::new().name("madosho_rules-state".into()).spawn(move||{
+                if let Err(e)=state.serve(broker){eprintln!("TENSEKAI_MADOSHO_RULES_BROKER_EXIT: {e}");}
             }){
                 terminate(&mut child);
                 if let Some(g)=group{g.clear()?;}

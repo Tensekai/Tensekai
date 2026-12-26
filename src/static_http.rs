@@ -337,14 +337,14 @@ pub fn accepts_html(headers:&HeaderMap)->bool{
     }
     quality.is_some_and(|q|q>0)
 }
-fn internal_allowed(rules:Option<&crate::sakerfile::Policy>,root:&File,path:&str,query:Option<&str>,method:&str)->bool{
-    rules.is_none_or(|p|matches!(p.evaluate_with(path,query,method,Some(root)),crate::sakerfile::Decision::Pass))
+fn internal_allowed(rules:Option<&crate::madosho_rules::Policy>,root:&File,path:&str,query:Option<&str>,method:&str)->bool{
+    rules.is_none_or(|p|matches!(p.evaluate_with(path,query,method,Some(root)),crate::madosho_rules::Decision::Pass))
 }
 // A bounded listing of public, independently routable entries. The open
 // directory descriptor pins the directory; /proc/self/fd is process-local
 // and no tenant path is passed to read_dir. Do not follow entry symlinks.
 fn list_directory(root:&File,path:&str,req:Request,policy:&Policy,permit:OwnedSemaphorePermit,
-    rules:Option<&crate::sakerfile::Policy>,query:Option<&str>,method:&str)->io::Result<Reply>{
+    rules:Option<&crate::madosho_rules::Policy>,query:Option<&str>,method:&str)->io::Result<Reply>{
     use std::os::fd::AsRawFd;
     use routing::PathKind;
     const MAX_ENTRIES:usize=1024;
@@ -402,7 +402,7 @@ fn list_directory(root:&File,path:&str,req:Request,policy:&Policy,permit:OwnedSe
         .header("referrer-policy","no-referrer").body(body).unwrap())
 }
 pub fn dispatch(root:&File,path:&str,req:Request,policy:&Policy,permit:OwnedSemaphorePermit,
-    rules:Option<&crate::sakerfile::Policy>,query:Option<&str>,method:&str,redirect:Option<&str>,spa:bool,listing:bool)->io::Result<Option<Reply>>{
+    rules:Option<&crate::madosho_rules::Policy>,query:Option<&str>,method:&str,redirect:Option<&str>,spa:bool,listing:bool)->io::Result<Option<Reply>>{
     use routing::PathKind;
     if let Some(location)=redirect{
         if routing::path_kind(root,path)?==PathKind::Directory{

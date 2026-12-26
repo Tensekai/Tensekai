@@ -46,7 +46,7 @@ forwarded = "x_forwarded_for"
 forwarded_scheme = true
 ```
 
-Use actual administrator-controlled proxy addresses, not the illustrative networks. Direct deployment can omit the last three keys. Access runs before SakerFile, PHP and cache. Reserved ACME HTTP-01 responder remains exempt from HTTP policy. 
+Use actual administrator-controlled proxy addresses, not the illustrative networks. Direct deployment can omit the last three keys. Access runs before Madosho.rules, PHP and cache. Reserved ACME HTTP-01 responder remains exempt from HTTP policy. 
 
 ## Rate, TCP and HTTP limits
 

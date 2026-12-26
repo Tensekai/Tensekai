@@ -53,12 +53,12 @@ mod source_deploy;
 #[path="../../src/routing.rs"]
 mod routing;
 #[allow(dead_code)]
-#[path="../../src/sakerfile.rs"]
-mod sakerfile;
+#[path="../../src/madosho_rules.rs"]
+mod madosho_rules;
 #[allow(dead_code)]
 #[path="../../src/http_cache.rs"]
 mod http_cache;
-mod sakerfile_state;
+mod madosho_rules_state;
 #[allow(dead_code)]
 #[path="../../src/download_registry.rs"]
 mod download_registry;

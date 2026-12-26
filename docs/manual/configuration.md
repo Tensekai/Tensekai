@@ -77,7 +77,7 @@ Single-listener mode omit site.transport. Dual-listener mode requires site.trans
 | env | string map, {} | Admin-controlled PHRUNNER_ variables only; internal handoff flags reserved |
 | limits | optional table | Required with cgroup_parent |
 | deploy | optional table | Protected hot-deploy marker and resource reserve |
-| persist_sakerfile | bool, false | Durable protected rules, isolated cgroups required |
+| persist_madosho_rules | bool, false | Durable protected rules, isolated cgroups required |
 | validate_portable_ini | bool, false | Managed portable INI guard, isolated catalog site |
 | redirect_https | bool, false | TLS-only site dual HTTP policy; not both |
 | acme_webroot | optional absolute path | Unique protected challenge root with .well-known/acme-challenge |
@@ -158,7 +158,7 @@ runtime_id = "php85"
 config = "/etc/tensekai/shop/site-v1.toml"
 uid = 12001
 gid = 12001
-persist_sakerfile = true
+persist_madosho_rules = true
 acme_webroot = "/var/lib/tensekai/acme/shop"
 acme_email = "admin@example.com"
 acme_renewal = { strategy = "percent", percent = 75 }
@@ -329,7 +329,7 @@ See [logging manual](logging.md) for events, metrics names, examples, retention,
 | host | required | DNS/IPv4 name, <=253 bytes, each label <=63 bytes |
 | tls | false | Verified upstream TLS when true |
 | ca_file | absent | Required with TLS; protected PEM trust roots |
-| forward_authorization | false | Also subject to PHP/SakerFile forwarding policy |
+| forward_authorization | false | Also subject to PHP/Madosho.rules forwarding policy |
 | stream_upload | false | Opt-in bounded streaming, otherwise buffered |
 | sse_max_duration_ms | absent | 1000–3600000, opt-in extended SSE lifetime |
 | sse_idle_timeout_ms | 15000 when enabled | 100–120000, <= SSE lifetime |

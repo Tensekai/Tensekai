@@ -91,7 +91,7 @@ For slash-terminated paths, configured HTML indexes are tried in order. Safe bas
 
 ## SPA fallback
 
-Explicit opt-in for PHP-free sites, only GET/HEAD, non-rewritten, extensionless missing paths with positive explicit Accept: text/html and configured prefix. Prefixes must be canonical slash-terminated ASCII paths <=512 characters with letters/digits/slash/underscore/hyphen. No wildcard-only Accept, existing objects, unsafe paths, denied routes, or missing dotted assets. The shell is an explicitly configured public HTML file, revalidated and served with Vary: Accept in addition to encoding Vary where applicable. Keep prefixes narrow (e.g. /app/) to avoid API namespace collisions. Index/SPA/redirect targets independently pass pinned SakerFile policy: any non-Pass is refused rather than recursively rewritten.
+Explicit opt-in for PHP-free sites, only GET/HEAD, non-rewritten, extensionless missing paths with positive explicit Accept: text/html and configured prefix. Prefixes must be canonical slash-terminated ASCII paths <=512 characters with letters/digits/slash/underscore/hyphen. No wildcard-only Accept, existing objects, unsafe paths, denied routes, or missing dotted assets. The shell is an explicitly configured public HTML file, revalidated and served with Vary: Accept in addition to encoding Vary where applicable. Keep prefixes narrow (e.g. /app/) to avoid API namespace collisions. Index/SPA/redirect targets independently pass pinned Madosho.rules policy: any non-Pass is refused rather than recursively rewritten.
 
 ```sh
 curl -i -H 'Accept: text/html' http://127.0.0.1:8080/app/account
@@ -102,11 +102,11 @@ The first request receives the shell if all eligibility conditions hold; the mis
 
 ## Directory listing
 
-Disabled by default. Enable explicit prefixes using the same prefix constraints as SPA, only for PHP-free sites. A real confined directory without an eligible index can render a listing. GET/HEAD only (405 otherwise); identity encoding only (406 if excluded). no-store, nosniff, restrictive CSP and no-referrer. Uses pinned directory descriptor and Linux /proc/self/fd; max 1024 scanned entries and 256 KiB generated HTML, error/over-limit gives 404. Lists only known static files and safe subdirectories after independent SakerFile checks. Hidden/protected names, unknown extensions, symlinks, special and non-UTF8 objects omitted. Escapes HTML and percent-encodes relative links, no parent link or absolute paths. Listing is not authorization. Remove the prefix to disable.
+Disabled by default. Enable explicit prefixes using the same prefix constraints as SPA, only for PHP-free sites. A real confined directory without an eligible index can render a listing. GET/HEAD only (405 otherwise); identity encoding only (406 if excluded). no-store, nosniff, restrictive CSP and no-referrer. Uses pinned directory descriptor and Linux /proc/self/fd; max 1024 scanned entries and 256 KiB generated HTML, error/over-limit gives 404. Lists only known static files and safe subdirectories after independent Madosho.rules checks. Hidden/protected names, unknown extensions, symlinks, special and non-UTF8 objects omitted. Escapes HTML and percent-encodes relative links, no parent link or absolute paths. Listing is not authorization. Remove the prefix to disable.
 
 ## Troubleshooting and rollback
 
-- 404: check public root, known extension, configured cap, path confinement and SakerFile policy; never disable confinement to expose a file.
+- 404: check public root, known extension, configured cap, path confinement and Madosho.rules policy; never disable confinement to expose a file.
 - 406: check Accept-Encoding, enabled codecs, sidecar freshness and on-demand size/concurrency limits.
 - SPA does not load: check PHP is disabled, prefix, HTML Accept and shell path.
 - Roll back by restoring the previous approved worker revision or removing optional settings and restarting. Long browser cache lifetimes may survive rollback; use versioned URLs.

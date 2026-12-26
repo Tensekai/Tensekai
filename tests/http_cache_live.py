@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory(prefix='saker-cache-') as td:
     policy='Cache On\nCache Prefix /public TTL=60\nCache Exact /short TTL=1\nNoCache Exact /public/excluded\n'
     workers=[];logs=[]
     def publish(app,source):
-        tmp=app/'rules.tmp';tmp.write_text(source);tmp.replace(app/'SakerFile')
+        tmp=app/'rules.tmp';tmp.write_text(source);tmp.replace(app/'Madosho.rules')
     def start(name,port):
         app=base/name;(app/'public').mkdir(parents=True)
         publish(app,policy)
@@ -79,7 +79,7 @@ echo json_encode(["nonce"=>bin2hex(random_bytes(8)),"uri"=>$_SERVER["REQUEST_URI
         assert hit(18159,'/public/slow')!=result[0]
         # Syntax errors preserve routing but disable cache, including old hits.
         publish(a,policy+'Bogus\n')
-        wait_for(lambda:(a/'SakerFile.errors.log').exists() and 'E_DIRECTIVE' in (a/'SakerFile.errors.log').read_text())
+        wait_for(lambda:(a/'Madosho.rules.errors.log').exists() and 'E_DIRECTIVE' in (a/'Madosho.rules.errors.log').read_text())
         miss('/public/item?x=1')
         publish(a,policy+'Authorization Off\n')
         wait_for(lambda:get(18159,'/public/item?x=1',{'Authorization':'Bearer fixture'})[0]['auth'] is None)

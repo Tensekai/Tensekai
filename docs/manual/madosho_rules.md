@@ -1,10 +1,12 @@
-# SakerFile reference — implemented grammar
+# Madosho.rules reference — implemented grammar
 
-[Manual index](README.md) · Sources: src/sakerfile.rs, src/sakerfile_live.rs, src/http_cache.rs, src/routing.rs, src/main.rs. This reference supersedes historical PHrunnerFile design examples.
+`Madosho.rules` is the optional routing DSL; it is **not** the private `Madosho` TOML application declaration. The canonical release candidate reads this filename only. Previous preview names are not loaded; historical private files remain denied over HTTP.
+
+[Manual index](README.md) · Sources: src/madosho_rules.rs, src/madosho_rules_live.rs, src/http_cache.rs, src/routing.rs, src/main.rs. This reference supersedes historical Madosho.rules design examples.
 
 ## File and matching
 
-Place the exact file `SakerFile` in the private application root (not public). It is automatically discovered, compiled in memory and reloaded; no engine-on directive or semicolons. UTF-8, one directive per line; blank lines and full-line # comments are supported. Inline comments are not supported. Commands/keywords are case-sensitive Title-case, flags uppercase and comma-separated without whitespace. Double-quote a token containing whitespace; escaped double quote is recognized within a quoted token. Regex uses Rust regex (no lookaround or pattern backreferences), applied to the normalized path with leading slash, not query or hostname. Anchor explicitly with ^ and $. Use capture groups $1 through $9 if present in the pattern; $$ represents a literal dollar. Captures are encoded when expanded. Query captures cannot inject additional query separators. Targets must be local absolute paths starting with one slash, no fragment, literal percent encoding in target path, external URL or traversal. Expanded targets are validated again.
+Place the exact file `Madosho.rules` in the private application root (not public). It is automatically discovered, compiled in memory and reloaded; no engine-on directive or semicolons. UTF-8, one directive per line; blank lines and full-line # comments are supported. Inline comments are not supported. Commands/keywords are case-sensitive Title-case, flags uppercase and comma-separated without whitespace. Double-quote a token containing whitespace; escaped double quote is recognized within a quoted token. Regex uses Rust regex (no lookaround or pattern backreferences), applied to the normalized path with leading slash, not query or hostname. Anchor explicitly with ^ and $. Use capture groups $1 through $9 if present in the pattern; $$ represents a literal dollar. Captures are encoded when expanded. Query captures cannot inject additional query separators. Targets must be local absolute paths starting with one slash, no fragment, literal percent encoding in target path, external URL or traversal. Expanded targets are validated again.
 
 ## Routing directives
 
@@ -54,7 +56,7 @@ When Not File And Not Directory {
 }
 ```
 
-For this example configure /index.php and /api/index.php in [php].entrypoints. More specific rules must precede catch-all. Ordinary PHP applications with /index.php also have built-in front-controller behavior; no SakerFile required for that default. Static SPA (separate example, only static deployment):
+For this example configure /index.php and /api/index.php in [php].entrypoints. More specific rules must precede catch-all. Ordinary PHP applications with /index.php also have built-in front-controller behavior; no Madosho.rules required for that default. Static SPA (separate example, only static deployment):
 
 ```apache
 When Not File And Not Directory {
@@ -68,7 +70,7 @@ When Not File And Not Directory {
 Authorization Off
 ```
 
-On (default) or Off, once, top-level only. Off disables forwarding the Authorization header to PHP; it is not Basic Auth or authentication. Worker [php].forward_authorization is a separate admin setting; the SakerFile cannot override an administrator's disabled forwarding.
+On (default) or Off, once, top-level only. Off disables forwarding the Authorization header to PHP; it is not Basic Auth or authentication. Worker [php].forward_authorization is a separate admin setting; the Madosho.rules cannot override an administrator's disabled forwarding.
 
 ## Public response cache
 
@@ -118,12 +120,12 @@ Purge after data changes; authorize application-side callers. Both operations fe
 
 ## Reload and diagnostics
 
-Atomic replacement recommended; native watcher checks changes and periodically reconciles. Valid updates replace the snapshot and invalidate cache. Invalid update retains last-good rules but disables cache; invalid/missing first file uses built-in routing, not blanket 500. Deleting a previously valid file does not intentionally reset it; use a valid empty file to reset. In managed isolated mode `persist_sakerfile = true` enables protected last-good state across restarts; without it, in-memory state is not durable. Tenant rules that were never valid are not enforced, so do not put mandatory administrator security boundaries only in SakerFile.
+Atomic replacement recommended; native watcher checks changes and periodically reconciles. Valid updates replace the snapshot and invalidate cache. Invalid update retains last-good rules but disables cache; invalid/missing first file uses built-in routing, not blanket 500. Deleting a previously valid file does not intentionally reset it; use a valid empty file to reset. In managed isolated mode `persist_madosho_rules = true` enables protected last-good state across restarts; without it, in-memory state is not durable. Tenant rules that were never valid are not enforced, so do not put mandatory administrator security boundaries only in Madosho.rules.
 
-Errors append to private `SakerFile.errors.log` (0600, bounded 1 MiB; rotate safely outside public root). Example format:
+Errors append to private `Madosho.rules.errors.log` (0600, bounded 1 MiB; rotate safely outside public root). Example format:
 
 ```text
-ts_unix_ms=1780000000000 severity=ERROR file=SakerFile line=4 code=E_PATTERN action=last-good
+ts_unix_ms=1780000000000 severity=ERROR file=Madosho.rules line=4 code=E_PATTERN action=last-good
 ```
 
 Check permissions and service logs if diagnostics unavailable. Current limits: 16 KiB file, 64 routing rules, 32 blocks, depth 4, 8 condition atoms, 32 tokens/line, 1024-byte regex, 2048-byte target, 8192-byte output; cache route/header rules share a separate 64-rule limit, header name <=128 bytes. Unknown directives or malformed quoting/conditions fail validation. Not Apache .htaccess-compatible; no F/G, external redirect, arbitrary variables, proxy, custom error page, compression or Basic Auth directives yet. Those require future documented features.

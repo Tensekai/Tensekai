@@ -23,7 +23,7 @@ if (function_exists("phrunner_on_request")) {
     echo json_encode(policy_probe()+["auth"=>$_SERVER["HTTP_AUTHORIZATION"]??null]);
 }
 ''')
-    cfg=base/'worker.toml';rules=app/'SakerFile'
+    cfg=base/'worker.toml';rules=app/'Madosho.rules'
     def config(persistent,locked):
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent={str(persistent).lower()}\nlocked_ini={json.dumps(locked)}\n')
     def get():

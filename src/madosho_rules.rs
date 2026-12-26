@@ -1,4 +1,4 @@
-//! SakerFile v0 experimental compiler/evaluator. No filesystem or HTTP I/O here.
+//! Madosho.rules v0 experimental compiler/evaluator. No filesystem or HTTP I/O here.
 //! Single-pass terminal routing with bounded nested condition scopes.
 use regex::{Regex,RegexBuilder,Captures};
 use crate::routing;
@@ -319,7 +319,7 @@ mod tests{
     #[test]fn boundaries_and_encoding(){
         let p=Policy::compile("Rewrite ^/a/(.*)$ /index.php?q=$1\nRedirect ^/b/(.*)$ /$1\nDeny ^/secret(?:/|$)").unwrap();
         assert_eq!(p.evaluate("/a/x&admin=1",None),Decision::Rewrite{path:"/index.php".into(),query:Some("q=x%26admin%3D1".into())});
-        for raw in ["/b/secret","/b/.env","/b/SakerFile","/b/SakerFile.errors.log","/b/vendor/a","/a/%2f","/a/%252e","/a/../x"]{assert_eq!(p.evaluate(raw,None),Decision::Deny,"{raw}");}
+        for raw in ["/b/secret","/b/.env","/b/Madosho.rules","/b/Madosho.rules.errors.log","/b/vendor/a","/a/%2f","/a/%252e","/a/../x"]{assert_eq!(p.evaluate(raw,None),Decision::Deny,"{raw}");}
         assert_eq!(p.evaluate("/b/a%20b",None),Decision::Redirect{location:"/a%20b".into(),status:302});
     }
     #[test]fn invalid_file_rejected_as_whole(){

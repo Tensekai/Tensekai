@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='saker-static-routes-') as td:
     (app/'secret.txt').write_text('SECRET')
     (pub/'app'/'escape').symlink_to(app/'secret.txt')
     (pub/'link').symlink_to(pub/'docs',target_is_directory=True)
-    (app/'SakerFile').write_text('Deny ^/blocked/home\\.htm$\nDeny ^/app/denied$\nDeny ^/downloads/denied\\.txt$\n')
+    (app/'Madosho.rules').write_text('Deny ^/blocked/home\\.htm$\nDeny ^/app/denied$\nDeny ^/downloads/denied\\.txt$\n')
     cfg=base/'worker.toml'
     original=f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n[static]\n'
     cfg.write_text(original+'index_files=["home.htm","index.html"]\ndirectory_redirect=true\ndirectory_listing_prefixes=["/downloads/"]\nspa_prefixes=["/app/"]\nspa_index="/shell.html"\n[static.mime_types]\nxyz="application/x-example"\n')

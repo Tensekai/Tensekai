@@ -18,7 +18,7 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 
 | Reference | Contents |
 |---|---|
-| [Routing rule language](sakerfile.md) | Rewrite, conditions, cache and rule errors (filename migration pending) |
+| [Routing rule language](madosho_rules.md) | Rewrite, conditions, cache and rule errors (filename migration pending) |
 | [TLS and ACME](tls.md) | Manual TLS, issuance, renewal, ARI, failover and notification |
 | [Static HTTP, compression and SPA](static-http.md) | File serving, validators, ranges, compression and MIME |
 | [HTTP access](access.md) | Authentication, limits, hotlink and bandwidth |

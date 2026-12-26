@@ -59,7 +59,7 @@ $s=$db->prepare("SELECT posts.id,posts.title,authors.name FROM posts JOIN author
 $s->execute([42]);
 echo json_encode(["ok"=>true,"items"=>$s->fetchAll(PDO::FETCH_ASSOC)]);
 ''')
-    cfg=base/'worker.toml';rules=app/'SakerFile'
+    cfg=base/'worker.toml';rules=app/'Madosho.rules'
     for workers,concurrencies in COUNTS.items():
         for pass_number,order in enumerate((ARMS,tuple(reversed(ARMS))),1):
             for version,mode in order:

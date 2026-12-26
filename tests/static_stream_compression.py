@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='saker-static-stream-') as td:
     (base/'secret.gz').write_bytes(gzip.compress(b'PRIVATE'))
     (pub/'unsafe.txt.gz').symlink_to(base/'secret.gz')
     (pub/'forbidden.txt.gz').write_bytes(gzip.compress(b'FORBIDDEN'))
-    (app/'SakerFile').write_text('Deny ^/forbidden\\.txt$\n')
+    (app/'Madosho.rules').write_text('Deny ^/forbidden\\.txt$\n')
     large=pub/'large.txt';size=20*1024*1024+3
     pattern=bytes(range(256))*256
     with large.open('wb') as out:

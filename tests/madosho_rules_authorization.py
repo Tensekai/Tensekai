@@ -7,7 +7,7 @@ PORT=18157
 with tempfile.TemporaryDirectory(prefix='saker-auth-') as td:
     base=pathlib.Path(td);app=base/'app';www=app/'public';www.mkdir(parents=True)
     (www/'index.php').write_text('<?php echo json_encode(["auth"=>$_SERVER["HTTP_AUTHORIZATION"]??null,"user"=>$_SERVER["PHP_AUTH_USER"]??null,"pw"=>$_SERVER["PHP_AUTH_PW"]??null,"digest"=>$_SERVER["PHP_AUTH_DIGEST"]??null,"pid"=>getmypid()]);')
-    cfg=base/'worker.toml';rules=app/'SakerFile'
+    cfg=base/'worker.toml';rules=app/'Madosho.rules'
     def configure(allow,persistent=False):
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=1\nmax_inflight=16\nhosts=["a.test"]\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\nforward_authorization={str(allow).lower()}\npersistent={str(persistent).lower()}\n')
     def publish(source):
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='saker-auth-') as td:
                     wait_for(lambda:request(bearer)['auth'] is None)
                     check_off(pid)
                     publish('Authorization nonsense')
-                    wait_for(lambda:(app/'SakerFile.errors.log').exists() and 'E_AUTHORIZATION_ARGUMENTS' in (app/'SakerFile.errors.log').read_text())
+                    wait_for(lambda:(app/'Madosho.rules.errors.log').exists() and 'E_AUTHORIZATION_ARGUMENTS' in (app/'Madosho.rules.errors.log').read_text())
                     check_off(pid)
                     publish('Authorization On')
                     wait_for(lambda:request(bearer)['auth']==bearer)

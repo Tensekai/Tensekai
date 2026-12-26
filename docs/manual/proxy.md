@@ -24,7 +24,7 @@ Optional worker configuration; omit [proxy] entirely to retain the normal PHP/st
 | host | required for single endpoint | DNS/IPv4 name, <=253 bytes, each label <=63 bytes |
 | tls | false | Verified upstream TLS when true |
 | ca_file | absent | Required with TLS; protected PEM trust roots |
-| forward_authorization | false | Also subject to PHP/SakerFile forwarding policy |
+| forward_authorization | false | Also subject to PHP/Madosho.rules forwarding policy |
 | stream_upload | false | Opt-in bounded streaming, otherwise buffered |
 | sse_max_duration_ms | absent | 1000–3600000, opt-in extended SSE lifetime |
 | sse_idle_timeout_ms | 15000 when enabled | 100–120000, <= SSE lifetime |
@@ -55,7 +55,7 @@ host = "backend.example"
 stream_upload = true
 ```
 
-Create the application root and public directory, provision the upstream independently and use actual site listener/Host configuration. For managed sites retain the supervisor's approved listener, tenant and transport settings. An empty PHP entrypoints list starts without Zend or native database pools. For a mixed PHP/static site keep approved PHP entrypoints and choose e.g. /api/ for proxy traffic. Longest matching prefix wins; /api/ does not match /api or /apix/. Matching uses the normalized path after SakerFile and hotlink checks. Original encoded path and query forwarded unless rewritten; rewrites accept unambiguous ASCII URI-safe paths and explicit rewritten query, never client authority. No prefix stripping, URL redirect following or automatic retry. Upstream ordinary responses bypass the PHP response cache and are not recompressed.
+Create the application root and public directory, provision the upstream independently and use actual site listener/Host configuration. For managed sites retain the supervisor's approved listener, tenant and transport settings. An empty PHP entrypoints list starts without Zend or native database pools. For a mixed PHP/static site keep approved PHP entrypoints and choose e.g. /api/ for proxy traffic. Longest matching prefix wins; /api/ does not match /api or /apix/. Matching uses the normalized path after Madosho.rules and hotlink checks. Original encoded path and query forwarded unless rewritten; rewrites accept unambiguous ASCII URI-safe paths and explicit rewritten query, never client authority. No prefix stripping, URL redirect following or automatic retry. Upstream ordinary responses bypass the PHP response cache and are not recompressed.
 
 ## Remote TLS
 
@@ -75,7 +75,7 @@ ca_file = "/etc/saker/upstream-ca.pem"
 
 ## Headers, authorization and admission
 
-Site access, trusted identity, rate/request limits, Basic Auth, SakerFile and hotlink run before proxy. Strip incoming hop-by-hop and Connection-nominated headers, Forwarded/X-Forwarded-*, CF-*, X-Real-IP, True-Client-IP, X-Request-ID and internal delivery headers; reconstruct Host, X-Forwarded-For/Proto from validated identity/scheme, optional generated telemetry request ID. Strip ordinary Sec-WebSocket-* unless valid dedicated handshake. Reject malformed nominated headers or nominations of Host, Content-Length, Transfer-Encoding, Authorization or Cookie. Authorization only when route opts in AND existing forwarding policy permits; Basic Auth consumes credentials. Ordinary cookies/headers forwarded; upstream must be trusted for these data. Response hop-by-hop/nominated/internal delivery headers removed; preserve ordinary status, application body, duplicate Set-Cookie. Existing response policy/custom server errors apply; application error bodies not replaced. No arbitrary CONNECT, TRACE or Expect; unsupported upgrades rejected. Proxy admission is nonblocking and separate from PHP admission. Existing site request lease follows response; upgraded tunnel retains lease as well. HTTP response bandwidth and WebSocket configuration cannot coexist (validation rejects), because tunnel traffic is not HTTP body pacing.
+Site access, trusted identity, rate/request limits, Basic Auth, Madosho.rules and hotlink run before proxy. Strip incoming hop-by-hop and Connection-nominated headers, Forwarded/X-Forwarded-*, CF-*, X-Real-IP, True-Client-IP, X-Request-ID and internal delivery headers; reconstruct Host, X-Forwarded-For/Proto from validated identity/scheme, optional generated telemetry request ID. Strip ordinary Sec-WebSocket-* unless valid dedicated handshake. Reject malformed nominated headers or nominations of Host, Content-Length, Transfer-Encoding, Authorization or Cookie. Authorization only when route opts in AND existing forwarding policy permits; Basic Auth consumes credentials. Ordinary cookies/headers forwarded; upstream must be trusted for these data. Response hop-by-hop/nominated/internal delivery headers removed; preserve ordinary status, application body, duplicate Set-Cookie. Existing response policy/custom server errors apply; application error bodies not replaced. No arbitrary CONNECT, TRACE or Expect; unsupported upgrades rejected. Proxy admission is nonblocking and separate from PHP admission. Existing site request lease follows response; upgraded tunnel retains lease as well. HTTP response bandwidth and WebSocket configuration cannot coexist (validation rejects), because tunnel traffic is not HTTP body pacing.
 
 ## Body streaming and pooling
 

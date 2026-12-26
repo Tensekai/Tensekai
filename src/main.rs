@@ -57,9 +57,9 @@ mod download_registry;
 mod ghost_delivery;
 mod download_wire;
 mod download_client;
-mod sakerfile;
+mod madosho_rules;
 mod http_cache;
-mod sakerfile_live;
+mod madosho_rules_live;
 mod streaming;
 #[cfg(feature="probe-owner-integration")]
 mod isekai_stream;
@@ -152,7 +152,7 @@ struct App {
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_wordpress_fixture:bool,
-    persistent_php:bool, cache:Arc<http_cache::Cache>,rules:sakerfile_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
+    persistent_php:bool, cache:Arc<http_cache::Cache>,rules:madosho_rules_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
 fn plain(status: StatusCode, msg: &'static str) -> Reply {
     Response::builder().status(status).header(header::CONTENT_TYPE,"text/plain; charset=utf-8")
         .body(Body::from(msg)).unwrap()
@@ -574,14 +574,14 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
             policy.evaluate_with(req.uri().path(),req.uri().query(),req.method().as_str(),None)
         };
         match decision{
-            sakerfile::Decision::Pass=>{},
-            sakerfile::Decision::Deny=>return plain(StatusCode::FORBIDDEN,"Forbidden"),
-            sakerfile::Decision::Return{status}=>return Response::builder().status(StatusCode::from_u16(status).expect("validated return status")).body(Body::empty()).unwrap(),
-            sakerfile::Decision::Redirect{location,status}=>{
+            madosho_rules::Decision::Pass=>{},
+            madosho_rules::Decision::Deny=>return plain(StatusCode::FORBIDDEN,"Forbidden"),
+            madosho_rules::Decision::Return{status}=>return Response::builder().status(StatusCode::from_u16(status).expect("validated return status")).body(Body::empty()).unwrap(),
+            madosho_rules::Decision::Redirect{location,status}=>{
                 let Ok(location)=HeaderValue::from_str(&location)else{return plain(StatusCode::FORBIDDEN,"Forbidden")};
                 return Response::builder().status(StatusCode::from_u16(status).expect("validated redirect")).header(header::LOCATION,location).body(Body::empty()).unwrap()
             }
-            sakerfile::Decision::Rewrite{path:target,query}=>{
+            madosho_rules::Decision::Rewrite{path:target,query}=>{
                 path=std::borrow::Cow::Owned(target);rewritten_query=Some(query);rewritten_path=true;
             }
         }
@@ -1653,7 +1653,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if let Some(policy)=private_delivery.as_ref().filter(|p|p.ghosts_enabled()){
         ghost_delivery::install(policy.clone())?;
     }
-    let rules=sakerfile_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
+    let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
         (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
         (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),

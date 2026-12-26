@@ -1,6 +1,6 @@
 //! Tenant-identity file observer. The pinned private root is never opened as
 //! a privileged master. Request handlers read a compiled immutable snapshot.
-use crate::sakerfile::Policy;
+use crate::madosho_rules::Policy;
 use std::{ffi::{CString,CStr},fs::File,io::{self,Read,Write},os::{fd::{AsRawFd,FromRawFd},unix::{fs::MetadataExt,net::UnixStream}},path::Path,sync::{Arc,RwLock,atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 const LIMIT:usize=16*1024;
 const LOG_LIMIT:u64=1024*1024;
@@ -14,7 +14,7 @@ fn open(root:&File,name:&CStr,flags:i32,mode:u32)->io::Result<File>{
     Ok(unsafe{File::from_raw_fd(fd)})
 }
 fn source(root:&File)->Source{
-    let f=match open(root,c"SakerFile",libc::O_RDONLY,0){
+    let f=match open(root,c"Madosho.rules",libc::O_RDONLY,0){
         Ok(f)=>f,
         Err(e) if e.kind()==io::ErrorKind::NotFound=>return Source::Missing,
         Err(_)=>return Source::Invalid("E_OPEN"),
@@ -31,25 +31,25 @@ fn source(root:&File)->Source{
 fn diagnostic(root:&File,line:usize,code:&str,had_valid:bool){
     let ms=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let action=if had_valid{"last-good"}else{"default-front-controller"};
-    let record=format!("ts_unix_ms={ms} severity=ERROR file=SakerFile line={line} code={code} action={action}\n");
+    let record=format!("ts_unix_ms={ms} severity=ERROR file=Madosho.rules line={line} code={code} action={action}\n");
     // Reject symlinks, special files and existing hard links before append.
     // This is tenant-writable diagnostics, not authoritative audit evidence.
     let result=(||->io::Result<()>{
-        let mut f=open(root,c"SakerFile.errors.log",libc::O_WRONLY|libc::O_CREAT|libc::O_APPEND,0o600)?;
+        let mut f=open(root,c"Madosho.rules.errors.log",libc::O_WRONLY|libc::O_CREAT|libc::O_APPEND,0o600)?;
         let m=f.metadata()?;
         if !m.is_file()||m.nlink()!=1||m.uid()!=unsafe{libc::geteuid()}||m.mode()&0o077!=0||m.len().saturating_add(record.len() as u64)>LOG_LIMIT{
             return Err(io::Error::other("unsafe or full diagnostic log"))
         }
         f.write_all(record.as_bytes())
     })();
-    if result.is_err(){eprintln!("PHRUNNER_SAKERFILE_DIAGNOSTIC_UNAVAILABLE code={code} action={action}");}
+    if result.is_err(){eprintln!("TENSEKAI_MADOSHO_RULES_DIAGNOSTIC_UNAVAILABLE code={code} action={action}");}
 }
 struct Broker{socket:UnixStream}
 impl Broker{
     fn connect(managed:bool)->io::Result<Option<(Self,Option<Vec<u8>>)>>{
-        let Some(value)=std::env::var_os("PHRUNNER_SAKERFILE_STATE_FD")else{return Ok(None)};
-        std::env::remove_var("PHRUNNER_SAKERFILE_STATE_FD");
-        if !managed{return Err(io::Error::other("SakerFile state requires supervised worker"))}
+        let Some(value)=std::env::var_os("TENSEKAI_MADOSHO_RULES_STATE_FD")else{return Ok(None)};
+        std::env::remove_var("TENSEKAI_MADOSHO_RULES_STATE_FD");
+        if !managed{return Err(io::Error::other("Madosho.rules state requires supervised worker"))}
         let fd=value.to_str().and_then(|v|v.parse::<i32>().ok()).filter(|fd|*fd>=3).ok_or_else(||io::Error::other("invalid state channel"))?;
         if unsafe{libc::fcntl(fd,libc::F_GETFD)}<0{return Err(io::Error::last_os_error())}
         if unsafe{libc::fcntl(fd,libc::F_SETFD,libc::FD_CLOEXEC)}<0{return Err(io::Error::last_os_error())}
@@ -108,7 +108,7 @@ impl Loader{
                         let empty=p.is_empty();
                         match self.snapshot.write(){
                             Ok(mut slot)=>{slot.policy=if empty{None}else{Some(Arc::new(p))};slot.cache_allowed=true;self.valid=true;}
-                            Err(_)=>{eprintln!("PHRUNNER_SAKERFILE_SNAPSHOT_POISONED");}
+                            Err(_)=>{eprintln!("TENSEKAI_MADOSHO_RULES_SNAPSHOT_POISONED");}
                         }
                     }
                 }
@@ -131,13 +131,13 @@ impl Watcher{
     pub fn start(root:&Path,managed:bool,cache:Arc<crate::http_cache::Cache>)->io::Result<Self>{
         let root=File::open(root)?;
         if !root.metadata()?.is_dir(){return Err(io::Error::other("invalid private root"))}
-        let mut fd=match watch(&root){Ok(f)=>Some(f),Err(_)=>{eprintln!("PHRUNNER_SAKERFILE_WATCH_FALLBACK");None}};
+        let mut fd=match watch(&root){Ok(f)=>Some(f),Err(_)=>{eprintln!("TENSEKAI_MADOSHO_RULES_WATCH_FALLBACK");None}};
         let snapshot=Arc::new(RwLock::new(Active{policy:None,cache_allowed:false}));
         let (broker,initial)=match Broker::connect(managed)?{Some((b,initial))=>(Some(b),initial),None=>(None,None)};
         let durable=broker.is_some();
         let mut loader=Loader{cache,root,snapshot:snapshot.clone(),last:None,valid:false,broker,durable,commit_failed:false};
         if let Some(bytes)=initial{
-            let policy=Policy::compile(std::str::from_utf8(&bytes).map_err(|_|io::Error::other("invalid committed SakerFile"))?).map_err(|_|io::Error::other("invalid committed SakerFile"))?;
+            let policy=Policy::compile(std::str::from_utf8(&bytes).map_err(|_|io::Error::other("invalid committed Madosho.rules"))?).map_err(|_|io::Error::other("invalid committed Madosho.rules"))?;
             if !policy.is_empty(){let mut slot=snapshot.write().map_err(|_|io::Error::other("routing state poisoned"))?;slot.policy=Some(Arc::new(policy));slot.cache_allowed=true;}
             loader.valid=true;
             loader.last=Some(Source::Bytes(bytes));
@@ -145,7 +145,7 @@ impl Watcher{
         if let Err(e)=loader.update(){if !loader.valid{return Err(e)}}
         let stop=Arc::new(AtomicBool::new(false));
         let signal=stop.clone();
-        let thread=thread::Builder::new().name("sakerfile-watch".into()).spawn(move||{
+        let thread=thread::Builder::new().name("madosho_rules-watch".into()).spawn(move||{
             let mut last=Instant::now();let mut buf=[0u8;8192];
             while !signal.load(Ordering::Acquire){
                 thread::park_timeout(Duration::from_millis(250));

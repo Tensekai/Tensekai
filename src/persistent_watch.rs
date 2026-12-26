@@ -22,7 +22,7 @@ fn changed_entries<K:Ord,V:Eq>(old:&BTreeMap<K,V>,new:&BTreeMap<K,V>)->usize{
 fn error(msg:&str)->io::Error{io::Error::other(msg)}
 pub fn default_excludes()->Vec<PathBuf>{
     [".git","node_modules","storage/logs","storage/framework/cache","storage/framework/sessions",
-     "storage/framework/views","public/uploads","SakerFile.errors.log"].into_iter().map(PathBuf::from).collect()
+     "storage/framework/views","public/uploads","Madosho.rules.errors.log"].into_iter().map(PathBuf::from).collect()
 }
 pub fn validate_excludes(excludes:&[PathBuf])->io::Result<()>{
     if excludes.len()>128{return Err(error("too many persistent watch exclusions"))}
