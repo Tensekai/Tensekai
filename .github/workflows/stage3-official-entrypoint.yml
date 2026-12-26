@@ -71,6 +71,13 @@ jobs:
           anchor="        // Dedicated correctness probes; excluded from timed routing workload."
           assert s.count(anchor)==1
           route=r"""
+                  Route::get('/__native_path_cache',static function(){
+                      $path=dirname(__DIR__).'/storage/tensekai-path-canary.txt';
+                      $before=realpath_cache_get();
+                      $clean=!array_key_exists($path,$before);
+                      $loaded=realpath($path)!==false && array_key_exists($path,realpath_cache_get());
+                      return response()->json(['clean'=>$clean,'loaded'=>$loaded]);
+                  });
                   Route::get('/__native_globals',static function(){
                       $key='__tensekai_global_leak';
                       $result=[
@@ -84,6 +91,8 @@ jobs:
           """
           p.write_text(s.replace(anchor,route+anchor))
           PY
+          mkdir -p "$RUNNER_TEMP/framework-app/storage"
+          printf 'neutral\n' > "$RUNNER_TEMP/framework-app/storage/tensekai-path-canary.txt"
           runtime/php -n -l "$RUNNER_TEMP/framework-app/bootstrap/app.php"
       - name: Exact old and optimized adapter request equivalence
         run: |

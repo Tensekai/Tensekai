@@ -119,7 +119,7 @@ def call(method,path,expect=None,headers=None):
         if expect is not None: assert body==expect.encode(),(path,body[:350],expect[:350])
         return json.loads(body),{k.lower():v for k,v in r.getheaders()}
     finally:c.close()
-def verify(product=False, pool=False, scheduler=False):
+def verify(product=False, pool=False, scheduler=False, actual_front=False):
     for method,path,expected in cases:
         row,h=call(method,path,expected)
         assert ('x-tensei-owner' in h)==product,(path,h)
@@ -132,7 +132,19 @@ def verify(product=False, pool=False, scheduler=False):
     assert jit['realpath_after'] > 0,jit
     # The pinned Isekai probe intentionally clears external Zend path entries
     # at capture/restore; zero at entry is expected, unlike persistent peers.
-    if product: assert jit['realpath_before']==0,jit
+    if product and not actual_front: assert jit['realpath_before']==0,jit
+    # The actual adapter may populate realpath entries during dispatch before
+    # the controller runs. Check a dedicated unused path across same-world
+    # requests instead; native restore still asserts an empty cache at boundary.
+    if product:
+        path_worlds=set(); repeated_path=False
+        for _ in range(32):
+            row,h=call('GET','/__native_path_cache')
+            key=(h.get('x-tensei-owner'),h.get('x-tensei-world'))
+            assert None not in key and row=={'clean':True,'loaded':True},(row,key)
+            repeated_path |= key in path_worlds;path_worlds.add(key)
+        assert repeated_path,(path_worlds,)
+        print('STAGE3_REALPATH_CANARY_OK',sorted(path_worlds),flush=True)
     jit['realpath_policy']='reset-per-world' if product else 'managed-by-runtime'
     for identity in ('alpha',None,'beta',None):
         row,_=call('GET','/probe',headers={'X-Fixture-Identity':identity,'Cookie':'fixture='+identity} if identity else {})
@@ -682,7 +694,7 @@ for rep in range(0 if profile_only else 1 if pgo_training else repetitions):
                     # Never include any of this shaped traffic in measured rows.
                     assert 'netem' not in cmd('tc','qdisc','show','dev','lo'), 'warmup delay still active'
                     clean_db()
-                jit=verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler)
+                jit=verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler,arm.endswith(('-front','-frontwarm')))
                 # Actual framework dispatch: deliberately contaminate all six
                 # superglobal arrays and confirm same-world reuse never leaks.
                 seen=set(); repeated=False
@@ -717,7 +729,7 @@ for rep in range(0 if profile_only else 1 if pgo_training else repetitions):
                         rows.append(row);print('FRAMEWORK_SQL_SAMPLE',json.dumps(row),flush=True)
                         (out/'samples.json').write_text(json.dumps(rows,indent=2))
                     clean_db()
-                verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler)
+                verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler,arm.endswith(('-front','-frontwarm')))
             clean_db()
         except Exception as exc:
             traceback.print_exc()
@@ -735,10 +747,10 @@ for arm in diagnostic_arms:
     folder=out/f'diagnostic-{arm}'
     try:
         with launch(arm,folder,profile=True) as (_,_,product,scheduler):
-            verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler)
+            verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler,arm.endswith(('-front','-frontwarm')))
             for method,path,expected in cases:
                 measure(method,path,expected,max(concurrencies),5)
-            verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler)
+            verify(product,product or arm.startswith('tensekai-release-') or arm=='tensekai-classic-pool',scheduler,arm.endswith(('-front','-frontwarm')))
         lines=(folder/'server.log').read_text().splitlines()
         phase=[line for line in lines if any(marker in line for marker in (
             'TENSEKAI_PROBE_WAIT_PHASE','ISEKAI_PHASE_PROFILE','PHRUNNER_SAPI_PROFILE',
