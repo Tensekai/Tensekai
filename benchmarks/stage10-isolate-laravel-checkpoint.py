@@ -534,7 +534,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 canonical=re.findall(r'TENSEKAI_SNAPSHOT_CANONICAL_ABI owner=(\d+) enabled=(\d+)',output)
                 assert len(canonical)==workers and all(int(state)==1 for _,state in canonical),(arm,canonical)
                 print('STAGE5_NEGOTIATED_OWNERS',arm,canonical,flush=True)
-                assert output.count('TENSEKAI_KAGE_BASELINE owner=')==workers*width,(arm,'typed Kage expected')
+                assert output.count('TENSEKAI_KAGE_BASELINE owner=')==(0 if arm.endswith('-frontoff') else workers*width),(arm,'typed Kage selection mismatch')
             if arm.endswith(('-frontwarm','-frontprod','-frontoff','-frontold')):
                 assert output.count('TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK')==workers*width,(arm,'explicit initializer did not run in every world')
             if arm.endswith('-front'):

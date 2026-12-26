@@ -123,7 +123,7 @@ jobs:
           SQL_OPTIMIZED_ADAPTER: ${{ github.workspace }}/_optimized_adapter
         run: |
           export SQL_HISTORIC_RUNTIME="$PWD/archive"
-          SQL_BASELINE_RUNTIME="$PWD/runtime" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
             python3 -u benchmarks/stage10-isolate-laravel-checkpoint.py laravel none "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
