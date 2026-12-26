@@ -18,7 +18,7 @@ try:
         for src,name in ((binary,'phrunner'),(master,'master')):
             shutil.copy2(src,base/name);(base/name).chmod(0o755)
         app=base/'app';(app/'public').mkdir(parents=True)
-        (app/'public/index.php').write_text('<?php header("Content-Type: application/json"); echo isset($_GET["pid"])?json_encode(["pid"=>getmypid()]):"{\"ok\":true}";')
+        (app/'public/index.php').write_text('<?php header("Content-Type: application/json"); echo json_encode(isset($_GET["pid"])?["pid"=>getmypid()]:["ok"=>true], JSON_THROW_ON_ERROR);')
         (app/'public/other.php').write_text('<?php echo json_encode(["pid"=>getmypid()]);')
         for path in [app,*app.rglob('*')]:
             os.chown(path,0,gid);path.chmod(0o750 if path.is_dir() else 0o640)
@@ -48,8 +48,8 @@ try:
                             c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                             try:
                                 c.request('GET',path,headers={'Connection':'close'})
-                                r=c.getresponse();assert r.status==200
-                                return json.loads(r.read())
+                                r=c.getresponse();body=r.read();assert r.status==200,(path,r.status,body,log.read_text()[-8000:])
+                                return json.loads(body)
                             finally:c.close()
                         pids={call('/?pid=1')['pid'] for _ in range(4*count)}
                         assert len(pids)==count,pids
