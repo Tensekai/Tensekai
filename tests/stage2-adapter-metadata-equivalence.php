@@ -55,3 +55,11 @@ foreach($cases as $i=>[$method,$uri,$body,$extra]){
     if($old!==$new)throw new RuntimeException("Metadata equivalence case $i: ".json_encode([$old,$new],JSON_THROW_ON_ERROR));
 }
 echo "CANONICAL_METADATA_EQUIVALENCE_OK cases=".count($cases)."\n";
+
+try {
+    \Tensekai\Adapters\Laravel\SnapshotDispatcher::dispatch($app,$kernel,'GET','/probe','',[],$common,false,true,true);
+    throw new \LogicException('Native restore accepted outside the engine');
+} catch (\RuntimeException $e) {
+    if($e->getMessage()!=='Native world restoration required')throw $e;
+}
+echo "NATIVE_RESTORE_REQUIRES_QUALIFIED_WORLD_OK\n";
