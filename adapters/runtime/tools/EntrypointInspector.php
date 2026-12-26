@@ -234,11 +234,17 @@ final class EntrypointInspector
             $kind=match($fq){
                 'Tensekai\\Adapters\\Laravel\\Laravel'=>'laravel',
                 'Tensekai\\Adapters\\Symfony\\Symfony'=>'symfony',
+                'Tensekai\\Adapters\\Php\\Php'=>'php',
                 default=>'classic',
             };
             if ($kind==='classic'||!$this->take(T_DOUBLE_COLON)||!$this->take(T_STRING,'serve')||!$this->take('(')) return 'classic';
             if (!$this->snapshotArgument($values,false)) return 'classic';
-            if ($this->take(',')) {
+            if ($kind==='php') {
+                // The framework-free Maseki deliberately separates the
+                // neutral factory from the actual request handler.
+                if (!$this->take(',') || !$this->snapshotArgument($values,false)) return 'classic';
+                if ($this->take(',')&&!$this->snapshotArgument($values,true)) return 'classic';
+            } else if ($this->take(',')) {
                 if (!$this->snapshotArgument($values,true)) return 'classic';
                 if ($kind==='symfony'&&$this->take(',')&&!$this->snapshotArgument($values,true)) return 'classic';
             }
@@ -279,10 +285,11 @@ final class EntrypointInspector
         if ($this->take(T_FUNCTION)) {
             if (!$this->balanced('(',')')) {$this->at=$at;return false;}
             if ($this->take(T_USE)&&!$this->balanced('(',')')) {$this->at=$at;return false;}
+            if (!$this->snapshotReturnType()) {$this->at=$at;return false;}
             if ($this->balanced('{','}')) return true;
             $this->at=$at;return false;
         }
-        if ($this->take(T_FN)&&$this->balanced('(',')')&&$this->take(T_DOUBLE_ARROW)) {
+        if ($this->take(T_FN)&&$this->balanced('(',')')&&$this->snapshotReturnType()&&$this->take(T_DOUBLE_ARROW)) {
             // A closure's expression is deferred; track nested punctuation.
             // Stop before the enclosing argument or assignment delimiter.
             $depth=0;$start=$this->at;
@@ -297,6 +304,21 @@ final class EntrypointInspector
             if ($this->at>$start&&$depth===0) return true;
         }
         $this->at=$at;return false;
+    }
+
+    // Typed SDK callbacks are still deferred; accepting a bounded type name
+    // never evaluates a class, expression or request handler. PHP's tokenizer
+    // has already rejected syntactically invalid declarations.
+    private function snapshotReturnType(): bool
+    {
+        if (!$this->take(':')) return true;
+        $this->take('?');
+        for ($i=0;$i<16;$i++) {
+            $token=$this->tokens[$this->at++]??null;
+            if (!is_array($token)||!in_array($token[0],[T_STRING,T_NAME_QUALIFIED,T_NAME_FULLY_QUALIFIED,T_NAME_RELATIVE,T_ARRAY,T_CALLABLE,T_STATIC],true)) return false;
+            if (!$this->take('|')) return true;
+        }
+        return false;
     }
 
     private function snapshotArgument(array $values,bool $optional): bool

@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Actual Composer-installed PHP Maseki through the same Classic/Isekai executable."""
+import concurrent.futures,http.client,json,os,pathlib,re,shutil,socket,subprocess as sp,sys,tempfile,time
+runtime,adapter,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:4])
+out.mkdir(parents=True,exist_ok=True)
+env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_','PHRUNNER_','SAKER_')) and k!='GITHUB_ACTIONS'}
+env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
+pem=sp.check_output(['docker','exec','tensekai-plain-mysql','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s*-----END PUBLIC KEY-----',pem)
+# These are the current checkpoint's internal environment keys. The upcoming
+# nomenclature cleanup changes them separately, never the package API.
+env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='plainpg',
+    PHRUNNER_PG_POOL_1_MAX='32',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
+    PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only',
+    PHRUNNER_MYSQL_POOL_COUNT='1',PHRUNNER_MYSQL_POOL_1_NAME='plainmysql',PHRUNNER_MYSQL_POOL_1_MAX='32',
+    PHRUNNER_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',
+    PHRUNNER_MYSQL_POOL_1_USER='phrunner_ci',PHRUNNER_MYSQL_POOL_1_DB='phrunner_ci',
+    PHRUNNER_MYSQL_POOL_1_PASSWORD='phrunner-ci-test-only',PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY=pem)
+FRONT=r"""<?php
+declare(strict_types=1);
+use Tensekai\Adapters\Php\Php;
+use Tensekai\Adapters\Php\Request;
+use Tensekai\Adapters\Php\Response;
+require_once dirname(__DIR__).'/vendor/autoload.php';
+$bootstrap=static function(){return (object)['count'=>0,'identity'=>null];};
+$handler=static function($app,Request $r):Response{
+    if($r->path()==='/probe')return Response::text('ok');
+    if($r->path()==='/version')return Response::text('version-1');
+    if($r->path()==='/state'){
+        $prior=$app->identity;$priorGlobal=$GLOBALS['plain_private']??null;
+        $app->identity=$r->header('x-identity');$GLOBALS['plain_private']=$app->identity;
+        return Response::json(['previous'=>$prior,'previous_global'=>$priorGlobal,'count'=>++$app->count,'identity'=>$app->identity,'query'=>$r->query,'cookie'=>$r->cookies,'server'=>$_SERVER['REQUEST_METHOD']??null]);
+    }
+    if($r->path()==='/raw'){
+        $one=file_get_contents('php://input');$two=file_get_contents('php://input');
+        return Response::json(['body'=>$r->body,'same'=>$one===$two&&$one===$r->body,'form'=>$r->form,'request'=>$_REQUEST]);
+    }
+    if($r->path()==='/upload'){
+        $file=$r->files['file']??null;
+        if(!is_array($file)||!is_uploaded_file($file['tmp_name']))return Response::text('invalid upload',400);
+        return Response::json(['name'=>$file['name'],'content'=>file_get_contents($file['tmp_name']),'field'=>$r->form['field']??null]);
+    }
+    if($r->path()==='/stream'||$r->path()==='/undeclared'){
+        return Response::streamed(static function()use($r){
+            echo "data: first\n\n";flush();
+            if($r->path()==='/stream'){
+                $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
+                $pg->query('SELECT pg_sleep(0.25)')->fetchColumn();unset($pg);
+            }
+            echo "data: last\n\n";flush();
+        },[['Content-Type','text/event-stream']]);
+    }
+    if($r->path()==='/sql'){
+        $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
+        $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',$opts);
+        $my=new PDO('mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4','phrunner_ci','phrunner-ci-test-only',$opts);
+        try{
+            $old=$pg->query("SELECT current_setting('tensekai.plain_nonce',true)")->fetchColumn();
+            if(($old!==null&&$old!==false&&$old!=='')||$my->query('SELECT @tensekai_plain_nonce')->fetchColumn()!==null)throw new RuntimeException('Connection state leaked');
+            $pg->query("SELECT set_config('tensekai.plain_nonce','private',false)")->fetchColumn();
+            $my->exec("SET @tensekai_plain_nonce='private'");
+            $a=(int)$pg->query('SELECT 42 FROM pg_sleep(0.04)')->fetchColumn();
+            $b=(int)$my->query('SELECT 42+SLEEP(0.04)')->fetchColumn();
+            return Response::json(['pg'=>$a,'mysql'=>$b]);
+        }finally{unset($pg,$my);}
+    }
+    return Response::text('not found',404);
+};
+if(Php::serve($bootstrap,$handler))return;
+"""
+def port():
+    with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
+def call(p,path,method='GET',body=None,headers=None):
+    c=http.client.HTTPConnection('127.0.0.1',p,timeout=15)
+    try:
+        c.request(method,path,body=body,headers={'Connection':'close',**(headers or {})})
+        r=c.getresponse();return r.status,r.read(),{k.lower():v for k,v in r.getheaders()}
+    finally:c.close()
+def wait(p,path,expected,proc):
+    deadline=time.monotonic()+120
+    while time.monotonic()<deadline:
+        assert proc.poll() is None,proc.returncode
+        try:
+            st,b,h=call(p,path)
+            if st==200 and b==expected:return h
+        except (OSError,http.client.HTTPException):pass
+        time.sleep(.15)
+    raise AssertionError(('readiness',path,expected))
+with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['RUNNER_TEMP']) as tmp:
+    root=pathlib.Path(tmp);template=root/'template';template.mkdir()
+    (template/'composer.json').write_text(json.dumps({'name':'tensekai/plain-qualification','require':{'tensekai/adapter-php':'dev-candidate'},
+       'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{'tensekai/adapter-php':'dev-candidate'}}}]}))
+    sp.run([str(runtime/'php'),'-n',shutil.which('composer'),'--working-dir='+str(template),'install','--no-dev','--no-interaction','--no-scripts','--prefer-dist'],check=True,timeout=120)
+    shutil.copy2(template/'composer.lock',out/'composer.lock')
+    installed=json.loads((template/'vendor/composer/installed.json').read_text())
+    assert any(x['name']=='tensekai/adapter-php' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in installed['packages'])
+    assert (template/'vendor/tensekai/adapter-php/src/Php.php').read_bytes()==(adapter/'src/Php.php').read_bytes()
+    for mode in ('classic','isekai'):
+        app=root/mode;shutil.copytree(template,app);(app/'public').mkdir()
+        front=app/'public/index.php';front.write_text(FRONT)
+        (app/'Madosho').write_text('isekai='+('true\nstreaming_routes=["/stream"]\n' if mode=='isekai' else 'false\n'))
+        ini=root/(mode+'.ini');ini.write_text('display_errors=0\nlog_errors=1\nvariables_order=GPCS\nrequest_order=GP\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n')
+        p=port();cfg=out/(mode+'.toml')
+        cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads=1\nmax_inflight=64\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+        logpath=out/(mode+'.log')
+        with logpath.open('wb') as log:
+            proc=sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+            try:
+                h=wait(p,'/probe',b'ok',proc)
+                assert ('x-tensei-world' in h)==(mode=='isekai'),h
+                worlds=set()
+                for n in range(48):
+                    identity='private-'+str(n) if n%2==0 else None
+                    st,b,h=call(p,'/state?q=1',headers={'X-Identity':identity,'Cookie':'fixture=secret'} if identity else {})
+                    d=json.loads(b);assert st==200 and d=={'previous':None,'previous_global':None,'count':1,'identity':identity,'query':{'q':'1'},'cookie':{'fixture':'secret'} if identity else {},'server':'GET'},d
+                    if mode=='isekai':worlds.add(h['x-tensei-world'])
+                if mode=='isekai':assert worlds and len(worlds)<48
+                st,b,h=call(p,'/raw?a=g','POST','a=p&b=2',{'Content-Type':'application/x-www-form-urlencoded','Cookie':'excluded=yes'})
+                d=json.loads(b);assert st==200 and d=={'body':'a=p&b=2','same':True,'form':{'a':'p','b':'2'},'request':{'a':'p','b':'2'}},d
+                boundary='tensekai-test-boundary'
+                multipart=(f'--{boundary}\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="plain.txt"\r\nContent-Type: text/plain\r\n\r\nplain-body\r\n--{boundary}--\r\n').encode()
+                st,b,h=call(p,'/upload','POST',multipart,{'Content-Type':'multipart/form-data; boundary='+boundary})
+                assert st==200 and json.loads(b)=={'name':'plain.txt','content':'plain-body','field':'value'},(st,b)
+                st,b,h=call(p,'/stream');assert st==200 and b==b'data: first\n\ndata: last\n\n',(st,b)
+                st,b,h=call(p,'/undeclared',headers={'X-Tensekai-Streaming':'true'})
+                assert ((st==501 and b'data:' not in b) if mode=='isekai' else (st==200 and b.startswith(b'data: first'))),(st,b)
+                def sql(_):
+                    st,b,h=call(p,'/sql')
+                    assert st==200 and json.loads(b)=={'pg':42,'mysql':42},(st,b)
+                if mode=='isekai':
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:list(pool.map(sql,range(64)))
+                else:
+                    for n in range(4):sql(n)
+                assert call(p,'/probe')[:2]==(200,b'ok')
+                if mode=='isekai':
+                    assert call(p,'/version')[:2]==(200,b'version-1')
+                    temp=app/'public/index.php.next';temp.write_text(FRONT.replace('version-1','version-2'));os.replace(temp,front)
+                    wait(p,'/version',b'version-2',proc)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(timeout=60)
+                    except sp.TimeoutExpired:proc.kill();proc.wait()
+                print(logpath.read_text()[-30000:],flush=True)
+            assert proc.returncode==0,proc.returncode
+        evidence=logpath.read_text()
+        if mode=='isekai':
+            assert 'TENSEKAI_SNAPSHOT_DECLARED adapter=php' in evidence
+            assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot' in evidence
+            assert re.search(r'MYSQL_NATIVE_STATS created=[1-9]\d* reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',evidence)
+            assert re.search(r'POSTGRES_LIBPQ_POOL_STATS created=[1-9]\d* reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',evidence)
+            assert 'TENSEKAI_SNAPSHOT_APP_DRAINED_REEXEC' in evidence
+        assert 'ISEKAI_MEMORY_FAIL' not in evidence
+        print('TENSEKAI_PHP_MASEKI_OK mode='+mode,flush=True)
