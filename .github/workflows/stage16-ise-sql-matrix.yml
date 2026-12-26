@@ -1,7 +1,5 @@
 name: Stage 16 - full Isekai SQL latency matrix
 on:
-  push:
-    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read
