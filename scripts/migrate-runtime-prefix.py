@@ -8,7 +8,7 @@ runtime. New PGO and release gates use the canonical namespace.
 import pathlib,re,subprocess
 root=pathlib.Path(__file__).resolve().parent.parent
 paths=[p for p in subprocess.check_output(['git','ls-files','-z'],cwd=root).decode().split('\0') if p]
-active_workflows={'.github/workflows/stage19-packaged-release.yml'}
+active_workflows=set()
 historical_fixtures={'experiments/isekai-memory/laravel.php','experiments/isekai-memory/symfony.php'}
 exempt_scripts={'scripts/audit-nomenclature.py','scripts/plan-nomenclature.py','scripts/migrate-runtime-prefix.py'}
 def live(p):
@@ -82,15 +82,6 @@ mod worker_env_namespace_tests{
 }
 '''
 s+=helper
-p.write_text(s)
-# Preserve exact old preflight source for the exact old diagnostic binary;
-# current training and current lifecycle gates use canonical environment names.
-p=root/'.github/workflows/stage19-packaged-release.yml';s=p.read_text()
-anchor='      - uses: actions/download-artifact@v4\n        with:\n          name: probe-owner-pgo-runtime\n          run-id: 51947958884'
-assert s.count(anchor)==1
-s=s.replace(anchor,'      - uses: actions/checkout@v4\n        with:\n          ref: 3a6c9bb3ec0d303f86a6b79d2bb77d054baa6336\n          path: _legacy_preflight\n          persist-credentials: false\n'+anchor)
-s=s.replace('python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$PWD/results/training-fixture"','python3 _legacy_preflight/tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$PWD/results/training-fixture"')
-s=s.replace('TENSEKAI_TRAIN_PREFLIGHT=1 python3 -u tests/stage13-pgo-actual-product.py "$PWD/runtime/phrunner"','TENSEKAI_TRAIN_PREFLIGHT=1 python3 -u _legacy_preflight/tests/stage13-pgo-actual-product.py "$PWD/runtime/phrunner"')
 p.write_text(s)
 # Docs explain current candidate public namespace, not a compatibility alias.
 p=root/'docs/manual/configuration.md';s=p.read_text()

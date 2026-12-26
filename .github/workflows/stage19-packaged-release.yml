@@ -27,6 +27,11 @@ jobs:
           ref: ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
           path: _training_adapter
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3a6c9bb3ec0d303f86a6b79d2bb77d054baa6336
+          path: _legacy_preflight
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: probe-owner-pgo-runtime
@@ -52,12 +57,12 @@ jobs:
               "config":{"platform":{"php":"8.5.13"}}}))
           PYTRAIN
           runtime/php -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
-          python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$PWD/results/training-fixture"
+          python3 _legacy_preflight/tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$PWD/results/training-fixture"
           docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
           for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
           docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
           if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then exit 1; fi
-          TENSEKAI_TRAIN_PREFLIGHT=1 python3 -u tests/stage13-pgo-actual-product.py "$PWD/runtime/phrunner" "$root/training-app" "$PWD/results/preflight"
+          TENSEKAI_TRAIN_PREFLIGHT=1 python3 -u _legacy_preflight/tests/stage13-pgo-actual-product.py "$PWD/runtime/phrunner" "$root/training-app" "$PWD/results/preflight"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
