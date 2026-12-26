@@ -193,6 +193,6 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             acq=re.search(r'POSTGRES_COOPERATIVE_ACQUIRE attempts=(\d+) capacity_ticks=(\d+)',data)
             assert acq and int(acq[2])>0,data[-8000:]
-    registration={(int(o),int(w)) for o,w in re.findall(r'TENSEKAI_STAGE1_REGISTERED owner=(\d+) world=(\d+)',output)}
+    registration={(int(o),int(w)) for o,w in re.findall(r'TENSEKAI_STAGE1_REGISTERED owner=(\d+) world=(\d+)',data)}
     assert registration=={(o,w) for o in range(owners) for w in range(width)},(len(registration),owners,width)
     (out/'summary.json').write_text(json.dumps({'driver':driver,'owners':owners,'width':width,'configured_width':config_width,'prewarm':prewarm,'ready_before_io_seconds':elapsed,'drains':drains,'worlds':restores,'db':list(map(int,stats.groups()))},indent=2))
