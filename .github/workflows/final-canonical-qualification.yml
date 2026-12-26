@@ -16,6 +16,8 @@ on:
       - 'experiments/isekai-memory/**/*.c'
       - 'experiments/isekai-memory/**/*.inc'
       - 'experiments/isekai-tsrm/**/*.c'
+      - 'experiments/isekai-tsrm/tokio/src/**'
+      - 'scripts/check-product-name.py'
   workflow_dispatch:
 concurrency:
   group: final-canonical-qualification-${{ github.sha }}
