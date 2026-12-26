@@ -21,5 +21,6 @@ jobs:
           find evidence -type f -name '*.log' -print
           for f in evidence/*.log; do
             test -f "$f" || continue
-            tail -n 60 "$f"
+            grep -E "OBSERVER|GENERATION|changed|reload|REEXEC|panicked|fixture.*cache" "$f" || true
+            tail -n 12 "$f"
           done
