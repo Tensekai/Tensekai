@@ -70,6 +70,7 @@ pub(crate) fn inspect_snapshot_adapter(php:&Path,source:&[u8])->io::Result<Optio
     match run_tool(php,source,&AtomicBool::new(false),Instant::now()+PASS_TIME,None,true)?.as_slice() {
         b"laravel"=>Ok(Some("laravel")),
         b"symfony"=>Ok(Some("symfony")),
+        b"php"=>Ok(Some("php")),
         b"classic"=>Ok(None),
         _=>Err(io::Error::other("invalid snapshot inspector output")),
     }
