@@ -11,7 +11,7 @@ conflict=0
 check_dir() {
     local dir="$1" name path
     [[ -n "$dir" ]] || dir=.
-    for name in sakerserver tensekai; do
+    for name in tensekai; do
         path="$dir/$name"
         if [[ -n "${seen[$path]+x}" ]]; then continue; fi
         seen["$path"]=1
@@ -29,11 +29,11 @@ while [[ "$remaining" == *:* ]]; do
     check_dir "${remaining%%:*}"
     remaining="${remaining#*:}"
 done
-for dir in /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /opt/saker/bin; do
+for dir in /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /opt/tensekai/bin; do
     check_dir "$dir"
 done
 if ((conflict)); then
     printf '%s\n' 'Refusing automatic global CLI installation. Inspect ownership and choose an isolated installation path or an explicitly approved alternate command.' >&2
     exit 1
 fi
-printf '%s\n' 'No existing sakerserver file detected in PATH or standard installation locations.'
+printf '%s\n' 'No existing tensekai file detected in PATH or standard installation locations.'

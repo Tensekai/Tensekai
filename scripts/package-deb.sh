@@ -10,48 +10,47 @@ version="$1"; expected="$2"
 dpkg --validate-version "$version"
 [[ "$version" =~ ^[0-9][A-Za-z0-9.+~:-]*$ && "$version" != *:* ]]
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
-source="$root/dist/phrunner-linux-x86_64"
-"$source/phrunner-master" installer check "$source" "$expected" >/dev/null
+source="$root/dist/tensekai-linux-x86_64"
+"$source/tensekai-kami" installer check "$source" "$expected" >/dev/null
 mkdir -p "$root/dist"
 tmp="$(mktemp -d "$root/dist/.deb.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 pkg="$tmp/pkg"
-install -d -m 0755 "$pkg/DEBIAN" "$pkg/usr/lib/sakerserver" "$pkg/usr/lib/systemd/system" "$pkg/usr/bin" "$pkg/usr/share/doc/sakerserver" "$tmp/debian"
-for f in phrunner phrunner-master php-cli sakerserver; do
-    install -m 0555 "$source/$f" "$pkg/usr/lib/sakerserver/$f"
+install -d -m 0755 "$pkg/DEBIAN" "$pkg/usr/lib/tensekai" "$pkg/usr/lib/systemd/system" "$pkg/usr/bin" "$pkg/usr/share/doc/tensekai" "$tmp/debian"
+for f in tensekai-runtime tensekai-kami php-cli tensekai; do
+    install -m 0555 "$source/$f" "$pkg/usr/lib/tensekai/$f"
 done
 for f in php.ini release-manifest.json; do
-    install -m 0644 "$source/$f" "$pkg/usr/lib/sakerserver/$f"
+    install -m 0644 "$source/$f" "$pkg/usr/lib/tensekai/$f"
 done
-ln -s ../lib/sakerserver/sakerserver "$pkg/usr/bin/sakerserver"
-ln -s ../lib/sakerserver/sakerserver "$pkg/usr/bin/tensekai"
-sed 's|/opt/saker/current/phrunner-master|/usr/lib/sakerserver/phrunner-master|; /^# Standalone layout/d' \
-    deployment/sakerserver.service.example > "$pkg/usr/lib/systemd/system/sakerserver.service"
+ln -s ../lib/tensekai/tensekai "$pkg/usr/bin/tensekai"
+sed 's|/opt/tensekai/current/tensekai-kami|/usr/lib/tensekai/tensekai-kami|; /^# Standalone layout/d' \
+    deployment/tensekai.service.example > "$pkg/usr/lib/systemd/system/tensekai.service"
 for f in preinst postinst prerm postrm; do
     sh -n "deployment/debian/$f"
     install -m 0755 "deployment/debian/$f" "$pkg/DEBIAN/$f"
 done
-install -m 0644 LICENSE "$pkg/usr/share/doc/sakerserver/copyright"
-install -m 0644 "$source/licenses/PHP-LICENSE" "$pkg/usr/share/doc/sakerserver/PHP-LICENSE"
+install -m 0644 LICENSE "$pkg/usr/share/doc/tensekai/copyright"
+install -m 0644 "$source/licenses/PHP-LICENSE" "$pkg/usr/share/doc/tensekai/PHP-LICENSE"
 cat > "$tmp/debian/control" <<'EOF'
-Source: sakerserver
+Source: tensekai
 Section: httpd
 Priority: optional
-Maintainer: Saker Server maintainers <maintainers@invalid.example>
+Maintainer: Tensekai maintainers <maintainers@invalid.example>
 Standards-Version: 4.6.2
 
-Package: sakerserver
+Package: tensekai
 Architecture: amd64
 Description: Native isolated PHP application server
 EOF
-deps="$(cd "$tmp" && dpkg-shlibdeps -O -e"$pkg/usr/lib/sakerserver/phrunner" -e"$pkg/usr/lib/sakerserver/phrunner-master" -e"$pkg/usr/lib/sakerserver/php-cli")"
+deps="$(cd "$tmp" && dpkg-shlibdeps -O -e"$pkg/usr/lib/tensekai/tensekai-runtime" -e"$pkg/usr/lib/tensekai/tensekai-kami" -e"$pkg/usr/lib/tensekai/php-cli")"
 deps="$(printf '%s\n' "$deps" | sed -n 's/^shlibs:Depends=//p')"
 [[ -n "$deps" ]]
 # Placeholder maintainer is for development artifacts; set verified release
 # maintainer metadata before official publishing.
-maintainer="$(printf '%s' 'Saker Server maintainers <maintainers@invalid.example>')"
+maintainer="$(printf '%s' 'Tensekai maintainers <maintainers@invalid.example>')"
 cat > "$pkg/DEBIAN/control" <<EOF
-Package: sakerserver
+Package: tensekai
 Version: $version
 Architecture: amd64
 Section: httpd
@@ -64,8 +63,8 @@ Description: Native isolated PHP application server
  Requires administrator configuration and a compatible cgroup v2 host.
 EOF
 # The packaged copy is identical to the independently verified release.
-"$source/phrunner-master" installer check "$pkg/usr/lib/sakerserver" "$expected" >/dev/null
-dest="$root/dist/sakerserver_$version"_amd64.deb
+"$source/tensekai-kami" installer check "$pkg/usr/lib/tensekai" "$expected" >/dev/null
+dest="$root/dist/tensekai_$version"_amd64.deb
 [[ ! -e "$dest" && ! -L "$dest" ]]
 dpkg-deb --root-owner-group --build "$pkg" "$tmp/package.deb"
 # Hard-link publication cannot overwrite another build.

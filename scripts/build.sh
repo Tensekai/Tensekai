@@ -38,31 +38,27 @@ else
   chmod +x "$binary" "$cli"
 fi
 ldd "$binary"
-mkdir -p dist/phrunner-linux-x86_64
-install -m 0555 "$cli" dist/phrunner-linux-x86_64/php-cli
-(cd dist/phrunner-linux-x86_64 && sha256sum php-cli > php-cli.sha256)
-install -m 0755 "$binary" dist/phrunner-linux-x86_64/phrunner
-cp php.ini phrunner.toml README.md ROADMAP.md dist/phrunner-linux-x86_64/
+mkdir -p dist/tensekai-linux-x86_64
+install -m 0555 "$cli" dist/tensekai-linux-x86_64/php-cli
+(cd dist/tensekai-linux-x86_64 && sha256sum php-cli > php-cli.sha256)
+install -m 0755 "$binary" dist/tensekai-linux-x86_64/tensekai-runtime
+cp php.ini tensekai.toml README.md ROADMAP.md dist/tensekai-linux-x86_64/
 # One public launcher; exec replaces it immediately with the selected internal binary.
 bash scripts/build-master.sh
-cp target/master/release/phrunner-master dist/phrunner-linux-x86_64/
-rm -f dist/phrunner-linux-x86_64/saker dist/phrunner-linux-x86_64/sakerphp
-rm -f dist/phrunner-linux-x86_64/saker-server dist/phrunner-linux-x86_64/saker-master
-rm -f dist/phrunner-linux-x86_64/sakerserver
-install -m 0755 scripts/sakerserver dist/phrunner-linux-x86_64/sakerserver
-ln -sfn sakerserver dist/phrunner-linux-x86_64/tensekai
+install -m 0555 target/master/release/phrunner-master dist/tensekai-linux-x86_64/tensekai-kami
+install -m 0755 scripts/tensekai dist/tensekai-linux-x86_64/tensekai
 
 
-cp -r applications extensions docs deployment compat examples dist/phrunner-linux-x86_64/
-mkdir -p dist/phrunner-linux-x86_64/licenses
-cp "$license" dist/phrunner-linux-x86_64/licenses/PHP-LICENSE
-cp LICENSE dist/phrunner-linux-x86_64/licenses/PHrunner-LICENSE
+cp -r applications extensions docs deployment compat examples branding dist/tensekai-linux-x86_64/
+mkdir -p dist/tensekai-linux-x86_64/licenses
+cp "$license" dist/tensekai-linux-x86_64/licenses/PHP-LICENSE
+cp LICENSE dist/tensekai-linux-x86_64/licenses/TENSEKAI-LICENSE
 # Record dynamic system dependencies; only Zend/PHP itself is statically linked.
-ldd "$binary" > dist/phrunner-linux-x86_64/system-libraries.txt
-release_dir="$PWD/dist/phrunner-linux-x86_64"
+ldd "$binary" > dist/tensekai-linux-x86_64/system-libraries.txt
+release_dir="$PWD/dist/tensekai-linux-x86_64"
 rm -f "$release_dir/release-manifest.json" "$release_dir/release-manifest.sha256"
 release_id="$(git rev-parse --verify HEAD)"
 target/master/release/phrunner-master installer make-manifest "$release_dir" "$release_id"
 (cd "$release_dir" && sha256sum release-manifest.json > release-manifest.sha256)
-tar -C dist -czf dist/phrunner-linux-x86_64.tar.gz phrunner-linux-x86_64
-(cd dist && sha256sum phrunner-linux-x86_64.tar.gz > phrunner-linux-x86_64.tar.gz.sha256)
+tar -C dist -czf dist/tensekai-linux-x86_64.tar.gz tensekai-linux-x86_64
+(cd dist && sha256sum tensekai-linux-x86_64.tar.gz > tensekai-linux-x86_64.tar.gz.sha256)

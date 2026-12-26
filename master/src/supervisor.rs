@@ -458,10 +458,10 @@ pub fn check_systemd_config(path:&Path)->Result<()>{
     let cfg:Config=toml::from_str(&read_toml(path)?)?;
     if !cfg.isolate_users||cfg.sites.is_empty()||cfg.sites.len()>64||cfg.listen.port()==0||
         cfg.cgroup_parent.as_ref()!=Some(&crate::cgroup::service_parent())||
-        cfg.process_state_dir.as_deref()!=Some(Path::new("/var/lib/saker/processes")){
+        cfg.process_state_dir.as_deref()!=Some(Path::new("/var/lib/tensekai/processes")){
         return Err("systemd host requires isolated sites, dedicated cgroup and installed private process state".into())
     }
-    crate::process_logs::private_dir(Path::new("/var/lib/saker/processes"))?;
+    crate::process_logs::private_dir(Path::new("/var/lib/tensekai/processes"))?;
     Ok(())
 }
 fn notify_systemd_ready()->io::Result<()>{

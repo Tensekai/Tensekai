@@ -2,9 +2,9 @@
 # Published only after provisioning the private master configuration.
 # Enable/start explicitly with systemctl after daemon-reload.
 [Unit]
-Description=Saker Server isolated PHP host
+Description=Tensekai isolated PHP host
 After=network.target
-ConditionPathExists=/etc/saker/master.toml
+ConditionPathExists=/etc/tensekai/master.toml
 
 [Service]
 Type=notify
@@ -14,7 +14,7 @@ User=root
 Group=root
 Slice=system.slice
 Delegate=cpu memory pids
-ExecStart=/opt/saker/current/phrunner-master systemd-host --config /etc/saker/master.toml
+ExecStart=/opt/tensekai/current/tensekai-kami systemd-host --config /etc/tensekai/master.toml
 Restart=on-failure
 RestartSec=2s
 KillMode=mixed

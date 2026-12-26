@@ -10,14 +10,14 @@ parent="$(dirname "$dest")"
 [[ -d "$parent" ]]
 tmp="$(mktemp -d "$parent/.apt-snapshot.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
-install -d -m 0755 "$tmp/pool/main/s/sakerserver" "$tmp/dists/$suite/main/binary-amd64"
+install -d -m 0755 "$tmp/pool/main/t/tensekai" "$tmp/dists/$suite/main/binary-amd64"
 for deb in "$@"; do
     [[ -f "$deb" && ! -L "$deb" ]]
-    [[ "$(dpkg-deb -f "$deb" Package)" == sakerserver && "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+    [[ "$(dpkg-deb -f "$deb" Package)" == tensekai && "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
     ver="$(dpkg-deb -f "$deb" Version)"
     dpkg --validate-version "$ver"
     [[ "$ver" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]]
-    target="$tmp/pool/main/s/sakerserver/sakerserver_$ver"_amd64.deb
+    target="$tmp/pool/main/t/tensekai/tensekai_$ver"_amd64.deb
     [[ ! -e "$target" ]]
     install -m 0644 "$deb" "$target"
 done
@@ -26,8 +26,8 @@ done
     index="dists/$suite/main/binary-amd64/Packages"
     apt-ftparchive packages pool > "$index"
     gzip -n -9 -c "$index" > "$index.gz"
-    apt-ftparchive -o APT::FTPArchive::Release::Origin="Saker Server" \
-        -o APT::FTPArchive::Release::Label="Saker Server" \
+    apt-ftparchive -o APT::FTPArchive::Release::Origin="Tensekai" \
+        -o APT::FTPArchive::Release::Label="Tensekai" \
         -o APT::FTPArchive::Release::Suite="$suite" \
         -o APT::FTPArchive::Release::Codename="$suite" \
         -o APT::FTPArchive::Release::Architectures="amd64" \

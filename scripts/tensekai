@@ -54,12 +54,12 @@ Tensekai — public CLI
 HELP
 }
 native() {
-    if [ ! -x "$dir/phrunner" ]; then echo "Native PHP runtime missing from this package" >&2; exit 1; fi
-    exec "$dir/phrunner" "$@"
+    if [ ! -x "$dir/tensekai-runtime" ]; then echo "Native PHP runtime missing from this package" >&2; exit 1; fi
+    exec "$dir/tensekai-runtime" "$@"
 }
 master() {
-    if [ ! -x "$dir/phrunner-master" ]; then echo "PHP management binary missing from this package" >&2; exit 1; fi
-    exec "$dir/phrunner-master" "$@"
+    if [ ! -x "$dir/tensekai-kami" ]; then echo "PHP management binary missing from this package" >&2; exit 1; fi
+    exec "$dir/tensekai-kami" "$@"
 }
 if [ "$#" -eq 0 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; then usage; exit 0; fi
 command=$1; shift

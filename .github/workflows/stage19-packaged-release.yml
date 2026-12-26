@@ -90,18 +90,19 @@ jobs:
           bash scripts/build.sh
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
-          cmp benchmark-results/probe-product-pgo/runtime/phrunner dist/phrunner-linux-x86_64/phrunner
-          test -L dist/phrunner-linux-x86_64/tensekai
-          dist/phrunner-linux-x86_64/tensekai version
-          sha=$(cut -d' ' -f1 dist/phrunner-linux-x86_64/release-manifest.sha256)
-          dist/phrunner-linux-x86_64/tensekai installer check "$PWD/dist/phrunner-linux-x86_64" "$sha"
-          (cd dist; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          cmp benchmark-results/probe-product-pgo/runtime/phrunner dist/tensekai-linux-x86_64/tensekai-runtime
+          test -x dist/tensekai-linux-x86_64/tensekai
+          test ! -L dist/tensekai-linux-x86_64/tensekai
+          dist/tensekai-linux-x86_64/tensekai version
+          sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+          dist/tensekai-linux-x86_64/tensekai installer check "$PWD/dist/tensekai-linux-x86_64" "$sha"
+          (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: packaged-unified-release
           path: |
-            dist/phrunner-linux-x86_64.tar.gz
-            dist/phrunner-linux-x86_64.tar.gz.sha256
+            dist/tensekai-linux-x86_64.tar.gz
+            dist/tensekai-linux-x86_64.tar.gz.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -145,13 +146,13 @@ jobs:
       - name: Extract the actual distributable archive with no diagnostic php alias
         run: |
           set -euo pipefail
-          (cd release; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
           mkdir -p runtime
-          tar -xzf release/phrunner-linux-x86_64.tar.gz -C runtime --strip-components=1
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
           jq -e --arg sha "$GITHUB_SHA" '.release == $sha' runtime/release-manifest.json
-          test -x runtime/phrunner && test -x runtime/php-cli && test ! -e runtime/php
+          test -x runtime/tensekai-runtime && test -x runtime/tensekai-kami && test -x runtime/php-cli && test ! -e runtime/php && test ! -e runtime/phrunner && test ! -e runtime/sakerserver
           (cd runtime; sha256sum -c release-manifest.sha256)
-          test "$(sha256sum runtime/phrunner | cut -d' ' -f1)" = "$(jq -r '.files.phrunner.sha256' runtime/release-manifest.json)"
+          test "$(sha256sum runtime/tensekai-runtime | cut -d' ' -f1)" = "$(jq -r '.files["tensekai-runtime"].sha256' runtime/release-manifest.json)"
           test "$(sha256sum runtime/php-cli | cut -d' ' -f1)" = "$(jq -r '.files["php-cli"].sha256' runtime/release-manifest.json)"
       - name: Install runtime dependencies
         run: |

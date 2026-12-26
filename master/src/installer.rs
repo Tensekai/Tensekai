@@ -7,8 +7,8 @@ use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{self
 const MANIFEST:&str="release-manifest.json";
 const MAX_MANIFEST:u64=65536;
 const MAX_FILE:u64=512*1024*1024;
-const PAYLOAD:[(&str,u32);5]=[("phrunner",0o555),("phrunner-master",0o555),("php-cli",0o555),("sakerserver",0o555),("php.ini",0o644)];
-const DESTINATIONS:[&str;6]=["/opt/saker","/etc/saker","/var/lib/saker","/usr/local/bin/sakerserver","/usr/local/bin/tensekai","/etc/systemd/system/sakerserver.service"];
+const PAYLOAD:[(&str,u32);5]=[("tensekai-runtime",0o555),("tensekai-kami",0o555),("php-cli",0o555),("tensekai",0o555),("php.ini",0o644)];
+const DESTINATIONS:[&str;5]=["/opt/tensekai","/etc/tensekai","/var/lib/tensekai","/usr/local/bin/tensekai","/etc/systemd/system/tensekai.service"];
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn digest_valid(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn safe_id(s:&str)->bool{!s.is_empty()&&s.len()<=80&&s.as_bytes()[0].is_ascii_alphanumeric()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'))}
@@ -43,14 +43,14 @@ fn make_manifest(root:&Path,id:&str)->io::Result<Manifest>{
     if !safe_id(id){return Err(invalid("invalid release identifier"))}
     let mut files=BTreeMap::new();
     for (name,mode) in PAYLOAD{files.insert(name.to_owned(),hash_file(&root.join(name),mode)?);}
-    Ok(Manifest{schema:1,product:"saker-server".into(),release:id.into(),os:"linux".into(),architecture:std::env::consts::ARCH.into(),files})
+    Ok(Manifest{schema:1,product:"tensekai".into(),release:id.into(),os:"linux".into(),architecture:std::env::consts::ARCH.into(),files})
 }
 fn verify(root:&Path,expected:&str)->io::Result<Manifest>{
     if !digest_valid(expected){return Err(invalid("trusted manifest SHA256 required"))}
     let mut bytes=Vec::new();regular(&root.join(MANIFEST),MAX_MANIFEST)?.take(MAX_MANIFEST+1).read_to_end(&mut bytes)?;
     if bytes.len() as u64>MAX_MANIFEST||format!("{:x}",Sha256::digest(&bytes))!=expected{return Err(invalid("release manifest checksum mismatch"))}
     let m:Manifest=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    if m.schema!=1||m.product!="saker-server"||!safe_id(&m.release)||m.os!="linux"||m.architecture!=std::env::consts::ARCH||m.files.len()!=PAYLOAD.len(){return Err(invalid("unsupported release manifest identity or payload count"))}
+    if m.schema!=1||m.product!="tensekai"||!safe_id(&m.release)||m.os!="linux"||m.architecture!=std::env::consts::ARCH||m.files.len()!=PAYLOAD.len(){return Err(invalid("unsupported release manifest identity or payload count"))}
     for (name,mode) in PAYLOAD{
         let entry=m.files.get(name).ok_or_else(||invalid("missing required release payload"))?;
         if entry.mode!=mode||!digest_valid(&entry.sha256)||entry.bytes==0||entry.bytes>MAX_FILE{return Err(invalid("invalid release payload metadata"))}
@@ -69,9 +69,9 @@ fn presence(path:&Path)->io::Result<serde_json::Value>{
 fn cli_candidates()->BTreeSet<PathBuf>{
     let mut paths=BTreeSet::new();
     if let Some(path)=std::env::var_os("PATH"){
-        for p in std::env::split_paths(&path){let p=if p.as_os_str().is_empty(){PathBuf::from(".")}else{p};for name in ["sakerserver","tensekai"]{paths.insert(p.join(name));}}
+        for p in std::env::split_paths(&path){let p=if p.as_os_str().is_empty(){PathBuf::from(".")}else{p};for name in ["tensekai"]{paths.insert(p.join(name));}}
     }
-    for dir in ["/usr/local/bin","/usr/local/sbin","/usr/bin","/usr/sbin","/bin","/sbin","/opt/saker/bin"]{for name in ["sakerserver","tensekai"]{paths.insert(Path::new(dir).join(name));}}
+    for dir in ["/usr/local/bin","/usr/local/sbin","/usr/bin","/usr/sbin","/bin","/sbin","/opt/tensekai/bin"]{for name in ["tensekai"]{paths.insert(Path::new(dir).join(name));}}
     paths
 }
 fn inventory()->io::Result<serde_json::Value>{
@@ -160,7 +160,7 @@ fn init_prefix(prefix:&Path)->io::Result<()>{
     use std::os::unix::fs::{DirBuilderExt,PermissionsExt};
     require_root()?;
     if prefix==Path::new(PREFIX){
-        for p in ["/var/lib/saker/.apt-owner","/var/lib/saker-runtime","/usr/lib/sakerserver","/usr/bin/sakerserver"]{require_absent(Path::new(p))?;}
+        for p in ["/var/lib/tensekai/.apt-owner","/var/lib/tensekai-runtime","/usr/lib/tensekai","/usr/bin/tensekai"]{require_absent(Path::new(p))?;}
     }
     let parent=prefix.parent().ok_or_else(||invalid("missing install parent"))?;
     protected_dir(parent)?;
@@ -169,11 +169,11 @@ fn init_prefix(prefix:&Path)->io::Result<()>{
     if !prefix.starts_with("/opt")&&!prefix.starts_with("/var/lib"){return Err(invalid("standalone prefix must be below /opt or /var/lib"))}
     if fs::symlink_metadata(prefix).is_ok(){return Err(io::Error::new(io::ErrorKind::AlreadyExists,"installation prefix occupied; no adoption"))}
     let mut nonce=[0u8;16];getrandom::getrandom(&mut nonce).map_err(|_|invalid("installation nonce unavailable"))?;
-    let tmp=parent.join(format!(".saker-init-{:032x}",u128::from_le_bytes(nonce)));
+    let tmp=parent.join(format!(".tensekai-init-{:032x}",u128::from_le_bytes(nonce)));
     fs::DirBuilder::new().mode(0o700).create(&tmp)?;
     let result=(||->io::Result<()>{
         fs::DirBuilder::new().mode(0o755).create(tmp.join("releases"))?;
-        let owner=Ownership{schema:1,product:"saker-server".into(),manager:"standalone".into(),prefix:prefix.to_owned()};
+        let owner=Ownership{schema:1,product:"tensekai".into(),manager:"standalone".into(),prefix:prefix.to_owned()};
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(tmp.join(OWNER))?;
         file.write_all(&serde_json::to_vec_pretty(&owner).map_err(io::Error::other)?)?;file.sync_all()?;
         File::open(tmp.join("releases"))?.sync_all()?;
@@ -192,7 +192,7 @@ fn owned(prefix:&Path)->io::Result<()>{
     if m.uid()!=0||m.mode()&0o777!=0o600{return Err(invalid("invalid installation ownership ledger"))}
     let mut data=Vec::new();file.take(4097).read_to_end(&mut data)?;
     let owner:Ownership=serde_json::from_slice(&data).map_err(io::Error::other)?;
-    if owner.schema!=1||owner.product!="saker-server"||owner.manager!="standalone"||owner.prefix!=prefix{return Err(invalid("installation ownership mismatch"))}
+    if owner.schema!=1||owner.product!="tensekai"||owner.manager!="standalone"||owner.prefix!=prefix{return Err(invalid("installation ownership mismatch"))}
     Ok(())
 }
 fn verify_staged(prefix:&Path,sha:&str)->io::Result<PathBuf>{
@@ -228,18 +228,17 @@ fn select_initial(prefix:&Path,sha:&str)->io::Result<()>{
     symlink(Path::new("releases").join(sha),prefix.join("current"))?;
     File::open(prefix)?.sync_all()
 }
-const PREFIX:&str="/opt/saker";
-const CONFIG_DIR:&str="/etc/saker";
-const STATE_DIR:&str="/var/lib/saker";
-const UNIT_PATH:&str="/etc/systemd/system/sakerserver.service";
-const CLI_PATH:&str="/usr/local/bin/sakerserver";
-const TENSEKAI_CLI_PATH:&str="/usr/local/bin/tensekai";
-const UNIT:&str=include_str!("../../deployment/sakerserver.service.example");
+const PREFIX:&str="/opt/tensekai";
+const CONFIG_DIR:&str="/etc/tensekai";
+const STATE_DIR:&str="/var/lib/tensekai";
+const UNIT_PATH:&str="/etc/systemd/system/tensekai.service";
+const CLI_PATH:&str="/usr/local/bin/tensekai";
+const UNIT:&str=include_str!("../../deployment/tensekai.service.example");
 #[derive(Serialize,Deserialize,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
 struct LayoutOwner{schema:u32,product:String,manager:String,prefix:PathBuf,role:String}
 fn layout_record(prefix:&Path,role:&str)->LayoutOwner{
-    LayoutOwner{schema:1,product:"saker-server".into(),manager:"standalone".into(),prefix:prefix.to_owned(),role:role.into()}
+    LayoutOwner{schema:1,product:"tensekai".into(),manager:"standalone".into(),prefix:prefix.to_owned(),role:role.into()}
 }
 fn verify_layout(dir:&Path,prefix:&Path,role:&str,mode:u32)->io::Result<()>{
     protected_dir(dir)?;
@@ -264,7 +263,7 @@ fn provision_dir(dir:&Path,prefix:&Path,role:&str,mode:u32)->io::Result<()>{
         Err(e)=>return Err(e),
     }
     let mut nonce=[0u8;16];getrandom::getrandom(&mut nonce).map_err(|_|invalid("layout nonce unavailable"))?;
-    let tmp=parent.join(format!(".saker-layout-{:032x}",u128::from_le_bytes(nonce)));
+    let tmp=parent.join(format!(".tensekai-layout-{:032x}",u128::from_le_bytes(nonce)));
     fs::DirBuilder::new().mode(0o700).create(&tmp)?;
     let result=(||->io::Result<()>{
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(tmp.join(OWNER))?;
@@ -307,7 +306,7 @@ fn publish_file(path:&Path,data:&[u8],mode:u32)->io::Result<()>{
     let parent=path.parent().ok_or_else(||invalid("missing publication parent"))?;
     protected_dir(parent)?;require_absent(path)?;
     let mut nonce=[0u8;16];getrandom::getrandom(&mut nonce).map_err(|_|invalid("publication nonce unavailable"))?;
-    let tmp=parent.join(format!(".saker-publish-{:032x}",u128::from_le_bytes(nonce)));
+    let tmp=parent.join(format!(".tensekai-publish-{:032x}",u128::from_le_bytes(nonce)));
     let result=(||->io::Result<()>{
         let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
         f.write_all(data)?;f.set_permissions(fs::Permissions::from_mode(mode))?;f.sync_all()?;
@@ -326,7 +325,7 @@ fn publish_host()->Result<(),Box<dyn std::error::Error>>{
     // listener or adopt preexisting sites by default.
     crate::supervisor::check_systemd_config(Path::new(CONFIG_DIR).join("master.toml").as_path())?;
     for dir in ["/etc/systemd/system","/run/systemd/system","/usr/local/lib/systemd/system","/usr/lib/systemd/system","/lib/systemd/system"]{
-        for name in ["sakerserver.service","sakerserver.service.d"]{require_absent(&Path::new(dir).join(name))?;}
+        for name in ["tensekai.service","tensekai.service.d"]{require_absent(&Path::new(dir).join(name))?;}
     }
     for path in cli_candidates(){require_absent(&path)?;}
     let cli=Path::new(CLI_PATH);protected_dir(cli.parent().unwrap())?;
@@ -334,8 +333,7 @@ fn publish_host()->Result<(),Box<dyn std::error::Error>>{
     // Both objects have explicit no-clobber publication. If second publish
     // fails, retain the first for manual inspection, never unlink unknown files.
     publish_file(Path::new(UNIT_PATH),UNIT.as_bytes(),0o644)?;
-    symlink(prefix.join("current/sakerserver"),cli)?;
-    symlink(prefix.join("current/sakerserver"),TENSEKAI_CLI_PATH)?;
+    symlink(prefix.join("current/tensekai"),cli)?;
     File::open(cli.parent().unwrap())?.sync_all()?;
     println!("{}",serde_json::json!({"published":true,"release":sha,"unit":UNIT_PATH,"cli":CLI_PATH,"service_started":false,"boot_enabled":false}));
     Ok(())
@@ -403,7 +401,7 @@ fn restore<S:Service>(prefix:&Path,p:&Pending,service:&mut S)->io::Result<()>{
     if current!=p.previous&&current!=p.candidate{return Err(invalid("unrelated selected release; recovery refused"))}
     service.stop()?;
     if current!=p.previous{switch_selection(prefix,&current,&p.previous)?;}
-    service.start()?;service.healthy(&old.join("phrunner-master"))?;
+    service.start()?;service.healthy(&old.join("tensekai-kami"))?;
     clear_pending(prefix,p)
 }
 fn update<S:Service>(prefix:&Path,sha:&str,service:&mut S)->io::Result<()>{
@@ -412,14 +410,14 @@ fn update<S:Service>(prefix:&Path,sha:&str,service:&mut S)->io::Result<()>{
     let previous=selected(prefix)?.ok_or_else(||invalid("no active release selected"))?;
     if previous==sha{return Err(invalid("release already selected"))}
     let candidate=verify_staged(prefix,sha)?;
-    service.healthy(&prefix.join("releases").join(&previous).join("phrunner-master"))?;
+    service.healthy(&prefix.join("releases").join(&previous).join("tensekai-kami"))?;
     let p=Pending{schema:1,previous,candidate:sha.into()};
     publish_file(&prefix.join(PENDING),&serde_json::to_vec(&p).map_err(io::Error::other)?,0o600)?;
     let attempt=(||->io::Result<()>{
         service.stop()?;
         switch_selection(prefix,&p.previous,&p.candidate)?;
         service.start()?;
-        service.healthy(&candidate.join("phrunner-master"))
+        service.healthy(&candidate.join("tensekai-kami"))
     })();
     match attempt{
         Ok(())=>clear_pending(prefix,&p),
@@ -463,7 +461,7 @@ impl Systemd{
         }
     }
     fn properties()->io::Result<BTreeMap<String,String>>{
-        let result=Self::command(&["show","sakerserver.service","--property=FragmentPath,DropInPaths,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Type,UnitFileState"],10)?;
+        let result=Self::command(&["show","tensekai.service","--property=FragmentPath,DropInPaths,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Type,UnitFileState"],10)?;
         Ok(result.lines().filter_map(|l|l.split_once('=')).map(|(k,v)|(k.into(),v.into())).collect())
     }
     fn ownership()->io::Result<()>{
@@ -481,13 +479,13 @@ impl Systemd{
 }
 impl Service for Systemd{
     fn stop(&mut self)->io::Result<()>{
-        Self::ownership()?;Self::command(&["stop","sakerserver.service"],90)?;
+        Self::ownership()?;Self::command(&["stop","tensekai.service"],90)?;
         let p=Self::properties()?;
         if p.get("ActiveState").map(String::as_str)!=Some("inactive")||p.get("MainPID").map(String::as_str)!=Some("0"){return Err(invalid("service did not stop"))}
         Ok(())
     }
     fn start(&mut self)->io::Result<()>{
-        Self::ownership()?;Self::command(&["start","sakerserver.service"],330)?;Ok(())
+        Self::ownership()?;Self::command(&["start","tensekai.service"],330)?;Ok(())
     }
     fn healthy(&mut self,expected:&Path)->io::Result<()>{
         Self::ownership()?;
@@ -512,16 +510,9 @@ fn host_update(sha:Option<&str>)->Result<(),Box<dyn std::error::Error>>{
     Systemd::ownership()?;
     let cli=Path::new(CLI_PATH);protected_dir(cli.parent().unwrap())?;
     let m=fs::symlink_metadata(cli)?;
-    if m.uid()!=0||!m.file_type().is_symlink()||fs::read_link(cli)?!=prefix.join("current/sakerserver"){return Err(invalid("unowned standalone public CLI").into())}
-    let alias=Path::new(TENSEKAI_CLI_PATH);
-    let missing_alias=match fs::symlink_metadata(alias){
-        Ok(m) if m.uid()==0&&m.file_type().is_symlink()&&fs::read_link(alias)?==prefix.join("current/sakerserver")=>false,
-        Err(e) if e.kind()==io::ErrorKind::NotFound=>true,
-        _=>return Err(invalid("unowned Tensekai CLI path").into()),
-    };
+    if m.uid()!=0||!m.file_type().is_symlink()||fs::read_link(cli)?!=prefix.join("current/tensekai"){return Err(invalid("unowned standalone public CLI").into())}
     let mut service=Systemd;
     match sha{Some(sha)=>update(prefix,sha,&mut service)?,None=>recover(prefix,&mut service)?}
-    if missing_alias{std::os::unix::fs::symlink(prefix.join("current/sakerserver"),alias)?;File::open(alias.parent().unwrap())?.sync_all()?;}
     println!("{}",serde_json::json!({"selected":selected(prefix)?,"service_ready":true,"application_health_checked":false}));
     Ok(())
 }
@@ -550,7 +541,7 @@ pub fn cli(args:&[String])->Result<(),Box<dyn std::error::Error>>{
         [cmd,dir,sha] if cmd=="check"||cmd=="plan"=>{
             let root=package_dir(Path::new(dir))?;let manifest=verify(&root,sha)?;
             if cmd=="check"{println!("{}",serde_json::to_string_pretty(&serde_json::json!({"verified":true,"manifest":manifest,"payload_executed":false}))?);}
-            else{println!("{}",serde_json::to_string_pretty(&serde_json::json!({"verified":true,"manifest":manifest,"inventory":inventory()?,"release_destination":format!("/opt/saker/releases/{}",sha),"operation":"first_install_plan","applied":false}))?);}
+            else{println!("{}",serde_json::to_string_pretty(&serde_json::json!({"verified":true,"manifest":manifest,"inventory":inventory()?,"release_destination":format!("/opt/tensekai/releases/{}",sha),"operation":"first_install_plan","applied":false}))?);}
         },
         [cmd,dir,sha,store] if cmd=="stage"=>{
             let root=package_dir(Path::new(dir))?;
@@ -565,7 +556,7 @@ pub fn cli(args:&[String])->Result<(),Box<dyn std::error::Error>>{
             f.write_all(&bytes)?;f.sync_all()?;File::open(&root)?.sync_all()?;
             println!("{:x}",Sha256::digest(&bytes));
         },
-        _=>return Err(invalid("usage: sakerserver installer inventory | check PACKAGE_DIR SHA256 | plan PACKAGE_DIR SHA256 | stage PACKAGE_DIR SHA256 STORE_DIR | init PREFIX | status PREFIX | select-initial PREFIX SHA256 | provision | publish-host | update SHA256 | rollback SHA256 | recover").into())
+        _=>return Err(invalid("usage: tensekai installer inventory | check PACKAGE_DIR SHA256 | plan PACKAGE_DIR SHA256 | stage PACKAGE_DIR SHA256 STORE_DIR | init PREFIX | status PREFIX | select-initial PREFIX SHA256 | provision | publish-host | update SHA256 | rollback SHA256 | recover").into())
     }
     Ok(())
 }
@@ -577,7 +568,7 @@ mod tests{
     impl Drop for Fixture{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     fn fixture()->Fixture{
         let mut n=[0u8;16];getrandom::getrandom(&mut n).unwrap();
-        let path=std::env::temp_dir().join(format!("saker-installer-{:032x}",u128::from_le_bytes(n)));
+        let path=std::env::temp_dir().join(format!("tensekai-installer-{:032x}",u128::from_le_bytes(n)));
         fs::create_dir(&path).unwrap();
         for (name,mode) in PAYLOAD{let p=path.join(name);fs::write(&p,name).unwrap();fs::set_permissions(p,fs::Permissions::from_mode(mode)).unwrap();}
         Fixture(path)
@@ -594,7 +585,7 @@ mod tests{
         let mut m=make_manifest(root,"dev-123").unwrap();
         let entry=m.files.remove("php.ini").unwrap();m.files.insert("../outside".into(),entry);
         let sha=publish(root,&m);assert!(verify(root,&sha).is_err());
-        fs::remove_file(root.join("php.ini")).unwrap();symlink("phrunner",root.join("php.ini")).unwrap();assert!(make_manifest(root,"dev").is_err());
+        fs::remove_file(root.join("php.ini")).unwrap();symlink("tensekai-runtime",root.join("php.ini")).unwrap();assert!(make_manifest(root,"dev").is_err());
         assert!(make_manifest(root,"../bad").is_err());
     }
     #[test]
@@ -602,7 +593,7 @@ mod tests{
     fn protected_layout_and_publication(){
         require_root().unwrap();
         let mut n=[0u8;16];getrandom::getrandom(&mut n).unwrap();
-        let root=Path::new("/var/lib").join(format!("saker-layout-ci-{:032x}",u128::from_le_bytes(n)));
+        let root=Path::new("/var/lib").join(format!("tensekai-layout-ci-{:032x}",u128::from_le_bytes(n)));
         fs::create_dir(&root).unwrap();
         let _fixture=Fixture(root.clone());
         let prefix=root.join("installation");
@@ -641,7 +632,7 @@ mod tests{
             fn start(&mut self)->io::Result<()>{
                 let current=raw_selection(&self.prefix)?;
                 if self.fail_candidate.as_ref()==Some(&current){return Err(invalid("simulated startup failure"))}
-                self.executable=self.prefix.join("releases").join(current).join("phrunner-master");
+                self.executable=self.prefix.join("releases").join(current).join("tensekai-kami");
                 self.running=true;Ok(())
             }
             fn healthy(&mut self,expected:&Path)->io::Result<()>{
@@ -651,7 +642,7 @@ mod tests{
         }
         require_root().unwrap();
         let mut n=[0u8;16];getrandom::getrandom(&mut n).unwrap();
-        let base=Path::new("/var/lib").join(format!("saker-update-ci-{:032x}",u128::from_le_bytes(n)));
+        let base=Path::new("/var/lib").join(format!("tensekai-update-ci-{:032x}",u128::from_le_bytes(n)));
         fs::create_dir(&base).unwrap();
         let _fixture=Fixture(base.clone());
         let prefix=base.join("installation");init_prefix(&prefix).unwrap();
@@ -696,7 +687,7 @@ mod tests{
         println!("SAKER_INSTALLER_UPDATE_OK");
     }
     #[test]fn collision_dangling_symlink(){
-        let f=fixture();let p=f.0.join("sakerserver");fs::remove_file(&p).unwrap();symlink("missing",&p).unwrap();
+        let f=fixture();let p=f.0.join("tensekai");fs::remove_file(&p).unwrap();symlink("missing",&p).unwrap();
         assert_eq!(presence(&p).unwrap()["occupied"],true);assert_eq!(presence(&p).unwrap()["kind"],"symlink");
     }
 }

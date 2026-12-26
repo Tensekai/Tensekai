@@ -2,14 +2,14 @@
 set -eu
 umask 077
 [ "$1" = configure ] || exit 0
-fail() { echo "sakerserver: $*" >&2; exit 1; }
+fail() { echo "tensekai: $*" >&2; exit 1; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 protected_dir() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = "0:$2" ] || fail "unsafe directory: $1"
 }
-owner=/var/lib/saker/.apt-owner
+owner=/var/lib/tensekai/.apt-owner
 if ! exists "$owner"; then
-    for p in /etc/saker /var/lib/saker /var/lib/saker-runtime; do
+    for p in /etc/tensekai /var/lib/tensekai /var/lib/tensekai-runtime; do
         if exists "$p"; then fail "unowned layout; inspect interrupted install"; fi
     done
     # Verify every ancestor before provisioning, not after creating state.
@@ -18,47 +18,47 @@ if ! exists "$owner"; then
         mode="$(stat -c %a "$p")"
         [ "$((0$mode & 022))" = 0 ] || fail "writable ancestor: $p"
     done
-    install -d -m 0755 /etc/saker /var/lib/saker-runtime /var/lib/saker-runtime/releases
-    install -d -m 0700 /var/lib/saker /var/lib/saker/processes
-    (set -C; printf '%s\n' 'saker-server:apt:v1' > "$owner")
-    sync -f /var/lib/saker
+    install -d -m 0755 /etc/tensekai /var/lib/tensekai-runtime /var/lib/tensekai-runtime/releases
+    install -d -m 0700 /var/lib/tensekai /var/lib/tensekai/processes
+    (set -C; printf '%s\n' 'tensekai:apt:v1' > "$owner")
+    sync -f /var/lib/tensekai
 fi
-protected_dir /etc/saker 755
-protected_dir /var/lib/saker 700
-protected_dir /var/lib/saker/processes 700
-protected_dir /var/lib/saker-runtime 755
-protected_dir /var/lib/saker-runtime/releases 755
+protected_dir /etc/tensekai 755
+protected_dir /var/lib/tensekai 700
+protected_dir /var/lib/tensekai/processes 700
+protected_dir /var/lib/tensekai-runtime 755
+protected_dir /var/lib/tensekai-runtime/releases 755
 [ ! -L "$owner" ] && [ -f "$owner" ] && [ "$(stat -c '%u:%a:%h' "$owner")" = 0:600:1 ] &&
-    [ "$(cat "$owner")" = 'saker-server:apt:v1' ] || fail "unowned layout"
+    [ "$(cat "$owner")" = 'tensekai:apt:v1' ] || fail "unowned layout"
 # Preserve immutable native runtime copies across dpkg upgrades. Existing site
 # runtime pins remain valid until a separate explicit PHP migration.
-package=/usr/lib/sakerserver
+package=/usr/lib/tensekai
 sha="$(sha256sum "$package/release-manifest.json" | cut -d ' ' -f 1)"
-release=/var/lib/saker-runtime/releases/$sha
+release=/var/lib/tensekai-runtime/releases/$sha
 if exists "$release"; then
     protected_dir "$release" 755
-    "$package/phrunner-master" installer check "$release" "$sha" >/dev/null
-    for f in phrunner phrunner-master php-cli sakerserver; do
+    "$package/tensekai-kami" installer check "$release" "$sha" >/dev/null
+    for f in tensekai-runtime tensekai-kami php-cli tensekai; do
         [ "$(stat -c '%u:%a:%h' "$release/$f")" = 0:555:1 ] || fail "unsafe retained executable"
     done
 else
-    "$package/phrunner-master" installer stage "$package" "$sha" /var/lib/saker-runtime/releases >/dev/null
+    "$package/tensekai-kami" installer stage "$package" "$sha" /var/lib/tensekai-runtime/releases >/dev/null
 fi
 # No first-install listener, generated public site, or boot enable.
 # Resume an existing active service only after package configuration succeeds.
-marker=/var/lib/saker/.apt-restart-needed
+marker=/var/lib/tensekai/.apt-restart-needed
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     if exists "$marker"; then
         [ ! -L "$marker" ] && [ -f "$marker" ] && [ "$(stat -c '%u:%a:%h' "$marker")" = 0:600:1 ] || fail "invalid restart marker"
-        [ "$(systemctl show -p FragmentPath --value sakerserver.service)" = /usr/lib/systemd/system/sakerserver.service ] || fail "unexpected unit"
-        [ "$(systemctl show -p DropInPaths --value sakerserver.service)" = "" ] || fail "unreviewed systemd override"
-        systemctl start sakerserver.service
-        systemctl is-active --quiet sakerserver.service || fail "service not ready; retain restart marker"
-        pid="$(systemctl show -p MainPID --value sakerserver.service)"
-        [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = /usr/lib/sakerserver/phrunner-master ] || fail "unexpected executable"
+        [ "$(systemctl show -p FragmentPath --value tensekai.service)" = /usr/lib/systemd/system/tensekai.service ] || fail "unexpected unit"
+        [ "$(systemctl show -p DropInPaths --value tensekai.service)" = "" ] || fail "unreviewed systemd override"
+        systemctl start tensekai.service
+        systemctl is-active --quiet tensekai.service || fail "service not ready; retain restart marker"
+        pid="$(systemctl show -p MainPID --value tensekai.service)"
+        [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = /usr/lib/tensekai/tensekai-kami ] || fail "unexpected executable"
         rm "$marker"
-        sync -f /var/lib/saker
+        sync -f /var/lib/tensekai
     fi
 fi
-printf '%s\n' "Saker Server native runtime: $release"
+printf '%s\n' "Tensekai native runtime: $release"

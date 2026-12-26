@@ -4,17 +4,17 @@
 
 ## 1. Download and verify
 
-Use Linux x86_64 (Ubuntu 24.04 in qualification). Download the archive and checksum from [Releases](https://github.com/Tensekai/Tensekai/releases). The first checkpoint retains historical archive/config/internal names; the public launcher is already **tensekai**. Do not rename native siblings or create a substitute PHP executable. The next naming cleanup updates the package layout as a separately qualified change.
+Use Linux x86_64 (Ubuntu 24.04 in qualification). Download the archive and checksum from [Releases](https://github.com/Tensekai/Tensekai/releases). The canonical package candidate changes the archive/config/executable names; use these commands only for that qualified package. The immutable v0.3.0-rc.1 archive retains its own matching README/commands. Do not rename native siblings or create a substitute PHP executable.
 
-For the first checkpoint use the exact downloaded filenames:
+For the canonical package use the exact downloaded filenames:
 
 ```sh
-sha256sum -c phrunner-linux-x86_64.tar.gz.sha256
-tar -xzf phrunner-linux-x86_64.tar.gz
-cd phrunner-linux-x86_64
+sha256sum -c tensekai-linux-x86_64.tar.gz.sha256
+tar -xzf tensekai-linux-x86_64.tar.gz
+cd tensekai-linux-x86_64
 ./tensekai version
-./tensekai config check phrunner.toml
-./tensekai run --config phrunner.toml
+./tensekai config check tensekai.toml
+./tensekai run --config tensekai.toml
 ```
 
 Open http://127.0.0.1:8080/ping in another terminal/browser. Run as an unprivileged user. Keep the release manifest and its checksum; verify required shared libraries in system-libraries.txt. The archive's matching `php-cli` is for PHP CLI and Composer; the HTTP runtime is not a general-purpose PHP CLI. Keep executable, launcher and CLI in the unpacked layout.

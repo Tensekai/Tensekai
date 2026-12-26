@@ -2,7 +2,7 @@
 """Local staging acceptance; only a disposable /var/lib subtree is mutated."""
 import hashlib,json,os,pathlib,shutil,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-PACKAGE=ROOT/"dist/phrunner-linux-x86_64"
+PACKAGE=ROOT/"dist/tensekai-linux-x86_64"
 MASTER=ROOT/"target/master/release/phrunner-master"
 assert os.geteuid()==0
 sha=hashlib.sha256((PACKAGE/"release-manifest.json").read_bytes()).hexdigest()
@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix="saker-installer-ci-",dir="/var/lib") as
     r=stage(PACKAGE,store);assert r.returncode==0,r.stderr
     dest=store/sha
     assert json.loads(r.stdout)=={"staged":True,"destination":str(dest),"active":False}
-    for name,mode in [("phrunner",0o555),("phrunner-master",0o555),("php-cli",0o555),("sakerserver",0o555),("php.ini",0o644),("release-manifest.json",0o644)]:
+    for name,mode in [("tensekai-runtime",0o555),("tensekai-kami",0o555),("php-cli",0o555),("tensekai",0o555),("php.ini",0o644),("release-manifest.json",0o644)]:
         p=dest/name
         assert p.stat().st_uid==0 and p.stat().st_mode&0o777==mode
         assert p.read_bytes()==(PACKAGE/name).read_bytes()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="saker-installer-ci-",dir="/var/lib") as
     unsafe=base/"unsafe";unsafe.mkdir();unsafe.chmod(0o777)
     assert stage(PACKAGE,unsafe).returncode!=0 and not list(unsafe.iterdir())
     bad=base/"bad";bad.mkdir()
-    for name in ["phrunner","phrunner-master","php-cli","sakerserver","php.ini","release-manifest.json"]:
+    for name in ["tensekai-runtime","tensekai-kami","php-cli","tensekai","php.ini","release-manifest.json"]:
         shutil.copy2(PACKAGE/name,bad/name)
     (bad/"php.ini").write_text("tampered")
     empty=base/"empty";empty.mkdir()

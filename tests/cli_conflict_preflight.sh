@@ -14,27 +14,27 @@ assert_conflict() {
     fi
     [[ "$output" == *"CLI name occupied:"* ]]
 }
-printf 'other tool\n' > "$tmp/occupied/sakerserver"
+printf 'other tool\n' > "$tmp/occupied/tensekai"
 assert_conflict "$tmp/clean:$tmp/occupied"
-[[ "$(cat "$tmp/occupied/sakerserver")" == 'other tool' ]]
-rm "$tmp/occupied/sakerserver"
-ln -s "$tmp/missing" "$tmp/occupied/sakerserver"
+[[ "$(cat "$tmp/occupied/tensekai")" == 'other tool' ]]
+rm "$tmp/occupied/tensekai"
+ln -s "$tmp/missing" "$tmp/occupied/tensekai"
 assert_conflict "$tmp/occupied:$tmp/clean"
-[[ -L "$tmp/occupied/sakerserver" ]]
-rm "$tmp/occupied/sakerserver"
+[[ -L "$tmp/occupied/tensekai" ]]
+rm "$tmp/occupied/tensekai"
 ln -s "$tmp/missing" "$tmp/occupied/saker-master"
 # Old unused command is no longer a public installation destination.
 PATH="$tmp/occupied:$tmp/clean" /bin/bash "$check"
 [[ -L "$tmp/occupied/saker-master" ]]
 rm "$tmp/occupied/saker-master"
-mkdir "$tmp/occupied/sakerserver"
+mkdir "$tmp/occupied/tensekai"
 assert_conflict "$tmp/occupied"
-rmdir "$tmp/occupied/sakerserver"
+rmdir "$tmp/occupied/tensekai"
 (
     cd "$tmp/occupied"
-    printf 'local tool\n' > sakerserver
+    printf 'local tool\n' > tensekai
     assert_conflict "$tmp/clean:"
-    rm sakerserver
+    rm tensekai
 )
 if /bin/bash "$check" unexpected; then exit 1; fi
 for name in saker sakerphp saker-server; do

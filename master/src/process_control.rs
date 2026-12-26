@@ -159,7 +159,7 @@ fn take_flag(args:&[String],i:&mut usize)->io::Result<String>{
     *i+=1;let v=args.get(*i).ok_or_else(||invalid("missing option value"))?.clone();*i+=1;Ok(v)
 }
 fn parse(args:&[String])->io::Result<(PathBuf,Operation)>{
-    let mut root=PathBuf::from("/var/lib/saker/processes");
+    let mut root=PathBuf::from("/var/lib/tensekai/processes");
     let mut i=0;
     if args.first().is_some_and(|x|x=="--state-dir"){root=PathBuf::from(take_flag(args,&mut i)?);}
     let op=args.get(i).ok_or_else(||invalid("process subcommand required"))?.as_str();i+=1;
@@ -293,9 +293,9 @@ mod tests{
     #[test]fn save_checkpoint_parser(){
         let args=["save"].map(str::to_owned);
         assert!(matches!(parse(&args).unwrap().1,Operation::Save));
-        let args=["--state-dir","/var/lib/saker/custom","save"].map(str::to_owned);
+        let args=["--state-dir","/var/lib/tensekai/custom","save"].map(str::to_owned);
         let (root,op)=parse(&args).unwrap();
-        assert_eq!(root,PathBuf::from("/var/lib/saker/custom"));
+        assert_eq!(root,PathBuf::from("/var/lib/tensekai/custom"));
         assert!(matches!(op,Operation::Save));
         let args=["save","--name","sync"].map(str::to_owned);
         assert!(parse(&args).is_err());
