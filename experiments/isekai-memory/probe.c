@@ -996,7 +996,10 @@ static void restore_world(int id){
 #endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
-    a->verify_this=tracked_verify||a->stream_started||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
+    a->verify_this=tracked_verify||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    a->verify_this=a->verify_this||a->stream_started;
+#endif
     ++a->restore_seq;
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;
