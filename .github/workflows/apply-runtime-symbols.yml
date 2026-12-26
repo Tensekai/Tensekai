@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 6a43d5ff5a9f7da0e624b23abaef271b36233840
+          test "$(git rev-parse HEAD^)" = bac681a01443c04b06ffcb2bb002d046234e3b47
           test "$(git branch --show-current)" = docs/tensekai-nomenclature-audit
           python3 scripts/migrate-runtime-symbols.py
           git diff --check

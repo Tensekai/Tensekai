@@ -55,5 +55,7 @@ old=root/'docs/SAKER-NATIVE-ROADMAP.md';new=root/'docs/TENSEKAI-NATIVE-ROADMAP.m
 if old.exists():
     new.write_text(names(old.read_text()));old.unlink()
 p=root/'ROADMAP.md';p.write_text(p.read_text().replace('SAKER-NATIVE-ROADMAP.md','TENSEKAI-NATIVE-ROADMAP.md'))
+for name in ('ROADMAP.md','scripts/probe-product-pgo.sh'):
+    p=root/name; text=p.read_text(); p.write_text('\n'.join(line.rstrip() for line in text.split('\n')))
 print('SYMBOL_NAMESPACE_CHANGED_FILES',len(changes))
 for p in changes:print(p)
