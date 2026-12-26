@@ -1,5 +1,7 @@
-name: Stage 19 - packaged unified production candidate
+name: Unified production package and lifecycle qualification
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

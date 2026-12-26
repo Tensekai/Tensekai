@@ -1,7 +1,7 @@
 name: MySQL owner-thread acknowledged reset qualification
 on:
   push:
-    branches: [main, 'integration/production-laravel-final-*']
+    branches: ['integration/production-laravel-final-*']
 permissions:
   contents: read
   actions: read

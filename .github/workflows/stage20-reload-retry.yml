@@ -1,7 +1,5 @@
 name: Stage 20 - retry markerless hot reload on exact package
 on:
-  push:
-    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read

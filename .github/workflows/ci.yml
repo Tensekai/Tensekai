@@ -1,7 +1,7 @@
-name: Build, smoke test and benchmark PHrunner
+name: Legacy compatibility build and smoke tests
 on:
   push:
-    branches: [main, release/v0.1-candidate, release/v0.2-candidate, release/v0.3-candidate, release/v0.4-candidate, ci/pgsql-libpq-probe, audit/response-admission, integration/classic-postgres-performance-guard-20261220, 'integration/production-laravel-final-*']
+    branches: [release/v0.1-candidate, release/v0.2-candidate, release/v0.3-candidate, release/v0.4-candidate, ci/pgsql-libpq-probe, audit/response-admission, integration/classic-postgres-performance-guard-20261220, 'integration/production-laravel-final-*']
   pull_request:
   workflow_dispatch:
     inputs:
