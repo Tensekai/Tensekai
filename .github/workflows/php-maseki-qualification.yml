@@ -2,6 +2,15 @@ name: PHP Maseki actual registered runtime
 on:
   push:
     branches: [integration/php-native-snapshot]
+    paths:
+      - 'src/**'
+      - 'native/**'
+      - 'adapters/runtime/**'
+      - 'master/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tests/plain-php-maseki.py'
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,0 +1,25 @@
+name: Cancel duplicate PHP Maseki build
+on:
+  push:
+    branches: [integration/php-native-snapshot]
+    paths: ['.github/workflows/cancel-duplicate-php-build.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Cancel only the superseded benchmark-only push build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=51967087645
+          data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+          test "$(jq -r .head_sha <<<"$data")" = "49568792f3c3be3a090a06b32858bf7acaaaed5d"
+          test "$(jq -r .name <<<"$data")" = "PHP Maseki actual registered runtime"
+          test "$(jq -r .conclusion <<<"$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51963860363")")" = success
+          if [[ "$(jq -r .status <<<"$data")" != completed ]]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel"
+          fi
