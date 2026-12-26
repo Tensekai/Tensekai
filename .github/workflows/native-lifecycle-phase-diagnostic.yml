@@ -1,0 +1,104 @@
+name: Native lifecycle phase attribution
+on:
+  push:
+    branches: [ci/a-native-lifecycle-phase-diagnostic-20261226]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          bash scripts/probe-product-pgo.sh
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: |
+            benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [laravel, php-callback]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: ba69c6d9043af256ff86e6f612c87f12ba7ed7eb
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify frozen binaries and dependencies
+        run: |
+          set -euo pipefail
+          (cd baseline; sha256sum -c SHA256SUMS)
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          mkdir -p results
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Identical Laravel fixture and pinned adapter
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/probe-framework-sql-fixture.sh laravel none "$PWD/runtime" "$PWD/results"
+      - name: Short matched C64 diagnostics only
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_DEDICATED_CPUS: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_DIAG_PURE: ${{ matrix.workload == 'php-callback' && '1' || '0' }}
+        run: |
+          export SQL_HISTORIC_RUNTIME="$PWD/baseline"
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/native-lifecycle-phase-diagnostic.py laravel none "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifecycle-phase-${{ matrix.workload }}
+          path: results

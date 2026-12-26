@@ -153,7 +153,9 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     return 0;
 }
 int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,const http_header *server,size_t server_n,http_reply *out,void *transport,void *body_buffer,void *header_buffer,int stream_allowed,int direct,pr_wait_cancel_fn cancel,const void *context,uint64_t *wait_ns){
+    diag_begin(direct&&snapshot_stream_enabled);
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
+    diag_mark(DIAG_SELECT);
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;s->body_buffer=body_buffer;s->header_buffer=header_buffer;
     s->stream=(snapshot_stream){.transport=transport,.fd=-1,.stream_allowed=stream_allowed,.direct=direct};
@@ -173,7 +175,9 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zval value;span_string(&value,server[i].value);
         zend_hash_str_update(Z_ARRVAL(params[4]),(const char *)server[i].name.ptr,server[i].name.len,&value);
     }
+    diag_mark(DIAG_PARAMETERS);
     if(snapshot_stream_enabled)snapshot_input_begin(&s->stream,body,params);
+    diag_mark(DIAG_INPUT_BEGIN);
     if(direct){
         CHECK(snapshot_stream_enabled&&id==0&&!stream_allowed,"registered direct dispatch boundary");
         for(unsigned i=1;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
@@ -188,7 +192,9 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         *wait_ns=pr_isekai_direct_end();
         zval_ptr_dtor(&invoke);
         for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
+        diag_mark(DIAG_INVOKE_RETURN);
         snapshot_input_end(&s->stream);
+        diag_mark(DIAG_INPUT_END);
         CHECK(!EG(exception)&&s->stream.fd<0&&!s->stream.active&&!s->stream.interruption,"direct lifecycle boundary");
         if(!cancelled){
             if(s->stream.failed){out->status=500;out->body_len=out->header_len=0;}
@@ -197,10 +203,13 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zval_ptr_dtor(&result);
         memset(&s->stream,0,sizeof(s->stream));
         s->out=NULL;s->body_buffer=NULL;s->header_buffer=NULL;s->live=0;
+        diag_mark(DIAG_MARSHAL);
         restore_world(id);
+        diag_mark(DIAG_RESTORE);
         CHECK(((zend_fiber *)Z_OBJ(worlds[id].standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"direct preborn boundary");
         ++http_requests;
         sched_root();
+        diag_mark(DIAG_ROOT);diag_end();
         return 0;
     }
     zend_first_try{
@@ -273,6 +282,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
     return sched_step_complete(id,readable==1,readable==-1,&result);
 }
 void tensei_scheduler_owner_end(void){
+    diag_report(owner_rank);
     for(unsigned i=0;i<sched_width;i++){
         CHECK(!sched_slots[i].live&&Z_ISUNDEF(sched_slots[i].fiber),"scheduler drained");
         sched_db_scope(i+1);require_no_native_leases();

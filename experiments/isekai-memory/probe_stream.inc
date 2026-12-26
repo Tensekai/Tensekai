@@ -33,6 +33,36 @@ static size_t (*snapshot_original_write)(const char *,size_t);
 
 static size_t (*snapshot_original_read)(char *,size_t);
 static zif_handler snapshot_original_parse_body;
+/* Diagnostic branch only: paired wall and thread-CPU accounting.
+ * Sample every 61st direct call, which rotates over K128 and 1024 phases.
+ * No per-request logging; no change to session/restore semantics. */
+enum {DIAG_SELECT,DIAG_PARAMETERS,DIAG_LIFECYCLE_BEGIN,DIAG_INPUT_BEGIN,DIAG_INVOKE_SETUP,DIAG_PHP_METADATA,DIAG_PHP_HANDLE,DIAG_PHP_TERMINATE,DIAG_PHP_RETURN,DIAG_PHP_ADAPTER,DIAG_RESPONSE_SHAPE,DIAG_SHUTDOWN,DIAG_RESOURCE_CALLBACK,DIAG_SESSION_FINISH,DIAG_HEADER_MERGE,DIAG_INVOKE_RETURN,DIAG_RESOURCE_SCAN,DIAG_INPUT_END,DIAG_MARSHAL,DIAG_RESTORE,DIAG_ROOT,DIAG_PHASES};
+static const char *const diag_names[DIAG_PHASES]={"select","parameters","lifecycle_begin","input_begin","invoke_setup","php_metadata","php_handle","php_terminate","php_return","php_adapter","response_shape","shutdown","resource_callback","session_finish","header_merge","invoke_return","resource_scan","input_end","marshal","restore","root"};
+static _Thread_local uint64_t diag_wall[DIAG_PHASES],diag_cpu[DIAG_PHASES],diag_last_wall,diag_last_cpu,diag_seq,diag_calls;
+static _Thread_local bool diag_active;
+static uint64_t diag_thread_ns(void){
+    struct timespec t;
+    CHECK(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)==0,"diagnostic thread clock");
+    return (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec;
+}
+static inline void diag_begin(bool direct){
+    diag_active=direct&&((diag_seq++%61)==0);
+    if(diag_active){diag_last_wall=ns();diag_last_cpu=diag_thread_ns();}
+}
+static inline void diag_mark(unsigned phase){
+    if(!diag_active)return;
+    uint64_t wall=ns(),cpu=diag_thread_ns();
+    diag_wall[phase]+=wall-diag_last_wall;
+    diag_cpu[phase]+=cpu-diag_last_cpu;
+    diag_last_wall=wall;diag_last_cpu=cpu;
+}
+static void diag_end(void){
+    if(diag_active){++diag_calls;diag_active=false;}
+}
+static void diag_report(unsigned owner){
+    for(unsigned i=0;i<DIAG_PHASES;i++)fprintf(stderr,"TENSEKAI_FEATURE_PHASE owner=%u stage=%s samples=%llu wall_ns=%llu cpu_ns=%llu\n",
+        owner,diag_names[i],(unsigned long long)diag_calls,(unsigned long long)diag_wall[i],(unsigned long long)diag_cpu[i]);
+}
 #include "probe_lifecycle.inc"
 
 static size_t snapshot_input_read(char *buf,size_t len){
@@ -66,6 +96,7 @@ static void snapshot_input_begin(snapshot_stream *s,span body,zval *params){
     s->neutral_default_context=FG(default_context);
     ZVAL_UNDEF(&s->cleanup);
     snapshot_lifecycle_begin(s);
+    diag_mark(DIAG_LIFECYCLE_BEGIN);
     s->input_method=zend_string_copy(Z_STR(params[0]));
     s->input_uri=zend_string_copy(Z_STR(params[1]));
     zval *query=zend_hash_str_find(Z_ARRVAL(params[4]),"QUERY_STRING",sizeof("QUERY_STRING")-1);
@@ -115,6 +146,7 @@ static void snapshot_input_end(snapshot_stream *s){
                 *(int *)SG(server_context),(unsigned long)index,resource_type?resource_type:"unknown",GC_REFCOUNT(resource),(int)s->cancelled);
         retained=true;
     }ZEND_HASH_FOREACH_END();
+    diag_mark(DIAG_RESOURCE_SCAN);
     if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
     if(request_context){
         CHECK(GC_REFCOUNT(request_context)==1,"snapshot default stream context retained by application");
@@ -281,7 +313,9 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
     s->invoked=true;
     zval params[5];
     for(unsigned i=0;i<5;i++)ZVAL_COPY(&params[i],args[i]);
+    diag_mark(DIAG_INVOKE_SETUP);
     zend_result called=call_user_function(EG(function_table),NULL,&s->world->callable,return_value,5,params);
+    diag_mark(DIAG_PHP_ADAPTER);
     for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
     bool unwind=EG(exception)&&zend_is_unwind_exit(EG(exception));
     if(unwind){zend_clear_exception();EG(exit_status)=0;}
@@ -304,6 +338,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
     CHECK(status&&Z_TYPE_P(status)==IS_LONG&&headers&&Z_TYPE_P(headers)==IS_ARRAY&&
           body&&Z_TYPE_P(body)==IS_STRING,"snapshot lifecycle response");
     if(s->fd<0&&!SG(headers_sent))SG(sapi_headers).http_response_code=(int)Z_LVAL_P(status);
+    diag_mark(DIAG_RESPONSE_SHAPE);
     s->finishing=true;s->active=s->fd>=0;
     if(BG(user_shutdown_function_names))zend_hash_apply(BG(user_shutdown_function_names),snapshot_shutdown_entry);
     if(EG(exception)&&zend_is_unwind_exit(EG(exception))){zend_clear_exception();EG(exit_status)=0;}
@@ -312,6 +347,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
     BG(user_shutdown_function_names)=s->shutdown_table;
     if(s->fd<0&&!s->failed&&!EG(exception)&&sapi_send_headers()==FAILURE)s->failed=1;
 
+    diag_mark(DIAG_SHUTDOWN);
     // Run the adapter's resource release once, after the last shutdown
     // callback has had access to the application and its request globals.
     zend_object *shutdown_error=EG(exception);EG(exception)=NULL;
@@ -330,6 +366,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
     bool headers_sent=SG(headers_sent);
     // Session save/abort runs after shutdown callbacks and exactly once.
     zend_object *cleanup_error=EG(exception);EG(exception)=NULL;
+    diag_mark(DIAG_RESOURCE_CALLBACK);
     bool session_ok=snapshot_session_finish(s,live);
     if(cleanup_error){
         if(EG(exception))OBJ_RELEASE(cleanup_error);
@@ -337,6 +374,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
     }
     SG(headers_sent)=headers_sent;
     if(!session_ok){s->failed=1;pr_snapshot_stream_fail(s->transport);}
+    diag_mark(DIAG_SESSION_FINISH);
     if(s->fd<0&&!s->failed){
         if(sapi_send_headers()==FAILURE||EG(exception)){s->failed=1;}
         else{
@@ -355,6 +393,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
             }
         }
     }
+    diag_mark(DIAG_HEADER_MERGE);
     s->active=0;s->finishing=false;s->finished=true;
     if(application_error)zend_exception_restore();
     if(EG(exception))RETURN_THROWS();
@@ -387,7 +426,21 @@ PHP_FUNCTION(tensekai_snapshot_register){
     snapshot_registration_target=NULL;
     RETURN_TRUE;
 }
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_diag_mark,0,1,IS_VOID,0)
+    ZEND_ARG_TYPE_INFO(0,stage,IS_LONG,0)
+ZEND_END_ARG_INFO()
+PHP_FUNCTION(tensekai_diagnostic_mark){
+    zend_long stage;
+    ZEND_PARSE_PARAMETERS_START(1,1)
+        Z_PARAM_LONG(stage)
+    ZEND_PARSE_PARAMETERS_END();
+    if(stage>=0&&stage<=3){
+        static const unsigned ids[]={DIAG_PHP_METADATA,DIAG_PHP_HANDLE,DIAG_PHP_TERMINATE,DIAG_PHP_RETURN};
+        diag_mark(ids[stage]);
+    }
+}
 static const zend_function_entry snapshot_stream_functions[]={
+    PHP_FE(tensekai_diagnostic_mark,arginfo_diag_mark)
     PHP_FE(tensekai_snapshot_stream,arginfo_snapshot_stream)
     PHP_FE(tensekai_snapshot_invoke,arginfo_snapshot_invoke)
     PHP_FE(tensekai_snapshot_cleanup,arginfo_snapshot_cleanup)
