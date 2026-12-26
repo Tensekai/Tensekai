@@ -53,9 +53,10 @@ jobs:
         run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" none "$PWD/runtime" "$PWD/results"
       - name: Start separate indexed PostgreSQL for real scheduler wait
         run: |
-          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
           for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
           docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then echo 'Password incorrectly accepted'; exit 1; fi
       - name: Native session cookies, same-owner cooperative lock and reset
         run: python3 -u tests/stage14-native-session.py "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$PWD/results" "${{ matrix.framework }}"
       - uses: actions/upload-artifact@v4
