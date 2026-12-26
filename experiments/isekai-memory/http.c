@@ -381,7 +381,18 @@ int tensei_owner_verified_fixture_ready(void){
     return verified_fixture_required&&verified_fixture_ready;
 }
 static void span_string(zval *z,span s){ZVAL_STRINGL(z,(const char*)s.ptr,s.len);}
-int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){
+/* Stage 2: pass canonical ingress metadata as a distinct value.
+ * Copy in the selected world; no borrowed Rust pointer survives a Fiber start. */
+static void tensei_server_metadata(zval *out,const http_header *server,size_t n){
+    CHECK(server&&n&&n<=1024,"metadata field bound");
+    array_init_size(out,n);
+    for(size_t i=0;i<n;i++){
+        zval value;span_string(&value,server[i].value);
+        zend_hash_str_update(Z_ARRVAL_P(out),(const char *)server[i].name.ptr,server[i].name.len,&value);
+    }
+}
+static int tensei_http_request_impl(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,uint32_t window){
     CHECK(!verified_fixture_required||verified_fixture_ready,"verified fixture not admitted");
     CHECK(window<64,"window bounds");window_metrics *wm=&windows[window];
     arena *a=&worlds[0];
@@ -410,7 +421,8 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     if(sample)thread_usage(&before);
     uint64_t start=ns();
     mm_begin(a);
-    zval params[4],retval;
+    zval params[5],retval;
+    unsigned params_n=server?5:4;
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
@@ -419,11 +431,12 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+    if(server)tensei_server_metadata(&params[4],server,server_n);
     uint64_t execute_start=ns();
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
     zend_first_try{
-        ok=call_user_function(EG(function_table),NULL,callable,&retval,4,params)==SUCCESS&&!EG(exception);
+        ok=call_user_function(EG(function_table),NULL,callable,&retval,params_n,params)==SUCCESS&&!EG(exception);
     }zend_catch{ok=0;}zend_end_try();
     if(!ok&&EG(exception)){
         zend_object *ex=EG(exception);zval rv;
@@ -474,7 +487,7 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     }ZEND_HASH_FOREACH_END();
     }
     if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
-    for(int i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
     mm_end(a);
     uint64_t dispatch_end=ns();
     http_marshal+=dispatch_end-marshal_start;
@@ -526,6 +539,9 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     if(trace)fprintf(stderr,"TENSEI_HTTP_RESTORE_OK thread=%lu seq=%llu\n",(unsigned long)pthread_self(),(unsigned long long)http_requests-1);
     if(!disposable)CHECK(saker_tsrm_probe_select(-1),"HTTP root after reincarnation");
     return 1;
+}
+int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){
+    return tensei_http_request_impl(method,uri,body,headers,n,NULL,0,out,window);
 }
 /* Single stdio call per record, sharing the libc FILE lock with native
  * diagnostics. Called only while draining, not on the request hot path. */

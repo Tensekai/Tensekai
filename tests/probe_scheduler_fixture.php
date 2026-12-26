@@ -2,7 +2,10 @@
 declare(strict_types=1);
 if(getenv('GITHUB_ACTIONS')!=='true')throw new RuntimeException('CI only');
 $GLOBALS['scheduler_boot']=bin2hex(random_bytes(8));
-function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):?array {
+function tensei_http_dispatch(string $method,string $uri,string $body,array $headers,?array $server=null):?array {
+    if(getenv('TENSEI_REGISTERED_METADATA')==='1'){
+        if($server===null||($server['REQUEST_METHOD']??null)!==$method||($server['REQUEST_URI']??null)!==$uri||($server['REMOTE_ADDR']??null)!=='127.0.0.1'||!array_key_exists('QUERY_STRING',$server))throw new RuntimeException('Canonical request metadata mismatch');
+    }
     $path=parse_url($uri,PHP_URL_PATH);
     static $local=null;
     $previous=$local;
@@ -33,6 +36,6 @@ function tensei_http_dispatch(string $method,string $uri,string $body,array $hea
 
 
 if (!function_exists('tensekai_snapshot_registration') || !tensekai_snapshot_registration()
-    || !tensekai_snapshot_register(static fn(string $method,string $uri,string $body,array $headers) => tensei_http_dispatch($method,$uri,$body,$headers))) {
+    || !tensekai_snapshot_register(static fn(string $method,string $uri,string $body,array $headers,?array $server=null) => tensei_http_dispatch($method,$uri,$body,$headers,$server))) {
     throw new \RuntimeException('Registered scheduler fixture failed to register');
 }

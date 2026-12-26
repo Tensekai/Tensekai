@@ -50,6 +50,11 @@ extern "C" {
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
+    fn tensei_scheduler_begin_meta(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,
+        server:*const Header,server_n:usize,out:*mut Output)->i32;
+    fn tensei_scheduler_direct_meta(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,
+        server:*const Header,server_n:usize,out:*mut Output,
+        cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn pr_isekai_grace_owner_idle(idle:i32);
     fn pr_isekai_grace_stats(attempts:*mut u64,ready:*mut u64,elapsed:*mut u64);
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
@@ -89,14 +94,14 @@ extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
 }
 struct Frame {
-    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,server_spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
 }
 impl Frame {
     fn allocate()->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),server_spans:Vec::new(),output,generation:0,ticket:0,armed:None})
     }
     fn bind(&mut self,job:Job){
         assert!(self.job.is_none());
@@ -114,7 +119,7 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool,optimized:bool,metadata:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
         let mut fields=Vec::new();let mut hs=Vec::new();
         if optimized{
@@ -142,13 +147,22 @@ impl Frame {
         hs.extend(fields.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));}
         let hs=if optimized{&self.spans}else{&hs};
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
+        // Preserve the canonical ingress map separately from HTTP headers.
+        // The C boundary copies it into PHP before returning or suspending.
+        if metadata {
+            self.server_spans.extend(job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));
+        }
         let result=if direct{
             assert_eq!(id,0);
-            let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
-                direct_cancel,(job as *const Job).cast())};
+            let wait=if metadata{unsafe{tensei_scheduler_direct_meta(m,u,b,hs.as_ptr(),hs.len(),
+                self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())}}else{unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())}};
             (0,wait)
-        }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
-        self.spans.clear();self.names.fill(0);self.names.clear();result
+        }else if metadata{(unsafe{tensei_scheduler_begin_meta(id as u32,m,u,b,hs.as_ptr(),hs.len(),
+            self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output)},0)}
+        else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
+        self.server_spans.clear();self.spans.clear();self.names.fill(0);self.names.clear();result
     }
     fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
@@ -232,6 +246,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
     });
+    let metadata=std::env::var_os("TENSEI_REGISTERED_METADATA").is_some();
+    if metadata{assert!(std::env::var("TENSEI_REGISTERED_METADATA").as_deref()==Ok("1")&&std::env::var("TENSEI_REGISTERED_ADAPTER").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"),"registered metadata qualification only");}
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
@@ -305,7 +321,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
-            let(start,wait_ns)=f.start(id,direct,optimized);
+            let(start,wait_ns)=f.start(id,direct,optimized,metadata);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;

@@ -129,11 +129,13 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out){
+static int tensei_scheduler_begin_impl(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;
-    zval params[4],ignored,result;
+    zval params[5],ignored,result;
+    unsigned params_n=server?5:4;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
@@ -143,6 +145,7 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+    if(server)tensei_server_metadata(&params[4],server,server_n);
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
             /* Borrow the single baseline reference. Ordinary destruction
@@ -161,28 +164,45 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
         if(sched_reuse_stacks)
             CHECK(isekai_fiber_stack_arm(id,&((zend_fiber *)Z_OBJ(s->fiber))->context),"scheduler native stack arm");
-        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
+        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,params_n,params);
         if(sched_reuse_stacks)CHECK(isekai_fiber_stack_disarm(),"scheduler native stack arm consumed");
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
-    for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
     return sched_step_complete(id,1,0,&result);
+}
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out){
+    return tensei_scheduler_begin_impl(id,method,uri,body,headers,n,NULL,0,out);
+}
+int tensei_scheduler_begin_meta(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out){
+    CHECK(stage1_registration_enabled&&server&&server_n,"registered metadata required");
+    return tensei_scheduler_begin_impl(id,method,uri,body,headers,n,server,server_n,out);
 }
 /* Slot zero is the historical non-Fiber path. The owner guarantees that
  * no other world is suspended, so direct SQL cannot starve a sibling.
  * DB lease accounting remains scoped and restore runs before publication. */
-uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_header *headers,size_t n,
-        http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+static uint64_t tensei_scheduler_direct_impl(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
     CHECK(sched_width&&!sched_slots[0].live&&Z_ISUNDEF(sched_slots[0].fiber),"direct slot vacant");
     for(unsigned i=1;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
     sched_db_scope(1);
     sched_wait_scope(NULL);
     pr_isekai_direct_begin(cancel,context);
-    CHECK(tensei_http_request(method,uri,body,headers,n,out,0)==1,"direct request");
+    CHECK(tensei_http_request_impl(method,uri,body,headers,n,server,server_n,out,0)==1,"direct request");
     uint64_t wait=pr_isekai_direct_end();
     sched_db_scope(0);
     return wait;
+}
+uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_header *headers,size_t n,
+        http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+    return tensei_scheduler_direct_impl(method,uri,body,headers,n,NULL,0,out,cancel,context);
+}
+uint64_t tensei_scheduler_direct_meta(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+    CHECK(stage1_registration_enabled&&server&&server_n,"registered metadata required");
+    return tensei_scheduler_direct_impl(method,uri,body,headers,n,server,server_n,out,cancel,context);
 }
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){
