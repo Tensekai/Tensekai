@@ -49,10 +49,19 @@ PHP_FUNCTION(kage_blueprint_rehydrate) {
      * particular, even refcounted code is local to this world. The temporary
      * descriptor points only to rehydrated values. Zend takes its own
      * capture table and code refcounts through the supported constructor. */
+    /* Opcode static-variable offsets refer to bucket order, not just
+     * keys. Preserve the exact local template layout; never use the
+     * model array's insertion order. */
+    HashTable *ordered=old?zend_array_dup(old):NULL;
+    ZEND_HASH_FOREACH_STR_KEY_VAL(next,key,value) {
+        zval copy; ZVAL_COPY(&copy,value);
+        zend_hash_update(ordered,key,&copy);
+    } ZEND_HASH_FOREACH_END();
     zend_function local=*original;
-    ZEND_MAP_PTR_INIT(local.op_array.static_variables_ptr,next);
+    ZEND_MAP_PTR_INIT(local.op_array.static_variables_ptr,ordered);
     ZEND_MAP_PTR_INIT(local.op_array.run_time_cache,NULL);
     zend_create_closure(return_value,&local,scope,scope,bound);
+    if(ordered)zend_array_destroy(ordered);
 }
 static const zend_function_entry functions[]={PHP_FE(kage_blueprint_rehydrate,arginfo_kage_rehydrate) PHP_FE_END};
 zend_module_entry kage_blueprint_module_entry={
