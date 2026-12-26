@@ -1,0 +1,25 @@
+name: Examine preserved PHP patch framework gate baseline failure
+on:
+  push:
+    branches: [integration/php-upstream-automation]
+    paths: ['.github/workflows/php-patch-benchmark-diagnostic.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  logs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: php-framework-patch-laravel-isekai
+          run-id: 51980270272
+          github-token: ${{ github.token }}
+          path: evidence
+      - run: |
+          find evidence -type f -name '*.log' -print
+          for f in evidence/*.log; do
+            test -f "$f" || continue
+            tail -n 60 "$f"
+          done
