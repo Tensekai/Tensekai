@@ -2,6 +2,15 @@ name: Documentation and nomenclature inventory
 on:
   push:
     branches: [docs/tensekai-nomenclature-audit]
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - 'scripts/audit-nomenclature.py'
+      - 'scripts/sakerserver'
+      - 'tests/public_php_cli.sh'
+      - 'tests/*_native_lifecycle.py'
+      - 'scripts/stage*-fixture.sh'
+      - 'scripts/probe-product-pgo.sh'
   workflow_dispatch:
 permissions:
   contents: read
