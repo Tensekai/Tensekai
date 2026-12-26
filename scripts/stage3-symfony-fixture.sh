@@ -30,7 +30,9 @@ PYADAPTER
 fi
 "$php" -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --prefer-dist
 cp "$RUNNER_TEMP/vendor/composer.lock" "$out/composer.lock"
-python3 "tests/${framework}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output "$out/fixture"
+fixture_args=()
+if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then fixture_args+=(--official-only); fi
+python3 "tests/${framework}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output "$out/fixture" "${fixture_args[@]}"
 # Check effective path caching on the same PHP requests that prove tracing JIT.
 python3 - "$framework" "$RUNNER_TEMP/framework-app" <<'PYSQL'
 from pathlib import Path

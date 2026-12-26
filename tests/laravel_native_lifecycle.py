@@ -13,6 +13,7 @@ p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/phrunne
 p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/laravel-native')
 p.add_argument('--probe',action='store_true',help='report native failures without treating them as a successful compatibility gate')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
+p.add_argument('--official-only',action='store_true',help='export with an installed independent Maseki; omit historical combined adapter')
 args=p.parse_args()
 vendor=args.vendor.resolve()
 assert (vendor/'autoload.php').is_file() and (vendor/'laravel/framework/src/Illuminate/Foundation/Application.php').is_file()
@@ -35,8 +36,15 @@ with tempfile.TemporaryDirectory(prefix='saker-laravel-native-') as td:
         manifest['extra']={'laravel':{'dont-discover':['laravel/octane']}}
     (app/'composer.json').write_text(json.dumps(manifest))
     (app/'compat.php').write_bytes((ROOT/'compat/phrunner.php').read_bytes())
-    shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
-    shutil.copyfile(ROOT/'tests/fixtures/laravel-cleanup-baseline.php',app/'saker-callback/LaravelBaseline.php')
+    if args.official_only:
+        assert args.export_app, 'official-only is restricted to exported fixtures'
+        installed=json.loads((vendor/'composer/installed.json').read_text())
+        packages=installed['packages'] if isinstance(installed,dict) else installed
+        assert any(x['name']=='tensekai/adapter-laravel' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
+        assert (vendor/'tensekai/adapter-laravel/src/SnapshotDispatcher.php').is_file()
+    else:
+        shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
+        shutil.copyfile(ROOT/'tests/fixtures/laravel-cleanup-baseline.php',app/'saker-callback/LaravelBaseline.php')
     (app/'.phrunner-generation').write_text('fixture')
     for source,dest in [('laravel-database-config.php','config/database.php'),('laravel-database-routes.php','routes/database.php'),('laravel-database-author.php','routes/database-author.php')]:
         shutil.copyfile(ROOT/'tests/fixtures'/source,app/dest)
@@ -167,6 +175,13 @@ phrunner_on_request(static function() use($warm) {
 '''
     (app/'public/index.php').write_text(front)
     if args.export_app:
+        if args.official_only:
+            entry=app/'public/index.php'; source=entry.read_text()
+            begin=source.index("if (getenv('SAKER_COMPARE_CALLBACK') === '1') {")
+            end=source.index("\\n$warm=phrunner_run_once",begin)
+            entry.write_text(source[:begin]+source[end:])
+            assert not (app/'saker-callback').exists()
+            assert 'saker-callback' not in entry.read_text()
         shutil.copytree(app,args.export_app)
         raise SystemExit(0)
     results={}

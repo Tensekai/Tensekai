@@ -11,6 +11,7 @@ p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/phrunne
 p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/symfony-native')
 p.add_argument('--probe',action='store_true')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
+p.add_argument('--official-only',action='store_true',help='export with an installed independent Maseki; omit historical combined adapter')
 args=p.parse_args()
 vendor=args.vendor.resolve()
 assert (vendor/'autoload.php').is_file()
@@ -29,7 +30,14 @@ with tempfile.TemporaryDirectory(prefix='saker-symfony-native-') as td:
     (app/'vendor').symlink_to(vendor,target_is_directory=True)
     (app/'composer.json').write_text(json.dumps({'name':'saker/symfony-fixture','require':{'symfony/framework-bundle':version}}))
     (app/'compat.php').write_bytes((ROOT/'compat/phrunner.php').read_bytes())
-    shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
+    if args.official_only:
+        assert args.export_app, 'official-only is restricted to exported fixtures'
+        installed=json.loads((vendor/'composer/installed.json').read_text())
+        packages=installed['packages'] if isinstance(installed,dict) else installed
+        assert any(x['name']=='tensekai/adapter-symfony' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
+        assert (vendor/'tensekai/adapter-symfony/src/SnapshotDispatcher.php').is_file()
+    else:
+        shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
     (app/'.phrunner-generation').write_text('fixture')
     (app/'Kernel.php').write_text(r'''<?php
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -260,6 +268,13 @@ phrunner_on_request(static function() use($warm){
 },native_http:true);
 ''')
     if args.export_app:
+        if args.official_only:
+            entry=app/'public/index.php'; source=entry.read_text()
+            begin=source.index("if (getenv('SAKER_COMPARE_CALLBACK') === '1') {")
+            end=source.index("\\n$warm=phrunner_run_once",begin)
+            entry.write_text(source[:begin]+source[end:])
+            assert not (app/'saker-callback').exists()
+            assert 'saker-callback' not in entry.read_text()
         shutil.copytree(app,args.export_app)
         raise SystemExit(0)
     results={}

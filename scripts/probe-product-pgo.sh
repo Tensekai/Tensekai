@@ -48,7 +48,7 @@ p.write_text(json.dumps({"name":"tensekai/probe-training",
 PYTRAIN
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
 cp "$root/training-vendor/composer.lock" "$results/training-composer.lock"
-python3 tests/symfony_native_lifecycle.py --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture"
+python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture"
 python3 benchmarks/competitive_suite.py symfony "$root/training-suite.json"
 train_owner(){
   local label="$1"
