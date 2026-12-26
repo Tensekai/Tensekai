@@ -17,8 +17,22 @@ on:
       - 'experiments/isekai-memory/**/*.inc'
       - 'experiments/isekai-tsrm/**/*.c'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      php_version:
+        type: string
+        default: "8.5.13"
+      php_sha256:
+        type: string
+        default: "607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f"
+      verified_source:
+        type: boolean
+        default: false
+env:
+  TENSEKAI_PHP_VERSION: ${{ inputs.php_version || '8.5.13' }}
+  TENSEKAI_PHP_SHA256: ${{ inputs.php_sha256 || '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f' }}
 concurrency:
-  group: final-canonical-qualification
+  group: final-canonical-${{ github.ref }}-${{ inputs.php_version || '8.5.13' }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -99,6 +113,12 @@ jobs:
           ref: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
           path: _training_adapter
           persist-credentials: false
+      - name: Download authenticated PHP source from the caller
+        if: inputs.verified_source
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-php-upstream
+          path: ${{ runner.temp }}/verified-php-upstream
       - name: Install runtime toolchain
         run: |
           sudo apt-get -o Acquire::Retries=3 update
@@ -109,6 +129,7 @@ jobs:
           rustup component add llvm-tools-preview
           bash -n scripts/probe-product-pgo.sh
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          if [[ -f "$RUNNER_TEMP/verified-php-upstream/php.tar.xz" ]]; then export TENSEKAI_PHP_SOURCE_ARCHIVE="$RUNNER_TEMP/verified-php-upstream/php.tar.xz"; fi
           bash scripts/build.sh
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)

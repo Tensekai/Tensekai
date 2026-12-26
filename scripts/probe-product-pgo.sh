@@ -5,7 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 workspace="$PWD"
-version=8.5.13
+version="${TENSEKAI_PHP_VERSION:-8.5.13}"
+source_sha="${TENSEKAI_PHP_SHA256:-607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f}"
+[[ "$version" =~ ^8\.[3-6]\.[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]]
+if [[ "$version" != 8.5.13 && -z "${TENSEKAI_PHP_SHA256:-}" ]]; then
+  echo "Non-default runtime requires exact upstream SHA256" >&2; exit 1
+fi
 root="$workspace/.build/probe-product-pgo"
 prefix="$root/php"
 profile="$root/gcc-profile"
@@ -14,8 +19,12 @@ results="$workspace/benchmark-results/probe-product-pgo"
 test ! -e "$root" || { echo "PGO requires a clean build directory" >&2; exit 1; }
 mkdir -p "$root" "$profile" "$rust_profile" "$results"
 cd "$root"
-curl -fL --retry 3 "https://www.php.net/distributions/php-$version.tar.xz" -o php.tar.xz
-echo '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f  php.tar.xz' | sha256sum -c -
+if [[ -n "${TENSEKAI_PHP_SOURCE_ARCHIVE:-}" ]]; then
+  cp "$TENSEKAI_PHP_SOURCE_ARCHIVE" php.tar.xz
+else
+  curl -fL --retry 3 "https://www.php.net/distributions/php-$version.tar.xz" -o php.tar.xz
+fi
+printf '%s  php.tar.xz\n' "$source_sha" | sha256sum -c -
 tar -xf php.tar.xz
 cd "php-$version"
 python3 "$workspace/experiments/isekai-tsrm/patch.py" "$PWD"
@@ -38,13 +47,13 @@ core_feature=probe-owner-integration
 # Pin a training framework independent of held-out Laravel.
 mkdir -p "$root/training-vendor"
 test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
-python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" <<'PYTRAIN'
+python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" "$version" <<'PYTRAIN'
 import json, pathlib, sys
 p=pathlib.Path(sys.argv[1]);adapter=sys.argv[2]
 p.write_text(json.dumps({"name":"tensekai/probe-training",
     "repositories":[{"type":"path","url":adapter,"options":{"symlink":False,"versions":{"tensekai/adapter-symfony":"dev-training"}}}],
     "require":{"symfony/framework-bundle":"8.2.1","tensekai/adapter-symfony":"dev-training"},
-    "config":{"platform":{"php":"8.5.13"}}}))
+    "config":{"platform":{"php":sys.argv[3]}}}))
 PYTRAIN
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
 cp "$root/training-vendor/composer.lock" "$results/training-composer.lock"
@@ -96,7 +105,7 @@ make -j2 Zend/zend_alloc.lo Zend/zend_execute.lo > "$results/php-use-preflight.l
 make -j"$(nproc)" > "$results/php-use.log" 2>&1 || { tail -80 "$results/php-use.log"; exit 1; }
 if grep -E 'Zend/(zend_execute|zend_alloc)\.c:.*profile.*not found' "$results/php-use-preflight.log" "$results/php-use.log"; then exit 1; fi
 make install
-"$prefix/bin/php" -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);'
+"$prefix/bin/php" -n -r 'if (!PHP_ZTS || PHP_VERSION !== $argv[1]) exit(1);' -- "$version"
 cd "$workspace"
 # Keep the PHP archive identical for Rust generate/use. A clean target avoids
 # reusing the earlier binary with GCC instrumentation or its build-script flags.
@@ -124,7 +133,9 @@ cp "$root/control-target/release/tensei-http-probe" "$results/runtime/tensei-htt
 cp "$root/php-$version/LICENSE" "$results/runtime/PHP-LICENSE"
 printf '%s\n' "$core_feature" > "$results/runtime/core-feature.txt"
 git rev-parse HEAD > "$results/runtime/core-sha.txt"
-(cd "$results/runtime"; sha256sum tensekai-runtime php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt > SHA256SUMS)
+printf '%s\n' "$version" > "$results/runtime/php-version.txt"
+printf '%s\n' "$source_sha" > "$results/runtime/php-source-sha256.txt"
+(cd "$results/runtime"; sha256sum tensekai-runtime php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt php-version.txt php-source-sha256.txt > SHA256SUMS)
 sha256sum "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
 { git rev-parse HEAD; gcc --version; rustc -Vv; "$PHP_CONFIG" --configure-options; } > "$results/provenance.txt"
 echo TENSEKAI_PROBE_PRODUCT_PGO_BUILD_OK
