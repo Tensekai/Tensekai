@@ -3,6 +3,10 @@ mod shutdown;
 mod probe_owner;
 #[cfg(feature="probe-owner-integration")]
 mod probe_wake;
+#[cfg(feature="probe-owner-integration")]
+mod app_ipc;
+#[cfg(feature="probe-owner-integration")]
+mod app_fleet;
 mod handoff;
 mod handoff_tls;
 mod tls_expiry;
@@ -138,6 +142,8 @@ struct Job {
 }
 struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
 struct App {
+    #[cfg(feature="probe-owner-integration")]
+    app_fleet:Option<Arc<app_fleet::Fleet>>,
     #[cfg(feature="probe-owner-integration")]
     probe_wake:Option<Arc<probe_wake::WakeHub>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
@@ -712,10 +718,16 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     // A hit never bypasses host/path/conditional routing or approved script
     // checks. This first integration caches only complete PHP responses.
     use axum::body::HttpBody as _;
+    #[cfg(feature="probe-owner-integration")]
+    let app_worker=app.app_fleet.as_ref().and_then(|f|f.get(&script.name));
+    #[cfg(feature="probe-owner-integration")]
+    let child_route=app_worker.is_some();
+    #[cfg(not(feature="probe-owner-integration"))]
+    let child_route=false;
     let mut ticket=None;
     // Persistent generations are not yet integrated with response-cache
     // tickets. Bypass only PHP caching until generation fencing is proven.
-    if !app.persistent_php&&!restricted&&app.basic_auth.is_none()&&!app.private_delivery.as_ref().is_some_and(|p|p.allow_php)&&cache_epoch.is_some()&&nominated.is_empty()&&req.body().size_hint().exact()==Some(0){
+    if !child_route&&!app.persistent_php&&!restricted&&app.basic_auth.is_none()&&!app.private_delivery.as_ref().is_some_and(|p|p.allow_php)&&cache_epoch.is_some()&&nominated.is_empty()&&req.body().size_hint().exact()==Some(0){
         if let (Some(p),Some(epoch),Some(authority))=(&policy,cache_epoch,authority.as_ref()){
             let mode=http_cache::request_mode(req.method(),req.headers());
             if mode!=http_cache::RequestMode::Bypass&&!p.cache().header_denied(req.headers()){
@@ -797,11 +809,14 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     };
     vars.push(("CONTENT_LENGTH".into(),body.len().to_string()));
     let (tx,rx)=oneshot::channel();
-    if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
-        return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
-    }
+    let job=Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)};
     #[cfg(feature="probe-owner-integration")]
-    if let Some(w)=&app.probe_wake{w.notify();}
+    if let Some(worker)=app_worker{tokio::spawn(worker.dispatch(job));}else{
+        if app.tx.try_send(job).is_err(){return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full")}
+        if let Some(w)=&app.probe_wake{w.notify();}
+    }
+    #[cfg(not(feature="probe-owner-integration"))]
+    if app.tx.try_send(job).is_err(){return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full")}
     match tokio::time::timeout(Duration::from_secs(60),rx).await{
         Ok(Ok(mut r))=>{
             // HTTP body suppression is enforced at the boundary even if PHP echoes.
@@ -948,6 +963,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let routes=handoff::routes(&args[3..])?;
         return Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(handoff::dispatch(listen,routes))?)
     }
+    let app_ipc_sock=if args.get(1).map(String::as_str)==Some("--app-ipc-fd"){
+        if !cfg!(feature="probe-owner-integration")||args.len()!=5||args[3]!="--config"||unsafe{libc::geteuid()}==0{return Err("invalid isolated application launch".into())}
+        let fd=args[2].parse::<std::os::fd::RawFd>()?;
+        let sock=handoff::inherited(fd)?;
+        args.drain(1..3);
+        Some(sock)
+    }else{None};
     let handoff_sock=if args.get(1).map(String::as_str)==Some("--handoff-fd"){
         if args.len()!=5||args[3]!="--config"{return Err("usage: phrunner --handoff-fd FD --config PATH".into())}
         let fd=args[2].parse::<std::os::fd::RawFd>()?;
@@ -1065,21 +1087,33 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     std::env::remove_var("TENSEKAI_EXPERIMENTAL_INSPECTOR_PHP");
     if inspector_php.is_some()&&handoff_sock.is_some(){return Err("admission observer shadow is standalone only".into())}
     let public_relative=public.strip_prefix(&root)?;
-    let mount_scopes=routing::MountTable::from_entrypoints(entrypoints.iter().map(|(name,_)|{
-        let prefix=name.strip_suffix("/index.php").filter(|prefix|!prefix.is_empty());
-        let private=prefix.and_then(|prefix|application_roots.get(prefix));
-        let mode=if let Some(path)=private{
+    // Every approved public script gets its own nearest explicit Madosho scope.
+    // A malformed/false child declaration is a boundary, never inherit past it.
+    let mount_scopes:HashMap<String,(PathBuf,Option<String>)>=entrypoints.iter().map(|(name,file)|{
+        let explicit=application_roots.iter().filter(|(prefix,_)|
+            name.as_str()==prefix.as_str()||name.strip_prefix(prefix.as_str()).is_some_and(|tail|tail.starts_with('/')))
+            .max_by_key(|(prefix,_)|prefix.len()).map(|(_,path)|path);
+        let mode=if let Some(path)=explicit{
             path.strip_prefix(&root).expect("validated application root").join("Madosho")
         }else{
-            prefix.map(|prefix|public_relative.join(prefix.trim_start_matches('/')).join("Madosho"))
-                .unwrap_or_else(||PathBuf::from("Madosho"))
+            let mut dir=file.parent().expect("script parent").strip_prefix(&root).expect("validated public script").to_owned();
+            loop{
+                let mode=dir.join("Madosho");
+                match std::fs::symlink_metadata(root.join(&mode)){
+                    Ok(_)=>break mode,
+                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+                    Err(_)=>break mode,
+                }
+                if dir.as_os_str().is_empty(){break PathBuf::from("Madosho")}
+                dir.pop();
+            }
         };
-        let private=private.map(|path|path.to_str().expect("validated UTF-8").to_owned());
+        let private=explicit.map(|path|path.to_str().expect("validated UTF-8").to_owned());
         (name.clone(),(mode,private))
-    }));
+    }).collect();
     if let Some((scope,cli,channel))=managed_scope{
         let approved_modes:HashMap<_,_>=entrypoints.iter().map(|(name,path)|{
-            let mode=mount_scopes.resolve(name).map(|(mode,_)|mode.clone()).unwrap_or_else(||"Madosho".into());
+            let mode=mount_scopes.get(name).map(|(mode,_)|mode.clone()).unwrap_or_else(||"Madosho".into());
             (path.strip_prefix(&root).expect("approved relative script").to_owned(),mode)
         }).collect();
         let wordpress_front = entrypoints.iter().find(|(url,_)|url=="/index.php")
@@ -1139,7 +1173,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if !public_fd.metadata()?.is_dir(){return Err("public root must be directory".into())}
     let scripts:HashMap<_,_>=entrypoints.into_iter().map(|(name,path)|{
         let filename=path.to_str().expect("validated UTF-8").to_owned();
-        let (mode_path,application_root)=mount_scopes.resolve(&name).cloned()
+        let (mode_path,application_root)=mount_scopes.get(&name).cloned()
             .unwrap_or_else(||("Madosho".into(),None));
         (name.clone(),Arc::new(Script{name, native:c(&filename), filename,application_root,mode_path}))
     }).collect();
@@ -1174,6 +1208,60 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             }
         }
     }
+    // The satellite retains its ordinary Classic owner and routes approved
+    // Isekai entrypoints to private children. One-app fast path is unchanged.
+    #[cfg(feature="probe-owner-integration")]
+    let app_fleet=if scripts.len()>1&&app_ipc_sock.is_none()&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()&&unsafe{libc::geteuid()}!=0{
+        use std::os::unix::fs::MetadataExt;
+        let executable=std::fs::canonicalize(std::env::current_exe()?)?;
+        let cli=executable.parent().ok_or("runtime directory")?.join("php");
+        let cli=std::fs::canonicalize(cli).ok().filter(|p|!p.starts_with(&root)&&std::fs::metadata(p).is_ok_and(|meta|
+            meta.is_file()&&(meta.uid()==0||meta.uid()==unsafe{libc::geteuid()})&&meta.mode()&0o6022==0&&meta.mode()&0o111!=0));
+        let root_fd=std::fs::File::open(&root)?;
+        let mut specs=Vec::new();
+        if let Some(cli)=cli{
+            let mut ordered:Vec<_>=scripts.values().collect();ordered.sort_by(|a,b|a.name.cmp(&b.name));
+            for script in ordered{
+                let relative=Path::new(&script.filename).strip_prefix(&root)?;
+                let Some(decl)=admission_watch::discover_snapshot(&root_fd,&script.mode_path,relative,&cli)else{continue};
+                if !decl.still_current(&root_fd){return Err("isolated app admission changed".into())}
+                if threads>4||ini.is_none()||http3.is_some()||private_delivery.is_some()||proxy.is_some()||
+                    !extensions.is_empty()||!required_extensions.is_empty()||!locked_ini.is_empty()||deploy_socket.is_some()||
+                    persistent_bootstrap.is_some()||std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").is_some(){
+                    return Err("mixed Isekai requires qualified buffered child configuration".into())
+                }
+                let width=isekai.map_or(32,|v|v.count);
+                if width<2||isekai.is_some_and(|v|v.prewarm_count()!=v.count){return Err("mixed Isekai requires prewarmed worlds".into())}
+                let q=|s:&str|serde_json::to_string(s).expect("JSON string");
+                let qs=|p:&Path|p.to_str().map(q).ok_or("invalid configuration path");
+                let mut child=format!("[server]\nlisten=\"127.0.0.1:18080\"\nphp_threads={threads}\nmax_inflight={}\n[application]\nroot={}\npublic={}\nobserver_root={}\n[php]\nini={}\npersistent=true\nentrypoints=[{}]\nforward_authorization={}\nrestore_verify_interval={}\nrestore_verify_step={}\n",
+                    threads*width,qs(&root)?,qs(public_relative)?,qs(&observer_root)?,qs(ini.as_ref().unwrap())?,q(&script.name),forward_authorization,restore_verify_interval,restore_verify_step);
+                let excludes=persistent_watch_exclude.iter().map(|p|qs(p)).collect::<Result<Vec<_>,_>>()?;
+                child.push_str(&format!("persistent_watch_exclude=[{}]\n",excludes.join(",")));
+                child.push_str(&format!("[php.isekai]\ncount={width}\nprewarm={width}\nadaptive=false\n"));
+                if let Some(path)=script.application_root.as_ref(){
+                    let p=Path::new(path).strip_prefix(&root)?;
+                    let (mount,_) = application_roots.iter().filter(|(key,_)|script.name.starts_with(&format!("{key}/"))).max_by_key(|(key,_)|key.len()).ok_or("missing private root mount")?;
+                    child.push_str(&format!("[php.application_roots]\n{}={}\n",q(mount),qs(p)?));
+                }
+                println!("TENSEKAI_INTERNAL_APP_DECLARED adapter={} entrypoint={}",decl.adapter,script.name);
+                specs.push(app_fleet::Spec{script:script.name.clone(),config:child});
+            }
+        }
+        if specs.is_empty(){None}else{
+            inline_persistent=false;persistent_auto=false;
+            let child_env=restart_env.iter().filter(|(key,_)|key.to_str().is_some_and(|k|
+                !k.starts_with("PHRUNNER_PUBLIC_")&&!k.starts_with("PHRUNNER_HANDOFF_")&&!k.starts_with("PHRUNNER_SNAPSHOT_")&&
+                !k.starts_with("TENSEKAI_MANAGED_")&&!k.starts_with("TENSEKAI_DEPLOY_")&&!k.starts_with("TENSEKAI_CI_")&&
+                !k.starts_with("TENSEI_")&&!k.starts_with("TENSEKAI_PROBE_")&&!k.starts_with("SAKER_EXPERIMENTAL_")&&
+                !k.starts_with("TENSEKAI_CORE_")&&!k.starts_with("TENSEKAI_HTTP_K128")&&k!="TENSEKAI_RUNTIME_MODE")).cloned().collect();
+            Some(Arc::new(app_fleet::Fleet::start(specs,executable,child_env)?))
+        }
+    }else{None};
+    #[cfg(feature="probe-owner-integration")]
+    let has_app_fleet=app_fleet.is_some();
+    #[cfg(not(feature="probe-owner-integration"))]
+    let has_app_fleet=false;
     let legacy_persistent=std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").map(PathBuf::from);
     if persistent_bootstrap.is_some() && legacy_persistent.is_some(){
         return Err("set either php.persistent_bootstrap or the legacy environment variable, not both".into())
@@ -1233,6 +1321,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         &&(handoff_sock.is_none()||(std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("PHRUNNER_SNAPSHOT_RESTART").as_deref()==Ok("1")));
     let production_width=isekai.map_or(32,|v|v.count);
     let production_snapshot=snapshot_input.is_some();
+    if app_ipc_sock.is_some()&&!production_snapshot{return Err("internal app admission no longer qualified".into())}
     if production_snapshot&&(!core_transport||!php_enabled||
         !(1..=4).contains(&threads)||!(2..=32).contains(&production_width)||
         isekai.is_some_and(|v|v.prewarm_count()!=v.count)||inflight<threads*production_width||
@@ -1268,7 +1357,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
         Some(_)=>return Err("probe owner integration requires the restricted K128 CI fixture".into())
     };
-    if !probe_owner&&(restore_verify_interval!=1024||restore_verify_step!=1){
+    if !probe_owner&&!has_app_fleet&&(restore_verify_interval!=1024||restore_verify_step!=1){
         return Err("restore verification tuning requires the original owner CI benchmark".into())
     }
     let probe_mysql_scheduler=(production_snapshot||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some())
@@ -1731,6 +1820,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let shutdown_log=logging.clone();
     let app=Arc::new(App{
         #[cfg(feature="probe-owner-integration")]
+        app_fleet,
+        #[cfg(feature="probe-owner-integration")]
         probe_wake,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_snapshot_bridge,
@@ -1740,7 +1831,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let reload_requested=Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reload_state=reload_requested.clone();
     let reload_notify=Arc::new(tokio::sync::Notify::new());
-    let managed_snapshot=production_snapshot&&handoff_sock.is_some();
+    let managed_snapshot=production_snapshot&&(handoff_sock.is_some()||app_ipc_sock.is_some());
     let reload_generation=if production_snapshot{
         let p=persistent.as_ref().ok_or("snapshot observer missing")?.clone();
         Some((p.generation()?,p))
@@ -1793,6 +1884,23 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if let Some(g)=http3_guard.take(){g.shutdown().await;}
                 result
             }};
+        }
+        #[cfg(feature="probe-owner-integration")]
+        if let Some(sock)=app_ipc_sock{
+            let stop=async move{
+                tokio::select!{
+                    biased;
+                    signal=shutdown::wait(shutdown_fd)=>match signal{
+                        Ok(signal)=>println!("TENSEKAI_INTERNAL_APP_STOP signal={signal}"),
+                        Err(_)=>std::process::abort()
+                    },
+                    _=reload_notify.notified()=>{
+                        reload_state.store(true,Ordering::Release);
+                        println!("TENSEKAI_INTERNAL_APP_DRAIN");
+                    }
+                }
+            };
+            return app_fleet::serve(sock,app,stop).await
         }
         if let Some(sock)=handoff_sock{
             if pending_tls{

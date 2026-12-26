@@ -22,7 +22,7 @@ pub fn inherited(raw:RawFd)->io::Result<UnixDatagram>{
     if unsafe{libc::fcntl(raw,libc::F_SETFD,libc::FD_CLOEXEC)}<0{return Err(io::Error::last_os_error())}
     Ok(sock)
 }
-fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
+pub(crate) fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
     let mut tag=[1u8];
     let mut iov=libc::iovec{iov_base:tag.as_mut_ptr().cast(),iov_len:1};
     let mut control=[0usize;8];
@@ -41,7 +41,33 @@ fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
     }
     Ok(())
 }
-fn recv_fd(sock:&UnixDatagram)->io::Result<OwnedFd>{
+/// Parent-only app transport. No long-lived TCP listening endpoint exists:
+/// the parent connects to a new loopback socket, accepts only that exact
+/// local peer, closes the listener, and transfers the accepted endpoint
+/// through its already-authenticated private child control socket.
+/// Application bytes may be sent only after descriptor transfer succeeds.
+pub(crate) async fn connect_private_pair(sock:&UnixDatagram)->io::Result<TcpStream>{
+    let listener=TcpListener::bind("127.0.0.1:0").await?;
+    let client=timeout(CLASSIFY_TIMEOUT,TcpStream::connect(listener.local_addr()?)).await
+        .map_err(|_|invalid("private app pair connect timeout"))??;
+    client.set_nodelay(true)?;
+    let peer=client.local_addr()?;
+    let accepted=timeout(CLASSIFY_TIMEOUT,async{
+        loop{
+            let (stream,from)=listener.accept().await?;
+            if from==peer&&from.ip().is_loopback()&&stream.local_addr()?==client.peer_addr()?{
+                return Ok::<TcpStream,io::Error>(stream)
+            }
+            // Ignore unsolicited local connections; they never reach the app.
+        }
+    }).await.map_err(|_|invalid("private app pair accept timeout"))??;
+    drop(listener);
+    accepted.set_nodelay(true)?;
+    send_fd(sock,accepted.as_raw_fd())?;
+    drop(accepted);
+    Ok(client)
+}
+pub(crate) fn recv_fd(sock:&UnixDatagram)->io::Result<OwnedFd>{
     let mut tag=[0u8];let mut iov=libc::iovec{iov_base:tag.as_mut_ptr().cast(),iov_len:1};
     let mut control=[0usize;16];let mut msg:libc::msghdr=unsafe{std::mem::zeroed()};
     msg.msg_iov=&mut iov;msg.msg_iovlen=1;msg.msg_control=control.as_mut_ptr().cast();msg.msg_controllen=std::mem::size_of_val(&control);
@@ -202,10 +228,16 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_,Hando
         Self(*stream.remote_addr())
     }
 }
-pub struct HandoffListener{sock:AsyncFd<UnixDatagram>,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool}
+pub struct HandoffListener{sock:AsyncFd<UnixDatagram>,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,private_pairs:bool}
 impl HandoffListener{
     pub fn new(sock:UnixDatagram,local:SocketAddr)->io::Result<Self>{
         Self::new_mode(sock,local,false)
+    }
+    pub(crate) fn new_private_pairs(sock:UnixDatagram,local:SocketAddr)->io::Result<Self>{
+        if !local.ip().is_loopback()||local.port()==0{return Err(invalid("invalid private app logical listener"))}
+        let mut listener=Self::new_inner(sock,local,None,false,false,false,false)?;
+        listener.private_pairs=true;
+        Ok(listener)
     }
     pub fn new_mode(sock:UnixDatagram,local:SocketAddr,public_tls:bool)->io::Result<Self>{
         Self::new_public_mode(sock,local,public_tls,false)
@@ -225,7 +257,7 @@ impl HandoffListener{
         Self::new_inner(sock,http,None,false,true,true,true)
     }
     fn new_inner(sock:UnixDatagram,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,public_http:bool,acme:bool,pending:bool)->io::Result<Self>{
-        let listener=Self{sock:AsyncFd::new(sock)?,local,secondary,public_tls:public_tls||public_http};
+        let listener=Self{sock:AsyncFd::new(sock)?,local,secondary,public_tls:public_tls||public_http,private_pairs:false};
         if std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"){
             let ack:&[u8]=if pending{b"SAKER-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"SAKER-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"SAKER-HANDOFF/3 DUAL READY"}else if public_tls{b"SAKER-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"SAKER-HANDOFF/2 PUBLIC HTTP READY"}else{b"PHRUNNER-HANDOFF/1 READY"};
             let n=listener.sock.get_ref().send(ack)?;
@@ -249,7 +281,9 @@ impl Listener for HandoffListener{
             let Ok(local)=stream.local_addr()else{continue};
             let matches=|expected:SocketAddr|local==expected||(self.public_tls&&expected.ip().is_unspecified()&&
                 local.port()==expected.port()&&local.is_ipv4()==expected.is_ipv4());
-            if !matches(self.local)&&!self.secondary.is_some_and(matches){continue}
+            if self.private_pairs {
+                if !local.ip().is_loopback(){continue}
+            }else if !matches(self.local)&&!self.secondary.is_some_and(matches){continue}
             let Ok(peer)=stream.peer_addr()else{continue};
             if (!self.public_tls&&!peer.ip().is_loopback())||stream.set_nonblocking(true).is_err()||stream.set_nodelay(true).is_err(){continue}
             if let Ok(stream)=TcpStream::from_std(stream){return (stream,peer)}
@@ -276,6 +310,33 @@ mod tests{
         assert!(classify(b"GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n").is_err());
         assert!(classify(b"GET http://a/ HTTP/1.1\r\nHost: a\r\n\r\n").is_err());
         assert_eq!(classify(b"GET / HTTP/1.1\r\nHost: a").unwrap(),None);
+    }
+    #[tokio::test]async fn private_application_pair_has_no_listening_port_and_one_transfer(){
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let (parent,child)=UnixDatagram::pair().unwrap();
+        parent.set_nonblocking(true).unwrap();child.set_nonblocking(true).unwrap();
+        let logical="127.0.0.1:18191".parse().unwrap();
+        let mut listener=HandoffListener::new_private_pairs(child,logical).unwrap();
+        let mut client=connect_private_pair(&parent).await.unwrap();
+        let endpoint=client.peer_addr().unwrap();
+        assert_ne!(endpoint,logical);
+        // Binding again would only be possible after the temporary listener
+        // has closed. More importantly, a new TCP connection cannot reach
+        // the private, already-connected app peer.
+        assert!(TcpStream::connect(endpoint).await.is_err());
+        let (mut worker,peer)=timeout(CLASSIFY_TIMEOUT,listener.accept()).await.unwrap();
+        assert_eq!(peer,client.local_addr().unwrap());
+        let bytes=b"GET /app HTTP/1.1\r\nHost: site.test\r\n\r\n";
+        client.write_all(bytes).await.unwrap();
+        let mut actual=vec![0;bytes.len()];
+        worker.read_exact(&mut actual).await.unwrap();
+        assert_eq!(actual,bytes);
+        let reply=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+        worker.write_all(reply).await.unwrap();
+        let mut response=vec![0;reply.len()];
+        client.read_exact(&mut response).await.unwrap();
+        assert_eq!(response,reply);
+        drop(worker);drop(client);
     }
     #[test]fn actual_descriptor_transfer(){
         let (a,b)=UnixDatagram::pair().unwrap();let (x,_y)=std::os::unix::net::UnixStream::pair().unwrap();

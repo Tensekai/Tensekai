@@ -62,6 +62,28 @@ struct FileConfig {
     proxy:Option<crate::reverse_proxy::Config>,
     private_delivery:Option<crate::private_delivery::Config>,
 }
+// Default public PHP discovery is automatic. Hidden/dependency trees and
+// symlinks never become implicit entrypoints; an explicit administrator
+// allowlist remains authoritative when supplied.
+fn discover_public_php(public:&Path)->Result<Vec<String>>{
+    let mut stack=vec![(PathBuf::new(),0usize)];let mut entries=0usize;
+    let mut scripts=Vec::new();
+    while let Some((relative,depth))=stack.pop(){
+        if depth>32{return Err("public PHP discovery depth exceeded".into())}
+        for entry in std::fs::read_dir(public.join(&relative))?{
+            let entry=entry?;entries+=1;if entries>65536{return Err("public PHP discovery entry limit exceeded".into())}
+            let name=entry.file_name();let Some(name)=name.to_str()else{continue};
+            if name.starts_with('.')||matches!(name,"vendor"|"node_modules"){continue}
+            let rel=relative.join(name);let ty=entry.file_type()?;
+            if ty.is_dir(){stack.push((rel,depth+1));continue}
+            if !ty.is_file()||!name.ends_with(".php"){continue}
+            let Some(path)=rel.to_str().map(|v|format!("/{v}"))else{continue};
+            if path.contains('%')||crate::routing::normalize(&path).as_deref()!=Some(path.as_str()){continue}
+            scripts.push(path);if scripts.len()>4096{return Err("too many automatic public PHP entrypoints".into())}
+        }
+    }
+    scripts.sort();Ok(scripts)
+}
 pub struct Config {
     pub listen:SocketAddr,
     pub threads:usize,
@@ -153,15 +175,10 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
     if public==root || !public.starts_with(&root) || !public.is_dir() {
         return Err("public must be a strict subdirectory of application root".into());
     }
-    let entrypoints=match raw.php.entrypoints{
-        Some(paths)=>paths,
-        None=>match std::fs::symlink_metadata(public.join("index.php")){
-            Ok(_)=>vec!["/index.php".into()],
-            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Vec::new(),
-            Err(e)=>return Err(e.into()),
-        }
-    };
-    if entrypoints.len()>128{return Err("too many PHP entrypoints".into())}
+    let automatic=raw.php.entrypoints.is_none();
+    let entrypoints=match raw.php.entrypoints{Some(paths)=>paths,None=>discover_public_php(&public)?};
+    let limit=if automatic{4096}else{128};
+    if entrypoints.len()>limit{return Err("too many PHP entrypoints".into())}
     let public_fd=std::fs::File::open(&public)?;
     let mut scripts=Vec::new();
     for name in entrypoints{
