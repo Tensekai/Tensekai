@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
                 for n in range(48):
                     identity='private-'+str(n) if n%2==0 else None
                     st,b,h=call(p,'/state?q=1',headers={'X-Identity':identity,'Cookie':'fixture=secret'} if identity else {})
-                    d=json.loads(b);assert st==200 and d=={'previous':None,'previous_global':None,'count':1,'identity':identity,'query':{'q':'1'},'cookie':{'fixture':'secret'} if identity else {},'server':'GET'},d
+                    d=json.loads(b);assert st==200 and d=={'previous':None,'previous_global':None,'count':1,'identity':identity,'query':{'q':'1'},'cookie':{'fixture':'secret'} if identity else [],'server':'GET'},d
                     if mode=='isekai':worlds.add(h['x-tensei-world'])
                 if mode=='isekai':assert worlds and len(worlds)<48
                 st,b,h=call(p,'/raw?a=g','POST','a=p&b=2',{'Content-Type':'application/x-www-form-urlencoded','Cookie':'excluded=yes'})
