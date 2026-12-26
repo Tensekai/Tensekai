@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='madosho_rules-live-') as td:
     (www/'Madosho.rules').write_text('PUBLIC_MUST_NEVER_SERVE')
     (www/'Madosho.rules.errors.log').write_text('PUBLIC_MUST_NEVER_SERVE')
     cfg=base/'worker.toml'
-    cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["a.test"]\n[application]\nroot={json.dumps(str(app))}\npublic="www"\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\n')
+    cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["a.test"]\n[application]\nroot={json.dumps(str(app))}\npublic="www"\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\nentrypoints=["/index.php"]\n')
     rules=app/'Madosho.rules';diag=app/'Madosho.rules.errors.log'
     def publish(source):
         tmp=app/'rules.tmp';tmp.write_text(source);tmp.replace(rules)
@@ -45,6 +45,9 @@ with tempfile.TemporaryDirectory(prefix='madosho_rules-live-') as td:
             d=json.loads(body);assert status==200 and d=={'uri':'/product/42?lang=it','query':'id=42&lang=it','get':{'id':'42','lang':'it'},'script':'/index.php','pid':pid},d
             assert get('/asset')[:2]==(200,b'public-static')
             assert get('/old?x=1')[::2]==(301,'/new?x=1')
+            # This fixture explicitly approves only the root controller.
+            # Automatic public PHP discovery is a separate policy.
+            assert get('/hidden.php')[0]==404
             assert get('/bad')[0]==404
             for path in ['/Madosho.rules','/Madosho.rules.errors.log','/.env','/%2e%2e/index.php']:assert get(path)[0]==404,path
             publish('Deny [')

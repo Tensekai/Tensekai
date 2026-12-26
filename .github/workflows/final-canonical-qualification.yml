@@ -137,6 +137,7 @@ jobs:
           test -x dist/tensekai-linux-x86_64/tensekai
           test ! -L dist/tensekai-linux-x86_64/tensekai
           dist/tensekai-linux-x86_64/tensekai version
+          python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-kami dist/tensekai-linux-x86_64/php-cli
           sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
           dist/tensekai-linux-x86_64/tensekai installer check "$PWD/dist/tensekai-linux-x86_64" "$sha"
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)

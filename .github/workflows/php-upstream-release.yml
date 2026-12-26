@@ -34,6 +34,8 @@ jobs:
       sha256: ${{ steps.discover.outputs.sha256 }}
       tag: ${{ steps.discover.outputs.tag }}
       baseline: ${{ steps.discover.outputs.baseline }}
+      marker: ${{ steps.discover.outputs.marker }}
+      already_published: ${{ steps.discover.outputs.already_published }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,7 +131,7 @@ jobs:
   publish:
     # Only default-branch, fully qualified patches publish. The branch canary never publishes.
     needs: [discover, verify, qualify, performance]
-    if: github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.performance.result == 'success'
+    if: github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.discover.outputs.already_published == 'false' && needs.performance.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -164,7 +166,7 @@ jobs:
           test "$(cat runtime/php-version.txt)" = "$PHP_VERSION"
           test "$(cat runtime/php-source-sha256.txt)" = "$PHP_SHA256"
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
-          jq -e 'all(.cases[]; .passed == true)' evidence/patch-matched.json
+          jq -e '(.cases|length)==4 and ([.cases[]|[.mode,.route]]|sort)==([["classic","/lookup"],["classic","/probe"],["isekai","/lookup"],["isekai","/probe"]]|sort) and all(.cases[]; .passed == true and (.candidate|length)==4 and (.baseline|length)==4)' evidence/patch-matched.json
           mkdir -p publish
           cp release/* publish/
           cp evidence/patch-matched.json publish/
@@ -187,3 +189,33 @@ jobs:
           fi
           gh release create "$PHP_TAG" publish/* --target "$GITHUB_SHA" --title "Tensekai PHP runtime $PHP_VERSION" --notes "Official PHP source verified; exact Tensekai core $GITHUB_SHA. Full runtime and compatibility gates plus matched patch benchmark passed. Includes standalone package and Kami runtime package. Verify checksums and attestations before installation." --latest=false --draft
           gh release edit "$PHP_TAG" --draft=false
+
+  mark-failed-candidate:
+    needs: [discover, verify, qualify, performance, publish]
+    if: >-
+      always() && needs.discover.outputs.found == 'true' &&
+      (needs.verify.result == 'failure' || needs.qualify.result == 'failure' ||
+       needs.performance.result == 'failure' || needs.publish.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record the exact rejected version, source and core
+        env:
+          PHP_VERSION: ${{ needs.discover.outputs.version }}
+          PHP_SHA256: ${{ needs.discover.outputs.sha256 }}
+          VERIFY: ${{ needs.verify.result }}
+          QUALIFY: ${{ needs.qualify.result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          python3 - <<'PY'
+          import json,os,pathlib
+          keys=("PHP_VERSION","PHP_SHA256","GITHUB_SHA","GITHUB_RUN_ID","VERIFY","QUALIFY","PERFORMANCE","PUBLISH")
+          pathlib.Path("rejected-candidate.json").write_text(json.dumps({k:os.environ[k] for k in keys},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.discover.outputs.marker }}
+          path: rejected-candidate.json
+          if-no-files-found: error
+          retention-days: 90

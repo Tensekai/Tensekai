@@ -57,12 +57,12 @@ if '--mysql-db' in sys.argv[3:]:
     if '--mysql-bottleneck' in sys.argv[3:]:
         suite['pool'].update(TENSEKAI_PROXY_MAX='16',TENSEKAI_PROXY_PROFILE='1')
         suite['pool_probes']=[dict(path='/__db_pool_isolation',method='POST',expected_json=dict(clean=True)) for _ in range(4)]
-        suite['db_diagnostics']=dict(container='tensekai-fixture-mysql',command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B','-uroot','-pphrunner-ci-root-only'])
+        suite['db_diagnostics']=dict(container='tensekai-fixture-mysql',command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B','-uroot','-ptensekai-runtime-ci-root-only'])
     if '--mysql-poll-read' in sys.argv[3:]:
         assert '--mysql-bottleneck' in sys.argv[3:]
         suite['pool_variants']={'tensekai-callback-warm-poll-pool':dict(TENSEKAI_NATIVE_MYSQL_POLL_READ='1')}
     suite['db_check']=dict(command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B',
-        '-utensekai_ci','-pphrunner-ci-test-only','tensekai_ci','-e','SELECT COUNT(*) FROM tensekai_bench_writes'],expected='0')
+        '-utensekai_ci','-ptensekai-runtime-ci-test-only','tensekai_ci','-e','SELECT COUNT(*) FROM tensekai_bench_writes'],expected='0')
     suite['probes'].append(dict(path='/__db_rollback',method='POST',expected_json=dict(rollback=True)))
     compact=lambda value:json.dumps(value,separators=(',',':'))
     suite['workloads']=[
@@ -97,9 +97,9 @@ if '--symfony-mysql-db' in sys.argv[3:]:
     suite['pool_variants']={'tensekai-callback-warm-poll-pool':dict(TENSEKAI_NATIVE_MYSQL_POLL_READ='1')}
     suite['pool_probes']=[dict(path='/__db_pool_isolation',method='POST',expected_json=dict(clean=True)) for _ in range(4)]
     suite['probes'].append(dict(path='/__db_rollback',method='POST',expected_json=dict(rollback=True)))
-    suite['db_diagnostics']=dict(container='tensekai-fixture-mysql',command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B','-uroot','-pphrunner-ci-root-only'])
+    suite['db_diagnostics']=dict(container='tensekai-fixture-mysql',command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B','-uroot','-ptensekai-runtime-ci-root-only'])
     suite['db_check']=dict(command=['docker','exec','tensekai-fixture-mysql','mysql','-N','-B',
-        '-utensekai_ci','-pphrunner-ci-test-only','tensekai_ci','-e','SELECT COUNT(*) FROM tensekai_bench_writes'],expected='0')
+        '-utensekai_ci','-ptensekai-runtime-ci-test-only','tensekai_ci','-e','SELECT COUNT(*) FROM tensekai_bench_writes'],expected='0')
     compact=lambda value:json.dumps(value,separators=(',',':'))
     suite['workloads']=[
         dict(name='db-connect',path='/db/connect',expected='{"ok":true}'),

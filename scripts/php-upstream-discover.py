@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Resolve only stable official PHP patch releases. Never trust executable metadata."""
-import json,os,pathlib,re,sys,urllib.request,urllib.error
+import json,os,pathlib,re,sys,urllib.request,urllib.error,urllib.parse
 policy=json.loads(pathlib.Path("packaging/php-release-policy.json").read_text())
 manual=os.getenv("REQUESTED_PHP_MINOR","").strip()
 repo=os.environ["GITHUB_REPOSITORY"]
@@ -26,17 +26,24 @@ for minor,rule in policy["minors"].items():
         raise SystemExit("Missing exact published SHA256")
     tag=policy["release_tag_prefix"]+version
     if tag in published and not manual:continue
+    marker="php-upstream-blocked-"+os.environ["GITHUB_SHA"]+"-"+version+"-"+source[0]["sha256"]
+    if not manual:
+        query=urllib.parse.urlencode({"name":marker,"per_page":100})
+        attempts=get(f"https://api.github.com/repos/{repo}/actions/artifacts?{query}",True)
+        if any(a["name"]==marker and not a["expired"] for a in attempts["artifacts"]):
+            print(f"Previous failed exact PHP candidate {version}; wait for a new upstream source/core or manual request")
+            continue
     earlier=[x for x in published if re.fullmatch(re.escape(policy["release_tag_prefix"]+minor)+r"\.[0-9]+",x)
              and int(x.rsplit(".",1)[1])<int(version.rsplit(".",1)[1])]
     baseline=max(earlier,key=lambda x:int(x.rsplit(".",1)[1])) if earlier else rule["baseline_tag"]
-    candidates.append((version,source[0]["sha256"],tag,baseline or "",minor))
+    candidates.append((version,source[0]["sha256"],tag,baseline or "",minor,marker,tag in published))
 if manual and manual not in policy["minors"]:raise SystemExit("Unknown PHP minor")
 # One exact build per automatic execution avoids matrix artifact collision.
 with open(os.environ["GITHUB_OUTPUT"],"a") as out:
     if not candidates:
         out.write("found=false\n")
     else:
-        version,sha,tag,baseline,minor=candidates[0]
-        for k,v in {"found":"true","version":version,"sha256":sha,"tag":tag,"baseline":baseline,"minor":minor}.items():
+        version,sha,tag,baseline,minor,marker,already=candidates[0]
+        for k,v in {"found":"true","version":version,"sha256":sha,"tag":tag,"baseline":baseline,"minor":minor,"marker":marker,"already_published":str(already).lower()}.items():
             out.write(f"{k}={v}\n")
         print(f"Official upstream PHP {version}; baseline={baseline or 'not yet qualified'}")
