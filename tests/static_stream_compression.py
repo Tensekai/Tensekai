@@ -119,4 +119,4 @@ with tempfile.TemporaryDirectory(prefix='saker-static-stream-') as td:
         cfg.write_text(re.sub(rf'{key}=\d+',f'{key}={value}',base_config))
         r=subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10)
         assert r.returncode!=0,key
-print('SAKER_STATIC_STREAM_COMPRESSION_OK streaming, range, encoding negotiation, sidecar confinement, admission',flush=True)
+print('TENSEKAI_STATIC_STREAM_COMPRESSION_OK streaming, range, encoding negotiation, sidecar confinement, admission',flush=True)

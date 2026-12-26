@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as td:
         procs[1].send_signal(signal.SIGTERM);assert procs[1].wait(timeout=20)==0
         assert request(18120,'b.test')[0]==502
         assert json.loads(request(18120,'a.test')[1])['site']=='a'
-        print('PHRUNNER_VHOST_EDGE_OK separate workers auth body forwarding unknown host invalid valid reload upstream failure')
+        print('TENSEKAI_VHOST_EDGE_OK separate workers auth body forwarding unknown host invalid valid reload upstream failure')
     finally:
         for p in reversed(procs):
             if p.poll() is None:p.send_signal(signal.SIGTERM)
@@ -147,4 +147,4 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',18124),LargeUpstream) as upstr
         test_slow_reader(1,512)  # inflight limit
         test_slow_reader(64,24)  # aggregate payload reservation
     finally:upstream.shutdown();thread.join(timeout=5)
-print('PHRUNNER_EDGE_BUFFER_BUDGET_OK slow reader admission, disconnect recovery, full response, aggregate budget')
+print('TENSEKAI_EDGE_BUFFER_BUDGET_OK slow reader admission, disconnect recovery, full response, aggregate budget')

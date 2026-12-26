@@ -28,7 +28,7 @@ return static function(array $r) use ($boot,$generation):array {
     config=app.parent / (app.name+'-persistent.toml')
     config.write_text('[server]\nlisten="127.0.0.1:18093"\nphp_threads=1\nmax_inflight=16\n[application]\nroot='+json.dumps(str(app))+'\n[php]\nini='+json.dumps(str(ROOT/'php.ini'))+'\npersistent_bootstrap="bootstrap.php"\n')
     env=dict(os.environ)
-    env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     with (OUT/'server.log').open('wb') as log:
         p=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(config)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         def get(path,headers=None,body=None):
@@ -59,7 +59,7 @@ return static function(array $r) use ($boot,$generation):array {
             assert get('/failure')[0]==500
             s,h,e=get('/')
             assert s==200 and e['boot']!=d['boot'] and e['auth']==''
-            print('PHRUNNER_PERSISTENT_OK boot-once isolation generation-reload exception-recycle',flush=True)
+            print('TENSEKAI_PERSISTENT_OK boot-once isolation generation-reload exception-recycle',flush=True)
         finally:
             if p.poll() is None:p.send_signal(signal.SIGINT)
             try:p.wait(timeout=20)

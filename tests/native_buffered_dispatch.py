@@ -27,7 +27,7 @@ if (!function_exists('tensekai_buffered_dispatch')) throw new RuntimeException('
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot="app"\n[php]\nini="php.ini"\npersistent=true\n')
     log=root/"server.log"
     # Match the existing Fixed32 tracing fixture: this app is immutable during the gate.
-    env=dict(os.environ,SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR="1",USE_ZEND_ALLOC="1")
+    env=dict(os.environ,TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR="1",USE_ZEND_ALLOC="1")
     with log.open("w+") as output:
         proc=subprocess.Popen([binary,"--config",str(cfg)],env=env,stdout=output,stderr=subprocess.STDOUT)
         try:

@@ -74,4 +74,4 @@ with tempfile.TemporaryDirectory(prefix='saker-auth-') as td:
             assert p.returncode==0,(base/'worker.log').read_text()
     run(True)
     run(False)
-    print('PHRUNNER_AUTHORIZATION_POLICY_OK default Basic Bearer forwarding live opt-out invalid last-good reenable admin veto same worker',flush=True)
+    print('TENSEKAI_AUTHORIZATION_POLICY_OK default Basic Bearer forwarding live opt-out invalid last-good reenable admin veto same worker',flush=True)

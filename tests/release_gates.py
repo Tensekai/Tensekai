@@ -85,4 +85,4 @@ phrunner_on_request(static function(array $r) use($boot):array{
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:list(pool.map(quick,range(4000)))
         assert json.loads(get()[1])['auth']==''
     run(persistent)
-    print('PHRUNNER_RELEASE_GATES_OK classic atomic hot deploy host allowlist multiworker deadline isolation 4240 requests')
+    print('TENSEKAI_RELEASE_GATES_OK classic atomic hot deploy host allowlist multiworker deadline isolation 4240 requests')

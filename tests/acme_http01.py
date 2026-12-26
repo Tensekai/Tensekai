@@ -114,4 +114,4 @@ with tempfile.TemporaryDirectory(prefix='saker-acme-',dir='/var/lib') as td:
         try:p.wait(timeout=10)
         except subprocess.TimeoutExpired:p.kill();p.wait()
     assert p.returncode==0,p.stdout.read()
-print('SAKER_ACME_HTTP01_OK protected per-host tokens, dynamic publication, bounded non-root listener and rejection',flush=True)
+print('TENSEKAI_ACME_HTTP01_OK protected per-host tokens, dynamic publication, bounded non-root listener and rejection',flush=True)

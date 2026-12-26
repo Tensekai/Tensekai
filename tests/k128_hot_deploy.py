@@ -136,7 +136,7 @@ saker_on_request(static function() use ($boot) {
                 except Exception as e: errors.append(str(e))
             t = None
             try:
-                wait_for(lambda: "PHRUNNER_HANDOFF_READY" in log.read_text())
+                wait_for(lambda: "TENSEKAI_HANDOFF_READY" in log.read_text())
                 old = get()
                 assert old["version"] == "one"
                 assert get("/asset.json")=={"asset":"one"}
@@ -145,7 +145,7 @@ saker_on_request(static function() use ($boot) {
                 t.start()
                 wait_for(lambda: (signals / "started").exists())
                 publish(b)
-                wait_for(lambda: log.read_text().count("PHRUNNER_DEPLOY_ACTIVATED") == 1)
+                wait_for(lambda: log.read_text().count("TENSEKAI_DEPLOY_ACTIVATED") == 1)
                 new = get()
                 assert new["version"] == "two" and new["pid"] != old["pid"]
                 assert get("/asset.json")=={"asset":"two"}
@@ -164,7 +164,7 @@ saker_on_request(static function() use ($boot) {
                 assert "TENSEKAI_DEPLOY_DRAIN_FAILED" not in log.read_text()
                 for i, bad in enumerate((mutable, invalid), 1):
                     publish(bad)
-                    wait_for(lambda: log.read_text().count("PHRUNNER_DEPLOY_REJECTED") >= i)
+                    wait_for(lambda: log.read_text().count("TENSEKAI_DEPLOY_REJECTED") >= i)
                     assert get()["pid"] == new["pid"] and get()["version"] == "two"
                 state = base / ".deploy.marker.last-good"
                 assert state.read_text().strip() == b.name
@@ -175,7 +175,7 @@ saker_on_request(static function() use ($boot) {
                 epochs = re.findall(r"TENSEKAI_HTTP_EPOCH_REARM slot=(\d+) restores=(\d+) rearms=(\d+)", log.read_text())
                 assert {int(slot) for slot, restores, rearms in epochs if int(restores)>=128 and int(rearms)>=1}==set(range(32)), epochs
                 publish(a)
-                wait_for(lambda: log.read_text().count("PHRUNNER_DEPLOY_ACTIVATED") == 2)
+                wait_for(lambda: log.read_text().count("TENSEKAI_DEPLOY_ACTIVATED") == 2)
                 restored = get()
                 assert get("/asset.json")=={"asset":"one"}
                 assert restored["version"] == "one" and restored["pid"] != new["pid"]

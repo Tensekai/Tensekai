@@ -94,7 +94,7 @@ try:
         with logfile.open('wb') as log:
             p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
             try:
-                wait_for(lambda:'PHRUNNER_HANDOFF_READY' in logfile.read_text())
+                wait_for(lambda:'TENSEKAI_HANDOFF_READY' in logfile.read_text())
                 old=get('a.test');other=get('b.test')
                 assert old['version']=='v1' and old['php']=='8.5.13' and other['php']=='8.5.13' and old['ext'] is None and other['ext']=='8.5.13'
                 group=parent/'saker-site-23301'
@@ -102,7 +102,7 @@ try:
                 assert (group/'generation-0'/'memory.max').read_text().strip()==str(512*1024*1024)
                 master_pid=p.pid
                 publish_catalog(corrupt_catalog.name)
-                wait_for(lambda:'PHRUNNER_CATALOG_REJECTED: extension artifact checksum mismatch' in logfile.read_text())
+                wait_for(lambda:'TENSEKAI_CATALOG_REJECTED: extension artifact checksum mismatch' in logfile.read_text())
                 assert get('a.test')==old and get('b.test')==other
                 store=base/'extensions';store.mkdir(mode=0o755)
                 digest=hashlib.sha256(modules['8.4.28'].read_bytes()).hexdigest()
@@ -130,7 +130,7 @@ try:
                 # Failed probes may leave immutable, unreferenced artifacts.
                 (store/(wrong_digest+'.so')).unlink()
                 imported=subprocess.run(args,capture_output=True,timeout=15)
-                assert imported.returncode==0 and b'PHRUNNER_EXTENSION_IMPORT_PUBLISHED' in imported.stdout,(imported.stdout,imported.stderr)
+                assert imported.returncode==0 and b'TENSEKAI_EXTENSION_IMPORT_PUBLISHED' in imported.stdout,(imported.stdout,imported.stderr)
                 valid_catalog=base/catalog_marker.read_text().strip()
                 artifact=store/(digest+'.so')
                 assert hashlib.sha256(artifact.read_bytes()).hexdigest()==digest and artifact.stat().st_uid==0
@@ -146,7 +146,7 @@ try:
                 assert catalog_state.read_text().strip()==valid_catalog.name
                 for index,revision_path in enumerate([removal_catalog,changed_catalog],2):
                     publish_catalog(revision_path.name)
-                    wait_for(lambda:logfile.read_text().count('PHRUNNER_CATALOG_REJECTED')>=index)
+                    wait_for(lambda:logfile.read_text().count('TENSEKAI_CATALOG_REJECTED')>=index)
                     assert catalog_state.read_text().strip()==valid_catalog.name
                     assert get('a.test')==old and get('b.test')==other
                 result=[];errors=[]
@@ -156,7 +156,7 @@ try:
                 t=threading.Thread(target=slow);t.start()
                 wait_for(started.exists)
                 publish(new.name)
-                wait_for(lambda:'PHRUNNER_DEPLOY_ACTIVATED' in logfile.read_text())
+                wait_for(lambda:'TENSEKAI_DEPLOY_ACTIVATED' in logfile.read_text())
                 current=get('a.test')
                 assert current['version']=='v2' and current['php']=='8.4.28' and current['ext']=='8.4.28' and current['pid']!=old['pid']
                 assert get('b.test')==other
@@ -165,12 +165,12 @@ try:
                 wait_for(lambda:not (group/'generation-0').exists())
                 for index,revision_path in enumerate([bad,wrong,unknown,mismatch,missing_ext,wrong_ext,wrong_version]):
                     publish(revision_path.name)
-                    wait_for(lambda:logfile.read_text().count('PHRUNNER_DEPLOY_REJECTED')>=index+1)
+                    wait_for(lambda:logfile.read_text().count('TENSEKAI_DEPLOY_REJECTED')>=index+1)
                     assert get('a.test')==current and get('b.test')==other
                 assert 'extension not approved for selected PHP runtime' in logfile.read_text()
-                assert logfile.read_text().count('PHRUNNER_MANAGED_EXTENSION_MISMATCH: saker_test_ext')>=2
+                assert logfile.read_text().count('TENSEKAI_MANAGED_EXTENSION_MISMATCH: saker_test_ext')>=2
                 publish(a.name)
-                wait_for(lambda:logfile.read_text().count('PHRUNNER_DEPLOY_ACTIVATED')==2)
+                wait_for(lambda:logfile.read_text().count('TENSEKAI_DEPLOY_ACTIVATED')==2)
                 rollback=get('a.test')
                 assert rollback['version']=='v1' and rollback['php']=='8.5.13' and rollback['ext'] is None and rollback['pid']!=current['pid']
                 assert get('b.test')==other
@@ -179,17 +179,17 @@ try:
                 assert state.stat().st_mode&0o777==0o600 and state.stat().st_uid==0
                 # Persist the alternate runtime across a master restart.
                 publish(new.name)
-                wait_for(lambda:logfile.read_text().count('PHRUNNER_DEPLOY_ACTIVATED')==3)
+                wait_for(lambda:logfile.read_text().count('TENSEKAI_DEPLOY_ACTIVATED')==3)
                 switched=get('a.test');assert switched['php']=='8.4.28'
                 assert state.read_text().strip()==new.name
                 # Keep a malformed desired revision across a complete master restart.
                 publish('../invalid.toml')
-                wait_for(lambda:'PHRUNNER_DEPLOY_MARKER_INVALID' in logfile.read_text())
+                wait_for(lambda:'TENSEKAI_DEPLOY_MARKER_INVALID' in logfile.read_text())
                 p.send_signal(signal.SIGTERM);p.wait(timeout=30)
                 assert p.returncode==0
                 assert not list(parent.glob('saker-site-*'))
                 p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
-                wait_for(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==2)
+                wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 restored=get('a.test')
                 assert restored['version']=='v2' and restored['php']=='8.4.28' and restored['ext']=='8.4.28' and restored['pid']!=switched['pid']
                 assert get('b.test')['version']=='b'
@@ -208,8 +208,8 @@ try:
         rejected=subprocess.run([str(MASTER),'--config',str(cfg)],cwd='/',capture_output=True,timeout=10)
         assert rejected.returncode!=0,rejected.stdout
         assert not list(parent.glob('saker-site-*'))
-        print('PHRUNNER_DEPLOY_RECOVERY_OK protected last-ready state survives master restart and corrupt state fails closed',flush=True)
-        print('PHRUNNER_EXTENSION_IMPORT_OK root only no symlink checksum ELF atomic publication duplicate rejection live activation rollback recovery',flush=True)
+        print('TENSEKAI_DEPLOY_RECOVERY_OK protected last-ready state survives master restart and corrupt state fails closed',flush=True)
+        print('TENSEKAI_EXTENSION_IMPORT_OK root only no symlink checksum ELF atomic publication duplicate rejection live activation rollback recovery',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

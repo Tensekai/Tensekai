@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
         try:
             for _ in range(100):
                 if responder.poll() is not None:raise RuntimeError(log.read_text())
-                if 'SAKER_ACME_HTTP01_READY' in log.read_text():break
+                if 'TENSEKAI_ACME_HTTP01_READY' in log.read_text():break
                 time.sleep(.05)
             else:raise RuntimeError('challenge listener not ready')
             run(['docker','pull','--platform','linux/amd64',IMAGE])
@@ -82,9 +82,9 @@ with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
                     break
                 except (OSError,urllib.error.URLError):time.sleep(.2)
             else:raise RuntimeError('Pebble HTTPS not ready')
-            result=subprocess.run([str(TEST),'--ignored','--exact','acme_client::pebble_tests::local_ca_lifecycle','--nocapture'],env={**os.environ,'SAKER_PEBBLE_FIXTURE':str(base)},capture_output=True,text=True,timeout=660)
+            result=subprocess.run([str(TEST),'--ignored','--exact','acme_client::pebble_tests::local_ca_lifecycle','--nocapture'],env={**os.environ,'TENSEKAI_PEBBLE_FIXTURE':str(base)},capture_output=True,text=True,timeout=660)
             print(result.stdout,flush=True);print(result.stderr,flush=True)
-            assert result.returncode==0 and 'SAKER_PEBBLE_LIFECYCLE_OK' in result.stdout,'real CA lifecycle failed or test not executed'
+            assert result.returncode==0 and 'TENSEKAI_PEBBLE_LIFECYCLE_OK' in result.stdout,'real CA lifecycle failed or test not executed'
             if EXPORT is not None:
                 # Root-private ephemeral handoff within this runner only, never
                 # a cache/artifact. Export only the two leaf pairs and trust root.
@@ -106,4 +106,4 @@ with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
             except subprocess.TimeoutExpired:responder.kill();responder.wait()
             print(log.read_text(),flush=True)
             for srv in (dns_udp,dns_tcp):srv.shutdown();srv.server_close()
-print('SAKER_ACME_PEBBLE_OK',flush=True)
+print('TENSEKAI_ACME_PEBBLE_OK',flush=True)

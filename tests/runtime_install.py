@@ -74,7 +74,7 @@ try:
                 wrong=args.copy();wrong[-1]='0'*64
                 assert run(*wrong).returncode!=0
                 assert catalog_marker.read_bytes()==old_marker
-                r=run(*args);assert r.returncode==0 and 'SAKER_RUNTIME_INSTALL_REQUESTED' in r.stdout,(r.stdout,r.stderr)
+                r=run(*args);assert r.returncode==0 and 'TENSEKAI_RUNTIME_INSTALL_REQUESTED' in r.stdout,(r.stdout,r.stderr)
                 wait(lambda:catalog_state.read_bytes()==catalog_marker.read_bytes() and catalog_marker.read_bytes()!=old_marker)
                 installed=store/sha(new)
                 for name in ('runtime','php-cli','defaults.ini','manifest.toml'):
@@ -120,7 +120,7 @@ try:
                 try:p.wait(timeout=30)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,logfile.read_text()
-        print('SAKER_RUNTIME_INSTALL_OK verified local install live additive catalog automatic defaults explicit activation and rollback',flush=True)
+        print('TENSEKAI_RUNTIME_INSTALL_OK verified local install live additive catalog automatic defaults explicit activation and rollback',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

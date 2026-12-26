@@ -54,4 +54,4 @@ with tempfile.TemporaryDirectory(prefix='saker-overrides-') as td:
     assert dangling.is_symlink() and not (base/'never-created').exists()
     assert all(p.read_bytes()==v for p,v in snapshot.items())
     assert not list(base.glob('.saker-ini-*.tmp'))
-print('SAKER_PHP_OVERRIDE_CAPTURE_OK repeated upgrades, locked policy, archive preservation, private atomic no-clobber output',flush=True)
+print('TENSEKAI_PHP_OVERRIDE_CAPTURE_OK repeated upgrades, locked policy, archive preservation, private atomic no-clobber output',flush=True)

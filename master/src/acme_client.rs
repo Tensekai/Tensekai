@@ -124,7 +124,7 @@ impl instant_acme::HttpClient for GuardedHttp{
                     let now=crate::acme_policy::now()?;
                     if let Some(until)=error_deadline(rsp.parts.status,&rsp.parts.headers,now){
                         record_ca_delay(&path,until)?;
-                        eprintln!("SAKER_ACME_CA_RETRY_AFTER status={} until={until}",rsp.parts.status.as_u16());
+                        eprintln!("TENSEKAI_ACME_CA_RETRY_AFTER status={} until={until}",rsp.parts.status.as_u16());
                     }
                     Ok(())
                 })();
@@ -221,7 +221,7 @@ where F:FnOnce(&Path,bool)->Result<instant_acme::AccountBuilder>{
     let state=deploy_dir.join(format!(".{lineage}.acme"));
     private_dir(&state)?;
     if let Some(until)=read_ca_delay(&ca_delay_path(&state,staging))?{
-        if until>crate::acme_policy::now()?{eprintln!("SAKER_ACME_CA_RETRY_DEFERRED until={until} staging={staging}");return Err(bad("ACME CA retry deadline has not elapsed").into())}
+        if until>crate::acme_policy::now()?{eprintln!("TENSEKAI_ACME_CA_RETRY_DEFERRED until={until} staging={staging}");return Err(bad("ACME CA retry deadline has not elapsed").into())}
     }
     let _=rustls::crypto::ring::default_provider().install_default();
     let rt=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
@@ -484,7 +484,7 @@ pub(crate) fn ari(deploy_dir:&Path,lineage:&str,leaf:&crate::acme_policy::Leaf,n
     });
     let (info,retry)=match result{
         Ok(Ok(pair))=>pair,
-        _=>{eprintln!("SAKER_ACME_ARI_UNAVAILABLE fallback=percent_or_cached");return Ok(old.map(|s|s.target.min(limit)))}
+        _=>{eprintln!("TENSEKAI_ACME_ARI_UNAVAILABLE fallback=percent_or_cached");return Ok(old.map(|s|s.target.min(limit)))}
     };
     let start=info.suggested_window.start.unix_timestamp();let end=info.suggested_window.end.unix_timestamp();
     let target=ari_target(start,end,now,limit,entropy()?,old.as_ref())?;
@@ -579,7 +579,7 @@ mod pebble_tests{
     #[ignore="requires disposable root-owned Pebble fixture; run tests/acme_pebble.py"]
     fn local_ca_lifecycle(){
         assert_eq!(unsafe{libc::geteuid()},0);
-        let base=PathBuf::from(std::env::var_os("SAKER_PEBBLE_FIXTURE").expect("fixture"));
+        let base=PathBuf::from(std::env::var_os("TENSEKAI_PEBBLE_FIXTURE").expect("fixture"));
         let dir=base.join("web/.well-known/acme-challenge");
         let deploy=base.join("deploy");
         let api_ca=base.join("api-ca.pem");
@@ -628,6 +628,6 @@ mod pebble_tests{
         assert_eq!(standby_material(&deploy,lineage).unwrap(),Some(second));
         assert!(previous_standby(&deploy,lineage,&leaf.digest).unwrap());
         assert!(fs::read_dir(&dir).unwrap().all(|p|p.unwrap().file_name()==".saker-acme.lock"));
-        println!("SAKER_PEBBLE_LIFECYCLE_OK real HTTP-01, account reuse, ARI, replacement, recovery and standby archive");
+        println!("TENSEKAI_PEBBLE_LIFECYCLE_OK real HTTP-01, account reuse, ARI, replacement, recovery and standby archive");
     }
 }

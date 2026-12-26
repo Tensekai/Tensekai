@@ -32,16 +32,16 @@ static atomic_ulong sync_calls, params_calls, start_calls, start_params_calls;
 static atomic_ulong finish_calls, reset_calls, notice_processor_calls, notice_receiver_calls;
 static void summary(void) {
     fprintf(stderr,
-        "PHRUNNER_LIBPQ_TRACE sync=%lu params=%lu start=%lu start_params=%lu finish=%lu reset=%lu notice_processor=%lu notice_receiver=%lu\n",
+        "TENSEKAI_LIBPQ_TRACE sync=%lu params=%lu start=%lu start_params=%lu finish=%lu reset=%lu notice_processor=%lu notice_receiver=%lu\n",
         atomic_load(&sync_calls),atomic_load(&params_calls),atomic_load(&start_calls),
         atomic_load(&start_params_calls),atomic_load(&finish_calls),atomic_load(&reset_calls),
         atomic_load(&notice_processor_calls),atomic_load(&notice_receiver_calls));
 }
 __attribute__((constructor)) static void init_trace(void) {
-    const char *flag=getenv("PHRUNNER_LIBPQ_TRACE");
+    const char *flag=getenv("TENSEKAI_LIBPQ_TRACE");
     enabled=flag && strcmp(flag,"1")==0;
     if(enabled) atexit(summary);
-    flag=getenv("SAKER_ISEKAI_PHASE_PROFILE");
+    flag=getenv("TENSEKAI_ISEKAI_PHASE_PROFILE");
     phase_enabled=flag&&strcmp(flag,"1")==0;
     if(phase_enabled) atexit(phase_summary);
     flag=getenv("TENSEKAI_CI_ASYNC_SQL_RESET");
@@ -165,17 +165,17 @@ static int configure_profile(size_t id,const char *dsn,const char *size,const ch
     PQconninfoFree(opts);return 0;
 }
 static void configure_pool(void){
-    const char *count=getenv("PHRUNNER_PG_POOL_COUNT");
+    const char *count=getenv("TENSEKAI_PG_POOL_COUNT");
     if(count){
         if(!decimal(count,0,16)){pool_config_ok=0;return;}
         for(size_t id=1;id<=(size_t)strtol(count,NULL,10);id++){
-            char key[80];snprintf(key,sizeof(key),"PHRUNNER_PG_POOL_%zu_DSN",id);const char *dsn=getenv(key);
-            snprintf(key,sizeof(key),"PHRUNNER_PG_POOL_%zu_MAX",id);const char *size=getenv(key);
-            snprintf(key,sizeof(key),"PHRUNNER_PG_POOL_%zu_IDLE_SECONDS",id);const char *idle=getenv(key);
+            char key[80];snprintf(key,sizeof(key),"TENSEKAI_PG_POOL_%zu_DSN",id);const char *dsn=getenv(key);
+            snprintf(key,sizeof(key),"TENSEKAI_PG_POOL_%zu_MAX",id);const char *size=getenv(key);
+            snprintf(key,sizeof(key),"TENSEKAI_PG_POOL_%zu_IDLE_SECONDS",id);const char *idle=getenv(key);
             if(!configure_profile(id,dsn,size,idle?idle:"60")){pool_config_ok=0;break;}
         }
     }else{
-        const char *dsn=getenv("PHRUNNER_PG_POOL_DSN"),*size=getenv("PHRUNNER_PG_POOL_SIZE");
+        const char *dsn=getenv("TENSEKAI_PG_POOL_DSN"),*size=getenv("TENSEKAI_PG_POOL_SIZE");
         if(dsn||size)pool_config_ok=configure_profile(1,dsn,size,"60");
     }
     if(!pool_config_ok)fprintf(stderr,"POSTGRES_LIBPQ_POOL_CONFIG_REJECTED\n");

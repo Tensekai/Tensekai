@@ -93,7 +93,7 @@ fn enqueue(policy:&Policy,host:&str,kind:&str,detail:Option<&str>,expires:Option
 // activation, or other sites. No event data goes to the journal on errors.
 pub(crate) fn emit(policy:Option<&Policy>,host:&str,kind:&str,detail:Option<&str>,expires:Option<i64>){
     if let Some(p)=policy{
-        if enqueue(p,host,kind,detail,expires).is_err(){eprintln!("SAKER_TLS_NOTIFY_QUEUE_FAILED host={host} kind={kind}");}
+        if enqueue(p,host,kind,detail,expires).is_err(){eprintln!("TENSEKAI_TLS_NOTIFY_QUEUE_FAILED host={host} kind={kind}");}
     }
 }
 pub(crate) fn expiry(policy:Option<&Policy>,host:&str,source:&str,level:&str,leaf:&crate::acme_policy::Leaf){
@@ -123,7 +123,7 @@ pub(crate) fn deliver(policy:&Policy,status:bool)->Result<()>{
     }
     entries.sort_by_key(|(e,_,_,_)|e.created);
     let pending=entries.iter().filter(|e|!e.3).count();
-    println!("SAKER_TLS_NOTIFY_STATUS pending={pending} delivered={} hook_configured={}",entries.len()-pending,policy.hook.is_some());
+    println!("TENSEKAI_TLS_NOTIFY_STATUS pending={pending} delivered={} hook_configured={}",entries.len()-pending,policy.hook.is_some());
     if status{return Ok(())}
     let now=crate::acme_policy::now()?;
     // Keep delivered IDs for 48h, longer than both dedup windows.
@@ -145,10 +145,10 @@ pub(crate) fn deliver(policy:&Policy,status:bool)->Result<()>{
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         if result.is_ok_and(|s|s.success()){
             atomic(&sent,b"delivered\n")?;delivered+=1;
-            println!("SAKER_TLS_NOTIFY_DELIVERED id={} host={}",e.id,e.host);
-        }else{failed+=1;eprintln!("SAKER_TLS_NOTIFY_DELIVERY_FAILED id={} host={}",e.id,e.host);}
+            println!("TENSEKAI_TLS_NOTIFY_DELIVERED id={} host={}",e.id,e.host);
+        }else{failed+=1;eprintln!("TENSEKAI_TLS_NOTIFY_DELIVERY_FAILED id={} host={}",e.id,e.host);}
     }
-    println!("SAKER_TLS_NOTIFY_SUMMARY delivered={delivered} failed={failed}");
+    println!("TENSEKAI_TLS_NOTIFY_SUMMARY delivered={delivered} failed={failed}");
     if failed>0{return Err("one or more notification deliveries failed; queued for retry".into())}
     Ok(())
 }

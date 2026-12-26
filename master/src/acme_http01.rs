@@ -118,7 +118,7 @@ pub fn run(args:&[String])->Result<()>{
         let listener=TcpListener::bind(cfg.listen).await?;
         let hosts=Arc::new(hosts);let slots=Arc::new(Semaphore::new(64));let redirect=cfg.redirect_https;
         let mut term=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        println!("SAKER_ACME_HTTP01_READY {} public={} redirect_https={}",cfg.listen,cfg.public_http,redirect);
+        println!("TENSEKAI_ACME_HTTP01_READY {} public={} redirect_https={}",cfg.listen,cfg.public_http,redirect);
         loop{
             tokio::select!{
                 _=term.recv()=>break,

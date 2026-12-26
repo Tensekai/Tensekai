@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real package/systemd smoke test, only on a disposable GitHub-hosted VM."""
 import hashlib,http.client,json,os,pathlib,shutil,subprocess,tempfile,time
-assert os.geteuid()==0 and os.environ.get("SAKER_DISPOSABLE_CI")=="1"
+assert os.geteuid()==0 and os.environ.get("TENSEKAI_DISPOSABLE_CI")=="1"
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 deb1=ROOT/"dist/sakerserver_0.0.1_amd64.deb"
 deb2=ROOT/"dist/sakerserver_0.0.2_amd64.deb"
@@ -86,7 +86,7 @@ pids_max=64
         run("dpkg","-r","sakerserver");installed=False
         assert cfg.read_bytes()==before and (state/"processes/fixture-state").read_text()=="preserve"
         assert release.is_dir()
-        print("SAKER_APT_SYSTEMD_OK",flush=True)
+        print("TENSEKAI_APT_SYSTEMD_OK",flush=True)
     except Exception:
         subprocess.run(["journalctl","-u","sakerserver.service","--no-pager","-n","150"],check=False)
         raise

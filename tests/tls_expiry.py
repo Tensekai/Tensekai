@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='saker-tls-expiry-') as td:
         rejected('strict.test',PORT)
         assert request('valid.test',PORT)==(200,b'ok')
         assert request('legacy.test',PORT)==(200,b'ok')
-    exercise([str(MASTER),'--config',str(master_cfg)],'master',lambda s:'PHRUNNER_MASTER_WORKERS_READY count=3' in s and 'PHRUNNER_HANDOFF_READY 127.0.0.1:'+str(PORT) in s,managed)
+    exercise([str(MASTER),'--config',str(master_cfg)],'master',lambda s:'TENSEKAI_MASTER_WORKERS_READY count=3' in s and 'TENSEKAI_HANDOFF_READY 127.0.0.1:'+str(PORT) in s,managed)
     for host in ['legacy.test','strict.test','valid.test']:
         cfg=cfgs[host]
         cfg.write_text(cfg.read_text().replace(f':{PORT}"',f':{DIRECT}"'))
@@ -85,4 +85,4 @@ with tempfile.TemporaryDirectory(prefix='saker-tls-expiry-') as td:
             if host=='strict.test':rejected(host,DIRECT)
             else:assert request(host,DIRECT)==(200,b'ok')
         exercise([str(RUNTIME),'--config',str(cfg)],host,lambda s:'listening on https://' in s,direct)
-print('SAKER_TLS_EXPIRY_OK default compatibility, strict rejection, other sites, direct TLS')
+print('TENSEKAI_TLS_EXPIRY_OK default compatibility, strict rejection, other sites, direct TLS')

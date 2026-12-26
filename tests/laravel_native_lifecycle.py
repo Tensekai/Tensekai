@@ -24,7 +24,7 @@ framework=next(p for p in packages if p['name']=='laravel/framework')
 framework_version=framework['version'].lstrip('v')
 assert framework_version.startswith('13.'),framework_version
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
-print('SAKER_LARAVEL_VERSION',framework_version,flush=True)
+print('TENSEKAI_LARAVEL_VERSION',framework_version,flush=True)
 with tempfile.TemporaryDirectory(prefix='saker-laravel-native-') as td:
     base=pathlib.Path(td);app=base/'app'
     for d in ['public','bootstrap/cache','config','routes','storage/logs','storage/framework/cache/data','storage/framework/sessions','storage/framework/views']:
@@ -55,12 +55,12 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Auth\GenericUser;
 $builder=Application::configure(basePath: dirname(__DIR__));
-if (getenv('SAKER_COMPARE_OCTANE')==='1' || getenv('SAKER_COMPARE_SANDBOX')==='1') {
+if (getenv('TENSEKAI_COMPARE_OCTANE')==='1' || getenv('TENSEKAI_COMPARE_SANDBOX')==='1') {
     $builder->withProviders([\Laravel\Octane\OctaneServiceProvider::class]);
 }
 $app=$builder
     ->withRouting(using: static function () {
-        if (getenv('SAKER_FIXTURE_DB')==='1') require dirname(__DIR__).'/routes/database.php';
+        if (getenv('TENSEKAI_FIXTURE_DB')==='1') require dirname(__DIR__).'/routes/database.php';
         // Dedicated correctness probes; excluded from timed routing workload.
         Route::get('/__sandbox/{value}', static function (string $value) {
             $identity=request()->header('X-Fixture-Identity');
@@ -123,9 +123,9 @@ $app=$builder
     // Register the standard Laravel exception handler, including 404/405 responses.
     ->withExceptions()
     ->create();
-if (getenv('SAKER_COMPARE_OCTANE')==='1' || getenv('SAKER_COMPARE_CAIRO')==='1') {
+if (getenv('TENSEKAI_COMPARE_OCTANE')==='1' || getenv('TENSEKAI_COMPARE_CAIRO')==='1') {
     $app->instance('fixture.boot',bin2hex(random_bytes(8)));
-    $app->instance('fixture.autoload',defined('SAKER_FIXTURE_OCTANE_AUTOLOAD')?SAKER_FIXTURE_OCTANE_AUTOLOAD:bin2hex(random_bytes(8)));
+    $app->instance('fixture.autoload',defined('TENSEKAI_FIXTURE_OCTANE_AUTOLOAD')?TENSEKAI_FIXTURE_OCTANE_AUTOLOAD:bin2hex(random_bytes(8)));
     $app->scoped('fixture.scope',static fn()=>request()->header('X-Fixture-Identity'));
 }
 return $app;
@@ -133,10 +133,10 @@ return $app;
     front=r'''<?php
 use Illuminate\Http\Request;
 use Illuminate\Contracts\Http\Kernel;
-if (getenv('SAKER_COMPARE_OCTANE')==='1') {
+if (getenv('TENSEKAI_COMPARE_OCTANE')==='1') {
     // Execute the upstream Octane worker unchanged (including sandbox clone,
     // request events, cleanup and operationReleased).
-    define('SAKER_FIXTURE_OCTANE_AUTOLOAD',bin2hex(random_bytes(8)));
+    define('TENSEKAI_FIXTURE_OCTANE_AUTOLOAD',bin2hex(random_bytes(8)));
     require dirname(__DIR__).'/vendor/laravel/octane/bin/frankenphp-worker.php';
     return;
 }
@@ -148,19 +148,19 @@ function fixture_application(string $autoload) {
     $app->scoped('fixture.scope',static fn()=>request()->header('X-Fixture-Identity'));
     return $app;
 }
-if (getenv('SAKER_COMPARE_CALLBACK') === '1') {
+if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {
     require_once dirname(__DIR__).'/vendor/autoload.php';
     require_once dirname(__DIR__).'/saker-callback/Http.php';
-    require_once dirname(__DIR__).'/saker-callback/'.(getenv('SAKER_FIXTURE_LEGACY_CLEANUP')==='1'?'LaravelBaseline.php':'Laravel.php');
+    require_once dirname(__DIR__).'/saker-callback/'.(getenv('TENSEKAI_FIXTURE_LEGACY_CLEANUP')==='1'?'LaravelBaseline.php':'Laravel.php');
     require_once dirname(__DIR__).'/saker-callback/LaravelSandbox.php';
     $id=bin2hex(random_bytes(8));
     if (\Saker\Callback\Laravel::serve(static fn()=>fixture_application($id),
-        warm:getenv('SAKER_FIXTURE_LOCAL_APP')!=='1', sandbox:getenv('SAKER_COMPARE_SANDBOX')==='1')) return;
+        warm:getenv('TENSEKAI_FIXTURE_LOCAL_APP')!=='1', sandbox:getenv('TENSEKAI_COMPARE_SANDBOX')==='1')) return;
 }
 $warm=phrunner_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     $autoload=bin2hex(random_bytes(8));
-    if(getenv('SAKER_FIXTURE_LOCAL_APP')==='1') return $autoload;
+    if(getenv('TENSEKAI_FIXTURE_LOCAL_APP')==='1') return $autoload;
     $app=fixture_application($autoload);
     // Warm the real kernel/providers/routes before accepting HTTP. The
     // request used for bootstrap is neutral, not a real user's identity.
@@ -177,7 +177,7 @@ phrunner_on_request(static function() use($warm) {
     if args.export_app:
         if args.official_only:
             entry=app/'public/index.php'; source=entry.read_text()
-            begin=source.index("if (getenv('SAKER_COMPARE_CALLBACK') === '1') {")
+            begin=source.index("if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {")
             end=source.index("\n$warm=phrunner_run_once",begin)
             entry.write_text(source[:begin]+source[end:])
             assert not (app/'saker-callback').exists()
@@ -190,8 +190,8 @@ phrunner_on_request(static function() use($warm) {
             s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode!="classic").lower()}\n')
-        env=dict(os.environ,APP_ENV='testing',APP_DEBUG='false',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',SAKER_FIXTURE_LOCAL_APP='0' if mode=='warm' else '1')
-        env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+        env=dict(os.environ,APP_ENV='testing',APP_DEBUG='false',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',TENSEKAI_FIXTURE_LOCAL_APP='0' if mode=='warm' else '1')
+        env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
         with (args.output/(mode+'.log')).open('wb') as log:
             proc=subprocess.Popen([str(args.binary.resolve()),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             def get(identity=None):
@@ -233,14 +233,14 @@ phrunner_on_request(static function() use($warm) {
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             if proc.returncode!=0:failures.append(('server exit',proc.returncode))
             results[mode]={'passed':not failures,'isolation_failures':isolation_failures,'failures':failures,'rows':rows}
-            print('SAKER_LARAVEL_PROBE',mode,json.dumps(results[mode]),flush=True)
+            print('TENSEKAI_LARAVEL_PROBE',mode,json.dumps(results[mode]),flush=True)
     (args.output/'results.json').write_text(json.dumps(results,indent=2))
     assert results['classic']['passed'],results['classic']['failures']
     # Probe mode tolerates unvalidated persistence or execution errors, but
     # an observed cross-request identity leak is always a failed checkpoint.
     assert not any(results[m]['isolation_failures'] for m in ('warm','local')),results
     if not any(results[m]['passed'] for m in ('warm','local')):
-        print('SAKER_LARAVEL_NATIVE_NOT_VALIDATED: no passing reusable lifecycle',flush=True)
+        print('TENSEKAI_LARAVEL_NATIVE_NOT_VALIDATED: no passing reusable lifecycle',flush=True)
         if not args.probe:raise SystemExit(1)
     else:
-        print('SAKER_LARAVEL_PROBE_PASS',','.join(m for m in ('warm','local') if results[m]['passed']),flush=True)
+        print('TENSEKAI_LARAVEL_PROBE_PASS',','.join(m for m in ('warm','local') if results[m]['passed']),flush=True)

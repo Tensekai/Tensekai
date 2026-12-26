@@ -93,7 +93,7 @@ impl Drop for Running{
     fn drop(&mut self){
         // On log I/O errors, unwind, or failed setup, never leave a live
         // child behind merely because a caller dropped the handle.
-        if let Err(e)=self.group.clear(){eprintln!("SAKER_PROCESS_CGROUP_CLEANUP_FAILED: {e}");}
+        if let Err(e)=self.group.clear(){eprintln!("TENSEKAI_PROCESS_CGROUP_CLEANUP_FAILED: {e}");}
         if !self.reaped{
             let _=self.child.kill();
             let _=self.child.wait();

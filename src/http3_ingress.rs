@@ -57,7 +57,7 @@ pub fn start(app:Arc<App>,local:SocketAddr,tls:&rustls::ServerConfig,limits:Limi
 pub fn start_endpoint(app:Arc<App>,local:SocketAddr,endpoint:quinn::Endpoint,limits:Limits,access:Option<Arc<connection_limit::Limit>>,managed:bool)->io::Result<Running>{
     let worker=endpoint.clone();
     let (drain,mut draining)=watch::channel(false);
-    let diagnostics=std::env::var_os("SAKER_HTTP3_TEST_TRACE").as_deref()==Some(std::ffi::OsStr::new("1"));
+    let diagnostics=std::env::var_os("TENSEKAI_HTTP3_TEST_TRACE").as_deref()==Some(std::ffi::OsStr::new("1"));
     let alive=Arc::new(AtomicBool::new(true));let health=TaskHealth(alive.clone());
     let task=tokio::spawn(async move{
         let _health=health;

@@ -39,4 +39,4 @@ with tempfile.TemporaryDirectory(prefix='saker-hotlink-') as td:
         assert proc.returncode==0,log.read_text()
     for extra in ['[access.hotlink]\nprefixes=["/assets"]\nallowed_hosts=["example.test"]','[access.hotlink]\nprefixes=["/assets/"]\nallowed_hosts=["*.test"]','[access.bandwidth]\nbytes_per_second=1']:
         cfg.write_text(orig+extra+'\n');assert subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10).returncode!=0,extra
-print('SAKER_HOTLINK_BANDWIDTH_OK',flush=True)
+print('TENSEKAI_HOTLINK_BANDWIDTH_OK',flush=True)

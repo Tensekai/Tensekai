@@ -66,13 +66,13 @@ Internal diagnostic commands (not public stable CLI): phrunner check-sites --con
 
 `tensekai tls renew-all MASTER_TOML --status` lists accepted certificate lifetime, effective enabled policy, estimated target (cached ARI or percent), pending state and persisted retry if present for enrolled sites, including disabled ones. Single site: `tensekai tls issue MASTER_TOML HOST EMAIL --status`. Root-only, no CA or filesystem writes; pending/rejected deployment markers may produce an error rather than reporting a stale candidate. Does not prove live socket activation. Output uses Unix seconds. See [TLS guide](tls.md) for backoff and alerts. CI pending.
 
-Automatic `--renew` / `renew-all` candidate reuses protected already-issued material after a publication failure at the next due retry. No new CLI flag; `SAKER_ACME_RECOVER_ISSUED` means local material selected, not activated. See [recovery](tls.md).
+Automatic `--renew` / `renew-all` candidate reuses protected already-issued material after a publication failure at the next due retry. No new CLI flag; `TENSEKAI_ACME_RECOVER_ISSUED` means local material selected, not activated. See [recovery](tls.md).
 
 Native CA Retry-After candidate: offline production `--status` also prints CA-imposed deadline in Unix seconds when present. Native `tls issue` and `--dry-run` respect their respective production/staging holds. No new flags. See [TLS](tls.md).
 
 ### Manual-primary failover selector (phase 1 candidate)
 
-`tensekai tls failover MASTER_TOML HOST [--plan|--apply]` (root-only; default plan). Requires explicit site acme_fallback config and administrator-provisioned standby for switching. Plan validates without writing or CA access; apply requests protected publication only if needed. Reports SAKER_TLS_FAILOVER_STATUS with primary/standby expiration, prepare_due and chosen action; publication request is not activation. No timer/native standby issuance in this checkpoint. See [TLS](tls.md) and [configuration](configuration.md).
+`tensekai tls failover MASTER_TOML HOST [--plan|--apply]` (root-only; default plan). Requires explicit site acme_fallback config and administrator-provisioned standby for switching. Plan validates without writing or CA access; apply requests protected publication only if needed. Reports TENSEKAI_TLS_FAILOVER_STATUS with primary/standby expiration, prepare_due and chosen action; publication request is not activation. No timer/native standby issuance in this checkpoint. See [TLS](tls.md) and [configuration](configuration.md).
 
 Phase 2 candidate: `tensekai tls failover MASTER_TOML HOST --prepare` prepares a first native production standby when due, only if explicit standby paths are omitted and renewal enabled. Does not publish worker revision; use `--plan` / `--apply` separately. Existing valid standby reused; independent renewal and timer not yet implemented. See [TLS](tls.md).
 

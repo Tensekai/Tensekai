@@ -51,10 +51,10 @@ def sessions():
     p=int(pg("SELECT count(*) FROM pg_stat_activity WHERE usename IN ('mp_a','mp_b','mp_c','mp_direct')"))
     return m,p
 def env_for(names):
-    env={'PHRUNNER_DB_POOL_MAX_TOTAL':str(len(names)*2),'PHRUNNER_MYSQL_POOL_COUNT':str(len(names)),'PHRUNNER_PG_POOL_COUNT':str(len(names))}
+    env={'TENSEKAI_DB_POOL_MAX_TOTAL':str(len(names)*2),'TENSEKAI_MYSQL_POOL_COUNT':str(len(names)),'TENSEKAI_PG_POOL_COUNT':str(len(names))}
     for i,name in enumerate(names,1):
         pw=password(name)
-        m=f'PHRUNNER_MYSQL_POOL_{i}_';p=f'PHRUNNER_PG_POOL_{i}_'
+        m=f'TENSEKAI_MYSQL_POOL_{i}_';p=f'TENSEKAI_PG_POOL_{i}_'
         env.update({m+'NAME':'mysql_'+name,m+'MAX':'1',m+'IDLE_SECONDS':'5',m+'KEEPALIVE_SECONDS':'0',m+'UPSTREAM':'127.0.0.1:13306',m+'USER':name,m+'DB':name,m+'PASSWORD':pw,m+'RSA_PUBLIC_KEY':rsa,
             p+'NAME':'pg_'+name,p+'MAX':'1',p+'IDLE_SECONDS':'5',p+'KEEPALIVE_SECONDS':'0',p+'DSN':f'host=127.0.0.1 port=15432 dbname={name} user={name} password={pw} sslmode=disable connect_timeout=5'})
     for k,v in env.items():
@@ -147,7 +147,7 @@ echo json_encode($out);
         # fail startup without making any physical database connections.
         worker=base/'a.test.toml'
         good=env_for(('mp_a','mp_b'))
-        bads=[{**good,'PHRUNNER_DB_POOL_MAX_TOTAL':'3'},{**good,'PHRUNNER_MYSQL_POOL_2_NAME':good['PHRUNNER_MYSQL_POOL_1_NAME']},{**good,'PHRUNNER_NATIVE_MYSQL':'1'},{**good,'PHRUNNER_MYSQL_POOL_3_MAX':'1'},{**good,'PHRUNNER_MYSQL_POOL_2_USER':'mp_a','PHRUNNER_MYSQL_POOL_2_DB':'mp_a'}]
+        bads=[{**good,'TENSEKAI_DB_POOL_MAX_TOTAL':'3'},{**good,'TENSEKAI_MYSQL_POOL_2_NAME':good['TENSEKAI_MYSQL_POOL_1_NAME']},{**good,'TENSEKAI_NATIVE_MYSQL':'1'},{**good,'TENSEKAI_MYSQL_POOL_3_MAX':'1'},{**good,'TENSEKAI_MYSQL_POOL_2_USER':'mp_a','TENSEKAI_MYSQL_POOL_2_DB':'mp_a'}]
         labels=['aggregate','duplicate-name','legacy-mixed','unknown-index','duplicate-identity']
         for label,bad in zip(labels,bads,strict=True):
             r=subprocess.run([str(runtime),'--config',str(worker)],env=bad,cwd='/',capture_output=True,timeout=10)

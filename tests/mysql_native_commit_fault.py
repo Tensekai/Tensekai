@@ -16,9 +16,9 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / 'benchmark-results/mysql/native-commit-fault'
 OUT.mkdir(parents=True, exist_ok=True)
-assert os.environ.get('PHRUNNER_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
-assert os.environ.get('PHRUNNER_PROXY_UPSTREAM') == '127.0.0.1:13306'
-assert os.environ.get('PHRUNNER_PROXY_DB') == 'phrunner_ci'
+assert os.environ.get('TENSEKAI_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
+assert os.environ.get('TENSEKAI_PROXY_UPSTREAM') == '127.0.0.1:13306'
+assert os.environ.get('TENSEKAI_PROXY_DB') == 'phrunner_ci'
 
 def sql(statement):
     return subprocess.run(['docker','exec','phrunner-ci-mysql','sh','-c',
@@ -95,10 +95,10 @@ def get(path):
 def exercise(physical):
     transport='physical' if physical else 'actor'
     relay=Relay()
-    env=dict(os.environ,PHRUNNER_NATIVE_MYSQL='1',PHRUNNER_NATIVE_BATCH_RESET='1',
-        PHRUNNER_NATIVE_PHYSICAL=str(int(physical)),PHRUNNER_PROXY_MAX='1',
-        PHRUNNER_PROXY_UPSTREAM=f'127.0.0.1:{relay.port}',
-        PHRUNNER_BENCH_DSN=f'mysql:host=127.0.0.1;port={relay.port};dbname=phrunner_ci;charset=utf8mb4')
+    env=dict(os.environ,TENSEKAI_NATIVE_MYSQL='1',TENSEKAI_NATIVE_BATCH_RESET='1',
+        TENSEKAI_NATIVE_PHYSICAL=str(int(physical)),TENSEKAI_PROXY_MAX='1',
+        TENSEKAI_PROXY_UPSTREAM=f'127.0.0.1:{relay.port}',
+        TENSEKAI_BENCH_DSN=f'mysql:host=127.0.0.1;port={relay.port};dbname=phrunner_ci;charset=utf8mb4')
     path=OUT/f'{transport}.log'
     try:
         with path.open('wb') as log:

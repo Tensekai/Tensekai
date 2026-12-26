@@ -233,7 +233,7 @@ pub fn cli(args:&[String])->Result<(),Box<dyn std::error::Error>>{
         loop{
             let r=exchange(&root,Operation::Events{site:site.clone(),name:name.clone(),after})?;
             if !r.ok{return Err("process events rejected".into())}
-            if r.data["gap"].as_bool()==Some(true){eprintln!("SAKER_PROCESS_EVENT_GAP: older events rotated away");}
+            if r.data["gap"].as_bool()==Some(true){eprintln!("TENSEKAI_PROCESS_EVENT_GAP: older events rotated away");}
             let next=r.data["next"].as_u64().ok_or("missing event cursor")?;
             if sub.is_some_and(|s|s=="events"){println!("{}",serde_json::to_string_pretty(&r.data)?);return Ok(())}
             let events=r.data["events"].as_array().ok_or("missing events")?;

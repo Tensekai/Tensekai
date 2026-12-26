@@ -90,7 +90,7 @@ if ($path==='/stream' || $path==='/fatal' || $path==='/disconnect') {
                 conn,r=connect(path,method)
                 assert r.status==code and r.read()==b'';conn.close()
             conn,r=connect('/');assert r.status==200 and r.read()==b'{"ok":true}' and r.getheader('Content-Length')=='11';conn.close()
-            print('PHRUNNER_STREAM_OK explicit flush first event before completion shutdown output fatal truncation disconnect buffered response',flush=True)
+            print('TENSEKAI_STREAM_OK explicit flush first event before completion shutdown output fatal truncation disconnect buffered response',flush=True)
         finally:
             if p.poll() is None:p.send_signal(signal.SIGINT)
             try:p.wait(timeout=15)

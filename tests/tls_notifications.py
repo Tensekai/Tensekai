@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='saker-notify-',dir='/var/lib') as td:
     assert not list(spool.iterdir())
     for _ in range(2):
         res=run('tls-renew-all')
-        assert res.returncode!=0 and 'SAKER_ACME_RENEW_SITE_FAILED host=a.test' in res.stderr,(res.stdout,res.stderr)
+        assert res.returncode!=0 and 'TENSEKAI_ACME_RENEW_SITE_FAILED host=a.test' in res.stderr,(res.stdout,res.stderr)
     events=list(spool.glob('*.json'))
     # Time buckets allow one extra event only if the hour boundary passed
     # between calls. Validate all observed records and receipt semantics.
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='saker-notify-',dir='/var/lib') as td:
     status=run('tls-notify','--status')
     assert status.returncode==0 and f'pending={len(events)}' in status.stdout,(status.stdout,status.stderr)
     fail=run('tls-notify')
-    assert fail.returncode!=0 and 'SAKER_TLS_NOTIFY_DELIVERY_FAILED' in fail.stderr,(fail.stdout,fail.stderr)
+    assert fail.returncode!=0 and 'TENSEKAI_TLS_NOTIFY_DELIVERY_FAILED' in fail.stderr,(fail.stdout,fail.stderr)
     assert not list(spool.glob('*.sent'))
     hook.chmod(0o777)
     denied=run('tls-notify')
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix='saker-notify-',dir='/var/lib') as td:
     assert len([json.loads(l) for l in first.splitlines()])==len(events)
     spool.chmod(0o755)
     unsafe=run('tls-renew-all')
-    assert unsafe.returncode!=0 and 'SAKER_TLS_NOTIFY_QUEUE_FAILED' in unsafe.stderr,(unsafe.stdout,unsafe.stderr)
+    assert unsafe.returncode!=0 and 'TENSEKAI_TLS_NOTIFY_QUEUE_FAILED' in unsafe.stderr,(unsafe.stdout,unsafe.stderr)
     assert run('tls-notify').returncode!=0
     assert marker.read_text()=='missing.toml\n'
-print('SAKER_TLS_NOTIFY_OK optional queue, dedup, offline status, retry, protected delivery')
+print('TENSEKAI_TLS_NOTIFY_OK optional queue, dedup, offline status, retry, protected delivery')

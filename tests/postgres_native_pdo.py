@@ -73,7 +73,7 @@ $row=$p->query("SELECT pg_backend_pid() AS pid, current_setting('application_nam
 $q=$p->prepare('SELECT ?::int+1');$q->execute([41]);$row['value']=(int)$q->fetchColumn();
 $row['pid']=(int)$row['pid'];echo json_encode($row);
 ''')
-    env=dict(os.environ,PHRUNNER_PG_POOL_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci user=phrunner_ci password=phrunner-ci-test-only sslmode=disable connect_timeout=5',PHRUNNER_PG_POOL_SIZE='2',PHRUNNER_NATIVE_PG_KEEPALIVE_SECONDS='0')
+    env=dict(os.environ,TENSEKAI_PG_POOL_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci user=phrunner_ci password=phrunner-ci-test-only sslmode=disable connect_timeout=5',TENSEKAI_PG_POOL_SIZE='2',TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS='0')
     log=OUT/'native-pdo-server.log'
     with log.open('wb') as f:
         p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18125','4','32'],cwd=ROOT,env=env,stdout=f,stderr=subprocess.STDOUT)
@@ -140,8 +140,8 @@ $row['pid']=(int)$row['pid'];echo json_encode($row);
 
     # A separate process and explicit short policy test autonomous maintenance
     # against actual PostgreSQL idle-session timeout, not just HTTP checkout.
-    kaenv=dict(env,PHRUNNER_PG_POOL_SIZE='1',PHRUNNER_NATIVE_PG_KEEPALIVE_SECONDS='1',
-        PHRUNNER_NATIVE_PG_KEEPALIVE_TIMEOUT_MS='700',PHRUNNER_NATIVE_PG_KEEPALIVE_WARM='1')
+    kaenv=dict(env,TENSEKAI_PG_POOL_SIZE='1',TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS='1',
+        TENSEKAI_NATIVE_PG_KEEPALIVE_TIMEOUT_MS='700',TENSEKAI_NATIVE_PG_KEEPALIVE_WARM='1')
     kalog=OUT/'native-pdo-keepalive.log'
     with kalog.open('wb') as f:
         p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18125','4','32'],cwd=ROOT,env=kaenv,stdout=f,stderr=subprocess.STDOUT)

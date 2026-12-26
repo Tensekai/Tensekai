@@ -321,7 +321,7 @@ impl Watcher{
                 if !forced&&!retry{
                     if wait_for_event(&fd,&wake_reader,-1).is_err(){
                         let _=fence.failed(ticket,true);
-                        eprintln!("SAKER_PERSISTENT_WATCH_UNAVAILABLE");
+                        eprintln!("TENSEKAI_PERSISTENT_WATCH_UNAVAILABLE");
                         break
                     }
                     if signal.load(Ordering::Acquire){break}
@@ -357,7 +357,7 @@ impl Watcher{
                             let old_extra:BTreeMap<_,_>=current.extra.iter().filter_map(|(p,v)|v.map(|stamp|(p.clone(),stamp))).collect();
                             let new_extra:BTreeMap<_,_>=next.extra.iter().filter_map(|(p,v)|v.map(|stamp|(p.clone(),stamp))).collect();
                             let changes=changed_entries(&current.local,&next.local)+changed_entries(&old_extra,&new_extra);
-                            eprintln!("SAKER_PERSISTENT_GENERATION epoch={epoch} reason={reason} changed_entries={changes}");
+                            eprintln!("TENSEKAI_PERSISTENT_GENERATION epoch={epoch} reason={reason} changed_entries={changes}");
                             let mut remaining=128usize;
                             eprintln!("TENSEKAI_OBSERVER_CHANGE {}",serde_json::json!({"app":app_relative.to_string_lossy(),"generation":epoch,"reason":reason,"changed_files":changes,"state":"reload_requested","omitted_file_details":changes.saturating_sub(remaining)}));
                             log_files(&app_relative,epoch,"local",&current.local,&next.local,&mut remaining);

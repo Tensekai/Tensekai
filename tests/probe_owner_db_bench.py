@@ -6,10 +6,10 @@ sys.path.insert(0,str(root/'experiments/isekai-memory'))
 from service_metrics import snapshot,delta
 binary=pathlib.Path(sys.argv[1]).resolve();driver=sys.argv[2];out=pathlib.Path(sys.argv[3]).resolve()
 assert driver in ('mysql','pgsql')
-engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
+engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'TENSEKAI_{engine}_POOL_1_'
 base=dict(os.environ,PLAIN_DB=driver,TENSEKAI_CI_PROBE_OWNER='1',TENSEI_RESET_MODE='tracked',TENSEI_TRACKED_EPOCH='128',TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_PHASE_TELEMETRY='0',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
-pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL='8')
-pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'plain',prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
+pool=dict(TENSEKAI_DB_POOL_MAX_TOTAL='8')
+pool.update({f'TENSEKAI_{engine}_POOL_COUNT':'1',prefix+'NAME':'plain',prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
     assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s+-----END PUBLIC KEY-----',key), 'invalid MySQL fixture public key'

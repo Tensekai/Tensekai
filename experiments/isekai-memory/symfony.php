@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 use Symfony\Component\HttpFoundation\Request;
-if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('SAKER_FIXTURE_DB')==='1') throw new RuntimeException('CI fixture only');
+if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('TENSEKAI_FIXTURE_DB')==='1') throw new RuntimeException('CI fixture only');
 $root=getenv('TENSEI_APP');
 require $root.'/vendor/autoload.php';
 require $root.'/Kernel.php';

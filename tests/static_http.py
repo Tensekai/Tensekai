@@ -71,4 +71,4 @@ with tempfile.TemporaryDirectory(prefix='saker-static-http-') as td:
     cfg.write_text(cfg.read_text().replace('cache_max_age=120','cache_max_age=31536001'))
     invalid=subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10)
     assert invalid.returncode!=0
-print('SAKER_STATIC_HTTP_OK weak validators, cache headers, conditional and range semantics, confinement and MIME',flush=True)
+print('TENSEKAI_STATIC_HTTP_OK weak validators, cache headers, conditional and range semantics, confinement and MIME',flush=True)

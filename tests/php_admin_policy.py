@@ -61,5 +61,5 @@ if (function_exists("phrunner_on_request")) {
             assert p.returncode==0,(base/'worker.log').read_text()
     config(False,['nonexistent_saker_ini'])
     rejected=subprocess.run([str(BIN),'--config',str(cfg)],cwd=ROOT,capture_output=True,timeout=15)
-    assert rejected.returncode!=0 and b'PHRUNNER_UNKNOWN_LOCKED_INI' in rejected.stderr,rejected.stderr
-print('PHRUNNER_PHP_ADMIN_POLICY_OK classic persistent native disabled functions locked ini_set and ini_restore unlocked settings authorization reload unknown directive rejection',flush=True)
+    assert rejected.returncode!=0 and b'TENSEKAI_UNKNOWN_LOCKED_INI' in rejected.stderr,rejected.stderr
+print('TENSEKAI_PHP_ADMIN_POLICY_OK classic persistent native disabled functions locked ini_set and ini_restore unlocked settings authorization reload unknown directive rejection',flush=True)

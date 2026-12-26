@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as td:
             status,data=get(path)
             assert status==200 and data==b'x'*SIZE,(path,status,len(data))
             ready()
-        print('PHRUNNER_DIRECT_BUFFER_ADMISSION_OK PHP static slow reader full response disconnect recovery',flush=True)
+        print('TENSEKAI_DIRECT_BUFFER_ADMISSION_OK PHP static slow reader full response disconnect recovery',flush=True)
     finally:
         if p.poll() is None:p.send_signal(signal.SIGTERM)
         try:p.wait(timeout=35)

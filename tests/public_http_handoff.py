@@ -28,7 +28,7 @@ try:
             marker=base/(host+'.marker');marker.write_text(worker.name+'\n');marker.chmod(0o600)
             text+=f'[[sites]]\nhosts=["{host}"]\nruntime_id="php85"\nconfig={json.dumps(str(worker))}\nuid={uid}\ngid={uid}\n[sites.limits]\ncpu_millis=2000\nmemory_mib=1024\npids_max=128\n[sites.deploy]\nmarker={json.dumps(str(marker))}\ngeneration_memory_mib=512\ngeneration_pids_max=64\n'
         config=base/'master.toml';config.write_text(text);config.chmod(0o600)
-        for label,bad in [('no-opt-in',text.replace('public_http=true','public_http=false')),('conflict',text.replace('public_http=true','public_http=true\npublic_tls=true\ntls=true')),('wrong-tls',text.replace('public_http=true','public_http=true\ntls=true')),('reserved-env',text.replace('uid=23301','env={PHRUNNER_PUBLIC_HTTP_HANDOFF="1"}\nuid=23301'))]:
+        for label,bad in [('no-opt-in',text.replace('public_http=true','public_http=false')),('conflict',text.replace('public_http=true','public_http=true\npublic_tls=true\ntls=true')),('wrong-tls',text.replace('public_http=true','public_http=true\ntls=true')),('reserved-env',text.replace('uid=23301','env={TENSEKAI_PUBLIC_HTTP_HANDOFF="1"}\nuid=23301'))]:
             p=base/(label+'.toml');p.write_text(bad);p.chmod(0o600)
             r=subprocess.run([str(MASTER),'--config',str(p)],capture_output=True,timeout=15)
             assert r.returncode!=0,(label,r.stdout,r.stderr)
@@ -54,7 +54,7 @@ try:
         with logpath.open('wb') as log:
             p=subprocess.Popen([str(MASTER),'--config',str(config)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
             try:
-                wait(lambda:'PHRUNNER_HANDOFF_READY' in logpath.read_text())
+                wait(lambda:'TENSEKAI_HANDOFF_READY' in logpath.read_text())
                 a=get('a.test');b=get('b.test')
                 assert a['host']=='a.test' and b['host']=='b.test'
                 assert a['ip']==b['ip']==ADDRESS and a['https']=='off',(a,b)
@@ -79,7 +79,7 @@ try:
                 try:p.wait(timeout=25)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,logpath.read_text()
-    print('SAKER_PUBLIC_HTTP_HANDOFF_OK original peer and body, host veto, isolated generation swap and explicit opt-in',flush=True)
+    print('TENSEKAI_PUBLIC_HTTP_HANDOFF_OK original peer and body, host veto, isolated generation swap and explicit opt-in',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

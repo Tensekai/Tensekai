@@ -37,4 +37,4 @@ with tempfile.TemporaryDirectory(prefix='saker-response-policy-') as td:
         assert proc.returncode==0,log.read_text()
     for extra in ['[response.headers]\nContent-Length="1"','[response.headers]\nCache-Control="public"','[response.headers]\nX-Content-Type-Options="off"','[response.errors]\n"200"="404.html"']:
         cfg.write_text(orig+extra+'\n');assert subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10).returncode!=0,extra
-print('SAKER_RESPONSE_POLICY_OK',flush=True)
+print('TENSEKAI_RESPONSE_POLICY_OK',flush=True)

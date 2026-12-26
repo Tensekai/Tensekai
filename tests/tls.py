@@ -33,4 +33,4 @@ with tempfile.TemporaryDirectory() as td:
     (app/'private.pem').write_bytes((base/'key.pem').read_bytes())
     bad=base/'bad.toml';bad.write_text(cfg.read_text().replace('private_key="key.pem"','private_key="app/private.pem"'))
     assert subprocess.run([str(BIN),'--config',str(bad)],timeout=5,capture_output=True).returncode!=0
-    print('PHRUNNER_TLS_OK certificate verification HTTPS metadata graceful shutdown key outside app')
+    print('TENSEKAI_TLS_OK certificate verification HTTPS metadata graceful shutdown key outside app')

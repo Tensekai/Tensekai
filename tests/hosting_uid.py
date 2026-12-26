@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='phrunner-isolation-',dir='/var/lib') as
         try:
             for _ in range(400):
                 if p.poll() is not None:raise RuntimeError(logpath.read_text())
-                if 'PHRUNNER_HANDOFF_READY' in logpath.read_text():break
+                if 'TENSEKAI_HANDOFF_READY' in logpath.read_text():break
                 time.sleep(.05)
             else:raise RuntimeError('readiness timeout')
             for host,uid,gid in sites:
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix='phrunner-isolation-',dir='/var/lib') as
                 assert int(status['NoNewPrivs'])==1 and int(status['CapEff'],16)==0,status
             os.kill(pids[0],signal.SIGKILL)
             for _ in range(100):
-                if 'PHRUNNER_WORKER_EXIT' in logpath.read_text():break
+                if 'TENSEKAI_WORKER_EXIT' in logpath.read_text():break
                 time.sleep(.05)
             else:raise RuntimeError('worker death not detected')
             assert p.poll() is None and get('b.test')['pid']==pids[1]
@@ -74,4 +74,4 @@ with tempfile.TemporaryDirectory(prefix='phrunner-isolation-',dir='/var/lib') as
             except subprocess.TimeoutExpired:p.kill();p.wait()
         assert p.returncode==0,logpath.read_text()
         for pid in pids:assert not pathlib.Path(f'/proc/{pid}').exists(),pid
-    print('PHRUNNER_HOSTING_UID_OK private site files distinct UID/GID no groups no-new-privs zero effective caps config veto dead-worker containment',flush=True)
+    print('TENSEKAI_HOSTING_UID_OK private site files distinct UID/GID no groups no-new-privs zero effective caps config veto dead-worker containment',flush=True)

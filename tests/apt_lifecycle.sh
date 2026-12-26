@@ -50,4 +50,4 @@ test "$(cat /etc/saker/operator.conf)" = keep-config
 DEBIAN_FRONTEND=noninteractive apt-get purge -y sakerserver
 test "$(cat /etc/saker/operator.conf)" = keep-config
 test "$(cat /var/lib/saker/processes/operator.state)" = keep-state
-echo SAKER_SIGNED_APT_LIFECYCLE_OK
+echo TENSEKAI_SIGNED_APT_LIFECYCLE_OK

@@ -4,7 +4,7 @@ import http.client,json,os,pathlib,shutil,signal,socket,ssl,subprocess,tempfile,
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MASTER=ROOT/'target/master/release/phrunner-master'
 PORT=18147
-PUBLIC=os.environ.get('SAKER_TEST_PUBLIC_TLS')=='1'
+PUBLIC=os.environ.get('TENSEKAI_TEST_PUBLIC_TLS')=='1'
 LISTEN='0.0.0.0' if PUBLIC else '127.0.0.1'
 ADDRESS='127.0.0.1'
 if PUBLIC:
@@ -76,14 +76,14 @@ try:
         with logfile.open('wb') as log:
             p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
             try:
-                wait(lambda:'PHRUNNER_HANDOFF_READY' in logfile.read_text())
+                wait(lambda:'TENSEKAI_HANDOFF_READY' in logfile.read_text())
                 before=get('a.test');unchanged=get('b.test');prior=marker.read_bytes()
                 assert before[0]==ssl.PEM_cert_to_DER_cert(old.read_text())
                 assert before[1]['remote']==ADDRESS,(before,ADDRESS)
                 assert rotate(new,oldkey,'mismatch.toml').returncode!=0
                 assert rotate(other,otherkey,'wrong-host.toml').returncode!=0
                 assert marker.read_bytes()==prior and get('a.test')==before
-                r=rotate(new,newkey,'renewed.toml');assert r.returncode==0 and 'SAKER_TLS_ROTATION_REQUESTED' in r.stdout,(r.stdout,r.stderr)
+                r=rotate(new,newkey,'renewed.toml');assert r.returncode==0 and 'TENSEKAI_TLS_ROTATION_REQUESTED' in r.stdout,(r.stdout,r.stderr)
                 wait(lambda:state.read_text().strip()=='renewed.toml' and get('a.test')[0]==ssl.PEM_cert_to_DER_cert(new.read_text()))
                 active=get('a.test');assert active[1]['pid']!=before[1]['pid'] and active[1]['https']=='on'
                 assert get('b.test')==unchanged and p.poll() is None
@@ -100,13 +100,13 @@ try:
                 def reconcile(cert,key):
                     return subprocess.run([str(MASTER),'tls-reconcile',str(cfg),'a.test',str(cert),str(key),str(trust)],capture_output=True,text=True,timeout=30)
                 r=reconcile(live/'fullchain.pem',live/'privkey.pem')
-                assert r.returncode==0 and 'SAKER_TLS_ROTATION_REQUESTED' in r.stdout,(r.stdout,r.stderr)
+                assert r.returncode==0 and 'TENSEKAI_TLS_ROTATION_REQUESTED' in r.stdout,(r.stdout,r.stderr)
                 wait(lambda:state.read_bytes()==marker.read_bytes() and state.read_text().startswith('tls-renew-') and get('a.test')[0]==active[0])
                 renewed=get('a.test');published=marker.read_bytes()
                 # Repeated scheduled runs and Certbot no-op must not restart
                 # the satellite or write a new revision.
                 r=reconcile(live/'fullchain.pem',live/'privkey.pem')
-                assert r.returncode==0 and 'SAKER_TLS_RENEWAL_UNCHANGED' in r.stdout,(r.stdout,r.stderr)
+                assert r.returncode==0 and 'TENSEKAI_TLS_RENEWAL_UNCHANGED' in r.stdout,(r.stdout,r.stderr)
                 assert marker.read_bytes()==published and get('a.test')==renewed
                 r=reconcile(old,oldkey)
                 assert r.returncode!=0 and 'extend active expiration' in r.stderr,r.stderr
@@ -131,7 +131,7 @@ try:
                 try:p.wait(timeout=30)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,logfile.read_text()
-        print('SAKER_TLS_ROTATION_OK certificate/key/hostname checks isolated generation rotation and rollback',flush=True)
+        print('TENSEKAI_TLS_ROTATION_OK certificate/key/hostname checks isolated generation rotation and rollback',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

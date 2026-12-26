@@ -15,7 +15,7 @@ impl Endpoint{
         Ok(endpoint)
     }
     pub async fn serve(self,counters:Arc<Counters>,admission:Arc<Semaphore>,inflight:usize){
-        let listener=match self.listener.try_clone().and_then(UnixListener::from_std){Ok(l)=>l,Err(_)=>{eprintln!("SAKER_METRICS_DISABLED listener initialization failed");return}};
+        let listener=match self.listener.try_clone().and_then(UnixListener::from_std){Ok(l)=>l,Err(_)=>{eprintln!("TENSEKAI_METRICS_DISABLED listener initialization failed");return}};
         let slots=Arc::new(Semaphore::new(16));
         loop{
             let (mut stream,_)=match listener.accept().await{Ok(v)=>v,Err(_)=>{tokio::time::sleep(Duration::from_millis(100)).await;continue}};

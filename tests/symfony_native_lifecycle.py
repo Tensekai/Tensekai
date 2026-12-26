@@ -22,7 +22,7 @@ version=framework['version'].lstrip('v')
 assert version.startswith('8.2.'),version
 args.output.mkdir(parents=True,exist_ok=True)
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
-print('SAKER_SYMFONY_VERSION',version,flush=True)
+print('TENSEKAI_SYMFONY_VERSION',version,flush=True)
 with tempfile.TemporaryDirectory(prefix='saker-symfony-native-') as td:
     base=pathlib.Path(td);app=base/'app'
     for d in ['public','config','storage/logs','storage/framework/cache']:
@@ -59,7 +59,7 @@ final class FixtureUnresetState {
 final class FixtureDatabase {
     private ?\Doctrine\DBAL\Connection $connection=null;
     public function run(callable $fn): mixed {
-        $pg=getenv('SAKER_FIXTURE_DB_ENGINE')==='postgres';
+        $pg=getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres';
         $params=[
             'driver'=>$pg?'pdo_pgsql':'pdo_mysql','host'=>'127.0.0.1','port'=>$pg?15432:13306,
             'dbname'=>'phrunner_ci','user'=>'phrunner_ci','password'=>'phrunner-ci-test-only',
@@ -100,7 +100,7 @@ final class FixtureKernel extends Kernel {
         $container->services()->set('fixture.state',FixtureState::class)->public()
             ->tag('kernel.reset',['method'=>'reset']);
         $container->services()->set('fixture.unreset',FixtureUnresetState::class)->public();
-        if (getenv('SAKER_FIXTURE_DB')==='1') {
+        if (getenv('TENSEKAI_FIXTURE_DB')==='1') {
             $container->services()->set('fixture.database',FixtureDatabase::class)->public()
                 ->tag('kernel.reset',['method'=>'reset']);
         }
@@ -110,7 +110,7 @@ final class FixtureKernel extends Kernel {
         $routes->add('jit','/__jit')->controller([$this,'jit'])->methods(['GET']);
         $routes->add('sandbox_epoch','/__sandbox/epoch/{value}')->controller([$this,'epochProbe'])->methods(['GET','POST']);
         $routes->add('sandbox_probe','/__sandbox/{value}')->controller([$this,'sandboxProbe'])->methods(['GET']);
-        if (getenv('SAKER_FIXTURE_DB')==='1') {
+        if (getenv('TENSEKAI_FIXTURE_DB')==='1') {
             foreach (['connect','user','search','crud'] as $operation) {
                 $routes->add('db_'.$operation,'/db/'.$operation)->controller([$this,'database'])
                     ->defaults(['operation'=>$operation])->methods([$operation==='crud'?'POST':'GET']);
@@ -138,7 +138,7 @@ final class FixtureKernel extends Kernel {
                 case 'crud':
                     $db->beginTransaction();
                     try {
-                        if (getenv('SAKER_FIXTURE_DB_ENGINE')==='postgres') {
+                        if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
                             $id=$db->fetchOne('INSERT INTO phrunner_bench_writes (value) VALUES (?) RETURNING id',['created']);
                             if ($id===false) throw new \RuntimeException('Insert failed');
                         } else {
@@ -157,7 +157,7 @@ final class FixtureKernel extends Kernel {
                 case 'rollback':
                     $db->beginTransaction();
                     try {
-                        if (getenv('SAKER_FIXTURE_DB_ENGINE')==='postgres') {
+                        if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
                             $id=$db->fetchOne('INSERT INTO phrunner_bench_writes (value) VALUES (?) RETURNING id',['rollback']);
                             if ($id===false) throw new \RuntimeException('Insert failed');
                         } else {
@@ -168,7 +168,7 @@ final class FixtureKernel extends Kernel {
                     if ($db->isTransactionActive() || (int)$db->fetchOne('SELECT COUNT(*) FROM phrunner_bench_writes WHERE id=?',[$id])!==0) throw new \RuntimeException('Rollback failed');
                     return ['rollback'=>true];
                 case 'isolation':
-                    if (getenv('SAKER_FIXTURE_DB_ENGINE')==='postgres') {
+                    if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
                         $row=$db->fetchAssociative("SELECT current_setting('application_name') AS marker, current_database() AS db, CASE WHEN to_regclass('pg_temp.saker_pool_canary') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='saker_pool_probe') AND NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AND NOT EXISTS(SELECT 1 FROM pg_listening_channels()) THEN 1 ELSE 0 END AS clean");
                         if ($row===false || $row['marker']!=='' || $row['db']!=='phrunner_ci' || (int)$row['clean']!==1 || $db->isTransactionActive()) throw new \RuntimeException('Dirty PostgreSQL pooled session');
                         foreach (["SET application_name='synthetic'","CREATE TEMP TABLE saker_pool_canary(v int)","PREPARE saker_pool_probe AS SELECT 1","SELECT pg_advisory_lock(941338)","LISTEN saker_pool_channel"] as $sql) $db->executeStatement($sql);
@@ -232,7 +232,7 @@ final class FixtureKernel extends Kernel {
 ''')
     (app/'public/index.php').write_text(r'''<?php
 use Symfony\Component\HttpFoundation\Request;
-if (getenv('SAKER_COMPARE_SYMFONY_RUNTIME') === '1') {
+if (getenv('TENSEKAI_COMPARE_SYMFONY_RUNTIME') === '1') {
     // Standard Symfony Runtime entrypoint, not our diagnostic worker trampoline.
     // Composer's generated runtime autoloader re-includes this front controller.
     require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
@@ -240,7 +240,7 @@ if (getenv('SAKER_COMPARE_SYMFONY_RUNTIME') === '1') {
     return static fn()=>new FixtureKernel(bin2hex(random_bytes(8)));
 }
 require_once dirname(__DIR__).'/compat.php';
-if (getenv('SAKER_COMPARE_CALLBACK') === '1') {
+if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {
     require_once dirname(__DIR__).'/vendor/autoload.php';
     require_once dirname(__DIR__).'/Kernel.php';
     require_once dirname(__DIR__).'/saker-callback/Http.php';
@@ -248,13 +248,13 @@ if (getenv('SAKER_COMPARE_CALLBACK') === '1') {
     require_once dirname(__DIR__).'/saker-callback/SymfonySandbox.php';
     $id=bin2hex(random_bytes(8));
     if (\Saker\Callback\Symfony::serve(static fn()=>new FixtureKernel($id),
-        warm:getenv('SAKER_SYMFONY_LOCAL')!=='1', sandbox:getenv('SAKER_COMPARE_SANDBOX')==='1')) return;
+        warm:getenv('TENSEKAI_SYMFONY_LOCAL')!=='1', sandbox:getenv('TENSEKAI_COMPARE_SANDBOX')==='1')) return;
 }
 $warm=phrunner_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     require_once dirname(__DIR__).'/Kernel.php';
     $autoload=bin2hex(random_bytes(8));
-    if(getenv('SAKER_SYMFONY_LOCAL')==='1')return $autoload;
+    if(getenv('TENSEKAI_SYMFONY_LOCAL')==='1')return $autoload;
     $kernel=new FixtureKernel($autoload);
     $kernel->boot();
     return $kernel;
@@ -270,7 +270,7 @@ phrunner_on_request(static function() use($warm){
     if args.export_app:
         if args.official_only:
             entry=app/'public/index.php'; source=entry.read_text()
-            begin=source.index("if (getenv('SAKER_COMPARE_CALLBACK') === '1') {")
+            begin=source.index("if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {")
             end=source.index("\n$warm=phrunner_run_once",begin)
             entry.write_text(source[:begin]+source[end:])
             assert not (app/'saker-callback').exists()
@@ -283,8 +283,8 @@ phrunner_on_request(static function() use($warm){
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode!="classic").lower()}\n')
-        env=dict(os.environ,APP_ENV='prod',APP_DEBUG='0',SAKER_SYMFONY_LOCAL='0' if mode=='warm' else '1')
-        env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+        env=dict(os.environ,APP_ENV='prod',APP_DEBUG='0',TENSEKAI_SYMFONY_LOCAL='0' if mode=='warm' else '1')
+        env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
         with (args.output/(mode+'.log')).open('wb') as log:
             proc=subprocess.Popen([str(args.binary.resolve()),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             rows=[];failures=[];isolation=[]
@@ -325,11 +325,11 @@ phrunner_on_request(static function() use($warm){
             if proc.returncode!=0:failures.append(('server exit',proc.returncode))
             failures.extend(isolation)
             results[mode]={'passed':not failures,'failures':failures,'isolation_failures':isolation,'rows':rows}
-            print('SAKER_SYMFONY_PROBE',mode,json.dumps(results[mode]),flush=True)
+            print('TENSEKAI_SYMFONY_PROBE',mode,json.dumps(results[mode]),flush=True)
     (args.output/'results.json').write_text(json.dumps(results,indent=2))
     assert results['classic']['passed'],results['classic']['failures']
     assert not any(results[m]['isolation_failures'] for m in ('warm','local')),results
     if not any(results[m]['passed'] for m in ('warm','local')):
-        print('SAKER_SYMFONY_NATIVE_NOT_VALIDATED',flush=True)
+        print('TENSEKAI_SYMFONY_NATIVE_NOT_VALIDATED',flush=True)
         if not args.probe:raise SystemExit(1)
-    else:print('SAKER_SYMFONY_PROBE_PASS',','.join(m for m in ('warm','local') if results[m]['passed']),flush=True)
+    else:print('TENSEKAI_SYMFONY_PROBE_PASS',','.join(m for m in ('warm','local') if results[m]['passed']),flush=True)

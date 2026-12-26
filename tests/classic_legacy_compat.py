@@ -21,7 +21,7 @@ function legacy_response(string $entry):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         $token=file_get_contents('php://input');
         if(!preg_match('/^[a-z0-9]+$/D',$token)){http_response_code(400);return;}
-        if(file_put_contents(getenv('SAKER_LEGACY_EFFECTS'),$token."\n",FILE_APPEND|LOCK_EX)===false){
+        if(file_put_contents(getenv('TENSEKAI_LEGACY_EFFECTS'),$token."\n",FILE_APPEND|LOCK_EX)===false){
             http_response_code(500);return;
         }
     }
@@ -37,8 +37,8 @@ function legacy_response(string $entry):void {
     for mode in ('stock','saker'):
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         effects=base/(mode+'.effects')
-        env=dict(os.environ,SAKER_LEGACY_EFFECTS=str(effects))
-        env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+        env=dict(os.environ,TENSEKAI_LEGACY_EFFECTS=str(effects))
+        env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
         cfg=base/(mode+'.toml')
         # Deliberately omit php.persistent: default must be classic.
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=2\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\nentrypoints=["/index.php","/other.php"]\n')
@@ -70,10 +70,10 @@ function legacy_response(string $entry):void {
                     boots=list(pool.map(lambda args:request(*args),jobs))
                 assert len(set(boots+[first]))==len(boots)+1,(mode,boots)
                 assert sorted(effects.read_text().splitlines())==sorted(token for _,_,token in jobs if token is not None)
-                print('SAKER_LEGACY_COMPAT_OK',mode,flush=True)
+                print('TENSEKAI_LEGACY_COMPAT_OK',mode,flush=True)
             finally:
                 if p.poll() is None:p.send_signal(signal.SIGINT)
                 try:p.wait(timeout=20)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if mode=='saker':assert p.returncode==0,p.returncode
-print('SAKER_DEFAULT_CLASSIC_LEGACY_OK multiple entrypoints, no adapters, isolation, exact-once effects',flush=True)
+print('TENSEKAI_DEFAULT_CLASSIC_LEGACY_OK multiple entrypoints, no adapters, isolation, exact-once effects',flush=True)

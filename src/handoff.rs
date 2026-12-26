@@ -202,8 +202,8 @@ pub async fn dispatch_live_mode(listen:SocketAddr,routes:LiveRoutes,tls:bool,pub
 pub async fn dispatch_bound(listener:TcpListener,listen:SocketAddr,routes:LiveRoutes,tls:bool)->io::Result<()>{
     if routes.is_empty()||routes.len()>256||listener.local_addr()?!=listen{return Err(invalid("invalid bound dispatcher"))}
     let routes=Arc::new(routes);let slots=Arc::new(Semaphore::new(MAX_CLASSIFY));
-    let fast=!tls&&std::env::var("PHRUNNER_HANDOFF_FAST").as_deref()!=Ok("0");
-    println!("PHRUNNER_HANDOFF_READY {listen}");
+    let fast=!tls&&std::env::var("TENSEKAI_HANDOFF_FAST").as_deref()!=Ok("0");
+    println!("TENSEKAI_HANDOFF_READY {listen}");
     let mut term=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut intr=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop{
@@ -258,7 +258,7 @@ impl HandoffListener{
     }
     fn new_inner(sock:UnixDatagram,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,public_http:bool,acme:bool,pending:bool)->io::Result<Self>{
         let listener=Self{sock:AsyncFd::new(sock)?,local,secondary,public_tls:public_tls||public_http,private_pairs:false};
-        if std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"){
+        if std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1"){
             let ack:&[u8]=if pending{b"SAKER-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"SAKER-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"SAKER-HANDOFF/3 DUAL READY"}else if public_tls{b"SAKER-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"SAKER-HANDOFF/2 PUBLIC HTTP READY"}else{b"PHRUNNER-HANDOFF/1 READY"};
             let n=listener.sock.get_ref().send(ack)?;
             if n!=ack.len(){return Err(invalid("short worker readiness message"))}

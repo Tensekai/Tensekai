@@ -144,12 +144,12 @@ pub struct DbPools {
 }
 impl DbPools {
     pub fn from_env()->Result<Option<Self>,Box<dyn std::error::Error>>{
-        let mysql=match std::env::var("SAKER_EXPERIMENTAL_ISEKAI_MYSQL_URL"){
+        let mysql=match std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_MYSQL_URL"){
             Ok(url)=>Some(phrunner::mysql::ConnectionManager::new(&url,phrunner::mysql::PoolConfig{min:0,max:4,acquire_timeout:Duration::from_secs(2),idle_ttl:Duration::from_secs(30)})?),
             Err(std::env::VarError::NotPresent)=>None,Err(e)=>return Err(e.into())
         };
-        let pg=match std::env::var("SAKER_EXPERIMENTAL_ISEKAI_PG_ADDR"){
-            Ok(addr)=>Some(phrunner::postgres::Pool::new(addr.parse()?,&std::env::var("SAKER_EXPERIMENTAL_ISEKAI_PG_USER")?,&std::env::var("SAKER_EXPERIMENTAL_ISEKAI_PG_PASSWORD")?,&std::env::var("SAKER_EXPERIMENTAL_ISEKAI_PG_DATABASE")?,4,Duration::from_secs(2))?),
+        let pg=match std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_ADDR"){
+            Ok(addr)=>Some(phrunner::postgres::Pool::new(addr.parse()?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_USER")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_PASSWORD")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_DATABASE")?,4,Duration::from_secs(2))?),
             Err(std::env::VarError::NotPresent)=>None,Err(e)=>return Err(e.into())
         };
         if mysql.is_none()&&pg.is_none(){Ok(None)}else{Ok(Some(Self{mysql,pg}))}

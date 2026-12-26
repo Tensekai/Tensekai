@@ -42,7 +42,7 @@ try:
             try:
                 for _ in range(400):
                     if p.poll() is not None:raise RuntimeError(logfile.read_text())
-                    if 'PHRUNNER_HANDOFF_READY' in logfile.read_text():break
+                    if 'TENSEKAI_HANDOFF_READY' in logfile.read_text():break
                     time.sleep(.05)
                 else:raise RuntimeError('readiness timeout')
                 pids={}
@@ -84,7 +84,7 @@ try:
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,logfile.read_text()
             assert not list(parent.glob('saker-site-*')),list(parent.iterdir())
-        print('PHRUNNER_CGROUP_OK real kernel cpu memory swap pids limits membership descendant cleanup recovery and site independence',flush=True)
+        print('TENSEKAI_CGROUP_OK real kernel cpu memory swap pids limits membership descendant cleanup recovery and site independence',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

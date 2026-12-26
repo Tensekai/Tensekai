@@ -71,4 +71,4 @@ with tempfile.TemporaryDirectory(prefix='saker-access-') as td:
         cfg.write_text(original+setting+'\n')
         result=subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10)
         assert result.returncode!=0,setting
-print('SAKER_ACCESS_POLICY_OK',flush=True)
+print('TENSEKAI_ACCESS_POLICY_OK',flush=True)

@@ -71,7 +71,7 @@ saker_on_request(static function() use ($boot,$route) {
     ob_end_flush();
 }, native_http: true);
 ''')
-    env=dict(os.environ);env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     for mode,port in [('native',18097),('classic',18098)]:
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode=="native").lower()}\n')
@@ -154,5 +154,5 @@ saker_on_request(static function() use ($boot,$route) {
                 log.flush()
             assert p.returncode==0,p.returncode
         if mode=='native':
-            assert 'SAKER_NATIVE_OUTPUT_OWNER class=FixtureOutputOwner slot=0' in (OUT/(mode+'.log')).read_text()
-print('SAKER_NATIVE_HTTP_OK superglobals, SAPI, body, response, recycle and fallback',flush=True)
+            assert 'TENSEKAI_NATIVE_OUTPUT_OWNER class=FixtureOutputOwner slot=0' in (OUT/(mode+'.log')).read_text()
+print('TENSEKAI_NATIVE_HTTP_OK superglobals, SAPI, body, response, recycle and fallback',flush=True)

@@ -778,7 +778,7 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
     vars.push(("SERVER_PRIVATE_DELIVERY".into(), String::from(if app.private_delivery.as_ref().is_some_and(|p|p.allow_php) {"1"}else{"0"})));
     vars.push(("SERVER_GHOST_DOWNLOADS".into(), String::from(if app.private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled())&&effective_tls {"1"}else{"0"})));
     if effective_tls{vars.push(("HTTPS".into(),"on".into()));}
-    if app.logging.is_some(){if let Some(context)=req.extensions().get::<telemetry::Context>(){vars.push(("SAKER_REQUEST_ID".into(),context.id.to_string()));}}
+    if app.logging.is_some(){if let Some(context)=req.extensions().get::<telemetry::Context>(){vars.push(("TENSEKAI_REQUEST_ID".into(),context.id.to_string()));}}
     if forward_authorization&&!authorization.is_empty(){vars.push(("HTTP_AUTHORIZATION".into(),authorization.clone()));}
     // HeaderMap keys are unique; combine repeated field values in wire order.
     // Underscores would collide with CGI's dash-to-underscore conversion.
@@ -914,7 +914,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let ok=expected.iter().all(|(k,v)|unsafe{pr_ini_matches(k.as_ptr(),v.as_ptr())}==0);
         unsafe{pr_shutdown()};
         if !ok{return Err("PHP startup directive mismatch".into())}
-        println!("SAKER_INI_CHECK_OK");
+        println!("TENSEKAI_INI_CHECK_OK");
         return Ok(())
     }
     // Management-only mode: no listener, PHP workers, database pools or app code.
@@ -955,7 +955,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         unsafe{pr_shutdown()};
         if !ok{return Err("probe extension identity or ABI mismatch".into())}
         if !inventory_ok{return Err("managed INI inventory generation failed".into())}
-        if !inventory{println!("PHRUNNER_EXTENSION_PROBE_OK");}
+        if !inventory{println!("TENSEKAI_EXTENSION_PROBE_OK");}
         return Ok(())
     }
     if args.len()==2&&args[1]=="--php-version"{println!("{php_version}");return Ok(())}
@@ -999,13 +999,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             (scope,cli,offer)
         })
     }else{None};
-    let public_tls=match std::env::var_os("PHRUNNER_PUBLIC_TLS_HANDOFF"){
+    let public_tls=match std::env::var_os("TENSEKAI_PUBLIC_TLS_HANDOFF"){
         None=>false,
-        Some(flag) if flag=="1"&&handoff_sock.is_some()&&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
+        Some(flag) if flag=="1"&&handoff_sock.is_some()&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
         Some(_)=>return Err("public TLS requires managed handoff".into())
     };
-    std::env::remove_var("PHRUNNER_PUBLIC_TLS_HANDOFF");
-    let quic_relay=match std::env::var_os("PHRUNNER_QUIC_RELAY_FD"){
+    std::env::remove_var("TENSEKAI_PUBLIC_TLS_HANDOFF");
+    let quic_relay=match std::env::var_os("TENSEKAI_QUIC_RELAY_FD"){
         None=>None,
         Some(fd) if public_tls&&handoff_sock.is_some()=>{
             let fd=fd.to_str().ok_or("invalid QUIC relay fd")?.parse::<std::os::fd::RawFd>()?;
@@ -1015,20 +1015,20 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         },
         Some(_)=>return Err("QUIC relay requires managed public TLS handoff".into())
     };
-    std::env::remove_var("PHRUNNER_QUIC_RELAY_FD");
-    let public_http=match std::env::var_os("PHRUNNER_PUBLIC_HTTP_HANDOFF"){
+    std::env::remove_var("TENSEKAI_QUIC_RELAY_FD");
+    let public_http=match std::env::var_os("TENSEKAI_PUBLIC_HTTP_HANDOFF"){
         None=>false,
-        Some(flag) if flag=="1"&&handoff_sock.is_some()&&!public_tls&&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
+        Some(flag) if flag=="1"&&handoff_sock.is_some()&&!public_tls&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
         Some(_)=>return Err("public HTTP requires managed handoff".into())
     };
-    std::env::remove_var("PHRUNNER_PUBLIC_HTTP_HANDOFF");
-    let dual_http=match std::env::var_os("PHRUNNER_DUAL_HTTP_HANDOFF"){
+    std::env::remove_var("TENSEKAI_PUBLIC_HTTP_HANDOFF");
+    let dual_http=match std::env::var_os("TENSEKAI_DUAL_HTTP_HANDOFF"){
         None=>None,
         Some(value) if public_tls&&!public_http=>Some(value.to_str().ok_or("invalid dual HTTP endpoint")?.parse::<SocketAddr>()?),
         Some(_)=>return Err("dual HTTP requires managed public TLS handoff".into())
     };
-    std::env::remove_var("PHRUNNER_DUAL_HTTP_HANDOFF");
-    let dual_acme=match std::env::var_os("PHRUNNER_DUAL_ACME_WEBROOT"){
+    std::env::remove_var("TENSEKAI_DUAL_HTTP_HANDOFF");
+    let dual_acme=match std::env::var_os("TENSEKAI_DUAL_ACME_WEBROOT"){
         None=>None,
         Some(value) if dual_http.is_some()=>{
             let dir=acme_files::challenge_dir(&PathBuf::from(value))?;
@@ -1039,16 +1039,16 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         },
         Some(_)=>return Err("dual ACME requires managed dual transport".into())
     };
-    std::env::remove_var("PHRUNNER_DUAL_ACME_WEBROOT");
-    let pending_tls=match std::env::var_os("PHRUNNER_INITIAL_TLS_PENDING"){
+    std::env::remove_var("TENSEKAI_DUAL_ACME_WEBROOT");
+    let pending_tls=match std::env::var_os("TENSEKAI_INITIAL_TLS_PENDING"){
         None=>false,
         Some(flag) if flag=="1"&&dual_http.is_some()&&dual_acme.is_some()=>true,
         Some(_)=>return Err("initial TLS pending requires managed dual ACME transport".into())
     };
-    std::env::remove_var("PHRUNNER_INITIAL_TLS_PENDING");
-    if let Some(expected)=std::env::var_os("PHRUNNER_EXPECTED_PHP_VERSION"){
+    std::env::remove_var("TENSEKAI_INITIAL_TLS_PENDING");
+    if let Some(expected)=std::env::var_os("TENSEKAI_EXPECTED_PHP_VERSION"){
         if handoff_sock.is_none()||expected.to_str()!=Some(php_version){return Err("embedded PHP version does not match registered runtime".into())}
-        std::env::remove_var("PHRUNNER_EXPECTED_PHP_VERSION");
+        std::env::remove_var("TENSEKAI_EXPECTED_PHP_VERSION");
     }
     if matches!(args.get(1).map(String::as_str),Some("serve"|"check-sites")){
         if args.len()!=4 || args[2]!="--config"{return Err("usage: phrunner serve|check-sites --config PATH".into())}
@@ -1248,7 +1248,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if !decl.still_current(&root_fd){return Err("isolated app admission changed".into())}
                 if threads>4||ini.is_none()||http3.is_some()||private_delivery.is_some()||proxy.is_some()||
                     !extensions.is_empty()||!required_extensions.is_empty()||!locked_ini.is_empty()||deploy_socket.is_some()||
-                    persistent_bootstrap.is_some()||std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").is_some(){
+                    persistent_bootstrap.is_some()||std::env::var_os("TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").is_some(){
                     return Err("mixed Isekai requires qualified buffered child configuration".into())
                 }
                 let width=isekai.map_or(32,|v|v.count);
@@ -1272,9 +1272,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if specs.is_empty(){None}else{
             inline_persistent=false;persistent_auto=false;
             let child_env=restart_env.iter().filter(|(key,_)|key.to_str().is_some_and(|k|
-                !k.starts_with("PHRUNNER_PUBLIC_")&&!k.starts_with("PHRUNNER_HANDOFF_")&&!k.starts_with("PHRUNNER_SNAPSHOT_")&&
+                !k.starts_with("TENSEKAI_PUBLIC_")&&!k.starts_with("TENSEKAI_HANDOFF_")&&!k.starts_with("TENSEKAI_SNAPSHOT_")&&
                 !k.starts_with("TENSEKAI_MANAGED_")&&!k.starts_with("TENSEKAI_DEPLOY_")&&!k.starts_with("TENSEKAI_CI_")&&
-                !k.starts_with("TENSEI_")&&!k.starts_with("TENSEKAI_PROBE_")&&!k.starts_with("SAKER_EXPERIMENTAL_")&&
+                !k.starts_with("TENSEI_")&&!k.starts_with("TENSEKAI_PROBE_")&&!k.starts_with("TENSEKAI_EXPERIMENTAL_")&&
                 !k.starts_with("TENSEKAI_CORE_")&&!k.starts_with("TENSEKAI_HTTP_K128")&&k!="TENSEKAI_RUNTIME_MODE")).cloned().collect();
             Some(Arc::new(app_fleet::Fleet::start(specs,executable,child_env)?))
         }
@@ -1283,7 +1283,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let has_app_fleet=app_fleet.is_some();
     #[cfg(not(feature="probe-owner-integration"))]
     let has_app_fleet=false;
-    let legacy_persistent=std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").map(PathBuf::from);
+    let legacy_persistent=std::env::var_os("TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").map(PathBuf::from);
     if persistent_bootstrap.is_some() && legacy_persistent.is_some(){
         return Err("set either php.persistent_bootstrap or the legacy environment variable, not both".into())
     }
@@ -1308,7 +1308,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         // Official Madosho builds use Observer-owned generations; only legacy persistent bootstraps require a deploy marker.
         if snapshot_input.is_none()&&!std::fs::symlink_metadata(root.join(".phrunner-generation"))?.is_file(){return Err("invalid persistent generation marker".into())}
         let p=Persistent{bootstrap:c(path.to_str().ok_or("invalid bootstrap path")?),generation:Arc::new(AtomicU64::new(0)),auto:false};
-        println!("PHRUNNER_PERSISTENT_EXPERIMENTAL mode={}, recycle=10000",if inline_persistent{"index"}else{"legacy"});
+        println!("TENSEKAI_PERSISTENT_EXPERIMENTAL mode={}, recycle=10000",if inline_persistent{"index"}else{"legacy"});
         Some(Arc::new(p))
     }else if persistent_auto{
         for script in scripts.values(){
@@ -1318,8 +1318,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(Arc::new(Persistent{bootstrap:c(""),generation:Arc::new(AtomicU64::new(0)),auto:true}))
     }else{None};
     if deploy_socket.is_some()&&persistent.is_some(){return Err("standalone deploy control currently requires Classic".into())}
-    let manifest=std::env::var("PHRUNNER_MANAGED_EXTENSIONS").unwrap_or_default();
-    std::env::remove_var("PHRUNNER_MANAGED_EXTENSIONS");
+    let manifest=std::env::var("TENSEKAI_MANAGED_EXTENSIONS").unwrap_or_default();
+    std::env::remove_var("TENSEKAI_MANAGED_EXTENSIONS");
     if manifest.len()>100*1024{return Err("managed extension manifest too large".into())}
     let mut managed=Vec::new();let mut extra_ini=String::new();let mut selected=std::collections::HashSet::new();
     for line in manifest.lines(){
@@ -1339,7 +1339,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Public, pending TLS, QUIC, unacknowledged handoff are still excluded.
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
-        &&(handoff_sock.is_none()||(std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("PHRUNNER_SNAPSHOT_RESTART").as_deref()==Ok("1")));
+        &&(handoff_sock.is_none()||(std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("TENSEKAI_SNAPSHOT_RESTART").as_deref()==Ok("1")));
     let production_width=isekai.map_or(32,|v|v.count);
     let production_snapshot=snapshot_input.is_some();
     if app_ipc_sock.is_some()&&!production_snapshot{return Err("internal app admission no longer qualified".into())}
@@ -1352,7 +1352,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if production_snapshot&&std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
         k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
-        k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))){
+        k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))){
         return Err("Snapshot profile rejects experimental runtime overrides".into())
     }
     let probe_owner=production_snapshot||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
@@ -1367,12 +1367,12 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             &&matches!(std::env::var("TENSEI_RESET_MODE").as_deref(),Ok("tracked-verified"|"tracked"))
             &&std::env::var("TENSEI_TRACKED_EPOCH").as_deref()==Ok("128")
             &&!std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
-                k.starts_with("PHRUNNER_PROXY_")||k.starts_with("SAKER_MYSQL_HANDLE_")||
-                k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY"||k=="SAKER_MYSQL_OWNER_RESET_EXPERIMENT"||
-                (k.starts_with("PHRUNNER_NATIVE_")&&!matches!(k,
-                    "PHRUNNER_NATIVE_PHYSICAL"|"PHRUNNER_NATIVE_BATCH_RESET"|
-                    "PHRUNNER_NATIVE_MYSQL_SYNC_RESET"|"PHRUNNER_NATIVE_MYSQL_POLL_READ"))||
-                k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||
+                k.starts_with("TENSEKAI_PROXY_")||k.starts_with("TENSEKAI_MYSQL_HANDLE_")||
+                k=="TENSEKAI_EXPERIMENTAL_MYSQL_PROXY"||k=="TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT"||
+                (k.starts_with("TENSEKAI_NATIVE_")&&!matches!(k,
+                    "TENSEKAI_NATIVE_PHYSICAL"|"TENSEKAI_NATIVE_BATCH_RESET"|
+                    "TENSEKAI_NATIVE_MYSQL_SYNC_RESET"|"TENSEKAI_NATIVE_MYSQL_POLL_READ"))||
+                k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||
                 k.starts_with("TENSEKAI_HTTP_K128")||k.starts_with("TENSEI_CI_")||
                 k.starts_with("TENSEI_FIXTURE_")||k=="TENSEI_REQUIRE_VERIFIED_FIXTURE"||
                 k=="TENSEI_Z2_PRIME"||k=="TENSEI_DIAG_COST"))=>true,
@@ -1382,7 +1382,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("restore verification tuning requires the original owner CI benchmark".into())
     }
     let probe_mysql_scheduler=(production_snapshot||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some())
-        &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
+        &&std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()==Ok("1");
     let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
         None=>false,
         Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1420,8 +1420,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         }
     }
     if let Some(width)=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS"){
-        let pg_count=std::env::var_os("PHRUNNER_PG_POOL_COUNT");
-        let mysql_count=std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT");
+        let pg_count=std::env::var_os("TENSEKAI_PG_POOL_COUNT");
+        let mysql_count=std::env::var_os("TENSEKAI_MYSQL_POOL_COUNT");
         let pg=pg_count.as_ref().is_some_and(|v|v=="1");
         let mysql=mysql_count.as_ref().is_some_and(|v|v=="1");
         let local32=width=="32"&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1445,12 +1445,12 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     std::env::remove_var("TENSEKAI_CI_HTTP_ADMISSION_HEADROOM");
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
-    let require_k128_deploy=match std::env::var_os("PHRUNNER_REQUIRE_K128_DEPLOY"){
+    let require_k128_deploy=match std::env::var_os("TENSEKAI_REQUIRE_K128_DEPLOY"){
         None=>false,
-        Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
+        Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
         Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
     };
-    std::env::remove_var("PHRUNNER_REQUIRE_K128_DEPLOY");
+    std::env::remove_var("TENSEKAI_REQUIRE_K128_DEPLOY");
     if require_k128_deploy&&!(production_snapshot&&production_width==32||core_default&&isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
         return Err("K128 deployment requires the official core and all 32 contexts prewarmed per owner".into())
     }
@@ -1479,28 +1479,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             ||isekai.is_some_and(|v|v.count!=32)||inflight!=threads*32{
             return Err("isekai-v1 requires native persistent PHP, the patched Fixed32 build and 32 contexts per owner".into())
         }
-        if std::env::var("SAKER_ISEKAI_SYNC_ONLY").as_deref()==Ok("1"){
+        if std::env::var("TENSEKAI_ISEKAI_SYNC_ONLY").as_deref()==Ok("1"){
             return Err("isekai-v1 requires cooperative dispatch".into())
         }
         let mut required=vec![
-            ("SAKER_EXPERIMENTAL_FIXED32","1"),
-            ("SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR","1"),
+            ("TENSEKAI_EXPERIMENTAL_FIXED32","1"),
+            ("TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR","1"),
         ];
         // Only configured administrator profiles are admitted; no guessed
         // database address, credentials, pool size or transport fallback.
-        if std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
+        if std::env::var_os("TENSEKAI_MYSQL_POOL_COUNT").is_some(){
             required.extend([
-                ("SAKER_EXPERIMENTAL_FIXED32_MYSQL_POOL","1"),
-                ("PHRUNNER_NATIVE_PHYSICAL","1"),
-                ("PHRUNNER_NATIVE_BATCH_RESET","1"),
-                ("PHRUNNER_NATIVE_MYSQL_SYNC_RESET","1"),
-                ("PHRUNNER_NATIVE_MYSQL_POLL_READ","1"),
-                ("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT","1"),
+                ("TENSEKAI_EXPERIMENTAL_FIXED32_MYSQL_POOL","1"),
+                ("TENSEKAI_NATIVE_PHYSICAL","1"),
+                ("TENSEKAI_NATIVE_BATCH_RESET","1"),
+                ("TENSEKAI_NATIVE_MYSQL_SYNC_RESET","1"),
+                ("TENSEKAI_NATIVE_MYSQL_POLL_READ","1"),
+                ("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1"),
             ]);
         }
-        if std::env::var_os("PHRUNNER_PG_POOL_COUNT").is_some()
-            ||std::env::var_os("PHRUNNER_PG_POOL_DSN").is_some(){
-            required.push(("SAKER_EXPERIMENTAL_FIXED32_PG_POOL","1"));
+        if std::env::var_os("TENSEKAI_PG_POOL_COUNT").is_some()
+            ||std::env::var_os("TENSEKAI_PG_POOL_DSN").is_some(){
+            required.push(("TENSEKAI_EXPERIMENTAL_FIXED32_PG_POOL","1"));
         }
         // Reject contradictory overrides instead of silently benchmarking
         // a different profile. Workers and pool initialization are later.
@@ -1511,58 +1511,58 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::set_var(key,value);
         }
         println!("TENSEKAI_CORE_PROFILE isekai-v1 fixed32=true contexts_per_owner=32 mysql_fiber_wait={} thinlto=build-profile pgo=unverified k128={}",
-            std::env::var("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT").as_deref()==Ok("1"),
+            std::env::var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT").as_deref()==Ok("1"),
             if http_k128{"on"}else{"off"});
     }
-    let experimental_fixed32=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32"){
+    let experimental_fixed32=match std::env::var_os("TENSEKAI_EXPERIMENTAL_FIXED32"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 opt-in".into())
     };
     if isekai.is_some()&&!experimental_fixed32&&!production_snapshot{
-        return Err("php.isekai currently requires SAKER_EXPERIMENTAL_FIXED32=1 in the experimental build".into())
+        return Err("php.isekai currently requires TENSEKAI_EXPERIMENTAL_FIXED32=1 in the experimental build".into())
     }
     let isekai_count=isekai.map_or(32,|v|v.count);
-    let fixed32_accelerator=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR"){
+    let fixed32_accelerator=match std::env::var_os("TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 accelerator opt-in".into())
     };
     if fixed32_accelerator&&(!experimental_fixed32||!inline_persistent){
         return Err("Fixed32 accelerator gate requires experimental Fixed32 native Warm and immutable application code".into())
     }
-    let fixed32_pg=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32_PG_POOL"){
+    let fixed32_pg=match std::env::var_os("TENSEKAI_EXPERIMENTAL_FIXED32_PG_POOL"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 PostgreSQL opt-in".into())
     };
-    let fixed32_pg_indexed= fixed32_pg && std::env::var_os("PHRUNNER_PG_POOL_COUNT").is_some();
+    let fixed32_pg_indexed= fixed32_pg && std::env::var_os("TENSEKAI_PG_POOL_COUNT").is_some();
     if fixed32_pg&&(!experimental_fixed32||!inline_persistent||
         if fixed32_pg_indexed {
-            std::env::var("PHRUNNER_PG_POOL_COUNT").as_deref()!=Ok("1")
-                ||std::env::var("PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
-                ||std::env::var_os("PHRUNNER_PG_POOL_DSN").is_some()
-                ||std::env::var_os("PHRUNNER_PG_POOL_SIZE").is_some()
+            std::env::var("TENSEKAI_PG_POOL_COUNT").as_deref()!=Ok("1")
+                ||std::env::var("TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
+                ||std::env::var_os("TENSEKAI_PG_POOL_DSN").is_some()
+                ||std::env::var_os("TENSEKAI_PG_POOL_SIZE").is_some()
         } else {
-            std::env::var_os("PHRUNNER_PG_POOL_DSN").is_none()
-                ||std::env::var_os("PHRUNNER_PG_POOL_SIZE").is_none()
-                ||std::env::var("PHRUNNER_NATIVE_PG_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
+            std::env::var_os("TENSEKAI_PG_POOL_DSN").is_none()
+                ||std::env::var_os("TENSEKAI_PG_POOL_SIZE").is_none()
+                ||std::env::var("TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
         }){
         return Err("Fixed32 PostgreSQL gate requires native Warm, one explicit libpq pool profile and disabled keepalive".into())
     }
-    let fixed32_mysql=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32_MYSQL_POOL"){
+    let fixed32_mysql=match std::env::var_os("TENSEKAI_EXPERIMENTAL_FIXED32_MYSQL_POOL"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 MySQL opt-in".into())
     };
     if fixed32_mysql&&(!experimental_fixed32||!inline_persistent||(fixed32_pg&&!fixed32_pg_indexed)
-        ||std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()!=Ok("1")
-        ||std::env::var("PHRUNNER_MYSQL_POOL_1_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
-        ||std::env::var_os("PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none()
-        ||std::env::var("PHRUNNER_NATIVE_PHYSICAL").as_deref()!=Ok("1")
-        ||std::env::var("PHRUNNER_NATIVE_BATCH_RESET").as_deref()!=Ok("1")
-        ||std::env::var("PHRUNNER_NATIVE_MYSQL_SYNC_RESET").as_deref()!=Ok("1")
-        ||std::env::var("PHRUNNER_NATIVE_MYSQL_POLL_READ").as_deref()!=Ok("1")
-        ||std::env::var_os("PHRUNNER_NATIVE_LEGACY_HANDSHAKE").is_some()){
+        ||std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()!=Ok("1")
+        ||std::env::var("TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS").as_deref()!=Ok("0")
+        ||std::env::var_os("TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none()
+        ||std::env::var("TENSEKAI_NATIVE_PHYSICAL").as_deref()!=Ok("1")
+        ||std::env::var("TENSEKAI_NATIVE_BATCH_RESET").as_deref()!=Ok("1")
+        ||std::env::var("TENSEKAI_NATIVE_MYSQL_SYNC_RESET").as_deref()!=Ok("1")
+        ||std::env::var("TENSEKAI_NATIVE_MYSQL_POLL_READ").as_deref()!=Ok("1")
+        ||std::env::var_os("TENSEKAI_NATIVE_LEGACY_HANDSHAKE").is_some()){
         return Err("Fixed32 MySQL gate requires native Warm, one pinned-key physical MySQL profile, synchronous reset/read, keepalive disabled and no legacy PostgreSQL profile".into())
     }
     // Cooperative native waits are admitted only with the qualified physical pool.
-    if let Some(value)=std::env::var_os("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT"){
+    if let Some(value)=std::env::var_os("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT"){
         if value!="0" && value!="1"{return Err("invalid MySQL Fiber wait setting".into())}
         if !fixed32_mysql{return Err("MySQL Fiber wait requires Fixed32 physical MySQL pool".into())}
-        if value=="1"&&std::env::var("SAKER_ISEKAI_SYNC_ONLY").as_deref()==Ok("1"){
+        if value=="1"&&std::env::var("TENSEKAI_ISEKAI_SYNC_ONLY").as_deref()==Ok("1"){
             return Err("MySQL Fiber wait is incompatible with synchronous-only dispatch".into())
         }
     }
@@ -1570,8 +1570,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if deploy_socket.is_some(){return Err("standalone deploy control currently requires Classic".into())}
         if !cfg!(feature="experimental-fixed32"){return Err("Fixed32 requires an explicitly patched experimental build".into())}
         if !php_enabled||!(1..=4).contains(&threads)||inflight!=threads*isekai_count||!local.ip().is_loopback()||((handoff_sock.is_some()||tls.is_some())&&!(core_default&&core_transport))||(persistent.is_some()&&!inline_persistent)||!managed.is_empty()||proxy.is_some()||private_delivery.is_some()
-            ||std::env::var_os("SAKER_EXPERIMENTAL_ISEKAI_IO").is_some()||std::env::var_os("PHRUNNER_SAPI_PROFILE").is_some()
-            ||std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|k.starts_with("SAKER_MYSQL_HANDLE_")||(k.starts_with("PHRUNNER_NATIVE_MYSQL")&&!(fixed32_mysql&&matches!(k,"PHRUNNER_NATIVE_MYSQL_SYNC_RESET"|"PHRUNNER_NATIVE_MYSQL_POLL_READ"|"PHRUNNER_NATIVE_MYSQL_FIBER_WAIT")))||(k.starts_with("PHRUNNER_PG_POOL")&&!(fixed32_pg&&(fixed32_pg_indexed||matches!(k,"PHRUNNER_PG_POOL_DSN"|"PHRUNNER_PG_POOL_SIZE"))))||(k.starts_with("PHRUNNER_MYSQL_POOL")&&!fixed32_mysql)||(k.starts_with("PHRUNNER_DB_POOL")&&!((fixed32_mysql||fixed32_pg_indexed)&&k=="PHRUNNER_DB_POOL_MAX_TOTAL"))||k=="PHRUNNER_EXPERIMENTAL_MYSQL_PROXY")) {
+            ||std::env::var_os("TENSEKAI_EXPERIMENTAL_ISEKAI_IO").is_some()||std::env::var_os("TENSEKAI_SAPI_PROFILE").is_some()
+            ||std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|k.starts_with("TENSEKAI_MYSQL_HANDLE_")||(k.starts_with("TENSEKAI_NATIVE_MYSQL")&&!(fixed32_mysql&&matches!(k,"TENSEKAI_NATIVE_MYSQL_SYNC_RESET"|"TENSEKAI_NATIVE_MYSQL_POLL_READ"|"TENSEKAI_NATIVE_MYSQL_FIBER_WAIT")))||(k.starts_with("TENSEKAI_PG_POOL")&&!(fixed32_pg&&(fixed32_pg_indexed||matches!(k,"TENSEKAI_PG_POOL_DSN"|"TENSEKAI_PG_POOL_SIZE"))))||(k.starts_with("TENSEKAI_MYSQL_POOL")&&!fixed32_mysql)||(k.starts_with("TENSEKAI_DB_POOL")&&!((fixed32_mysql||fixed32_pg_indexed)&&k=="TENSEKAI_DB_POOL_MAX_TOTAL"))||k=="TENSEKAI_EXPERIMENTAL_MYSQL_PROXY")) {
             return Err("Fixed32 gate requires trusted loopback PHP, 1..4 owner threads, in-flight limit equal to Isekai count per owner, no auto/legacy persistent mode, managed extensions, proxy, private delivery, unapproved native DB or legacy I/O".into())
         }
     }
@@ -1579,27 +1579,27 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         // The synchronous original owner must never wait for a lease held by
         // another world on the same owner. This is not yet the Fiber scheduler.
         for driver in ["MYSQL","PG"] {
-            let count=format!("PHRUNNER_{driver}_POOL_COUNT");
+            let count=format!("TENSEKAI_{driver}_POOL_COUNT");
             if std::env::var_os(&count).is_some() {
                 if std::env::var(&count).as_deref()!=Ok("1")||
-                    std::env::var(format!("PHRUNNER_{driver}_POOL_1_KEEPALIVE_SECONDS")).as_deref()!=Ok("0"){
+                    std::env::var(format!("TENSEKAI_{driver}_POOL_1_KEEPALIVE_SECONDS")).as_deref()!=Ok("0"){
                     return Err("probe DB qualification requires one indexed pool with keepalive disabled".into())
                 }
             }
         }
-        if std::env::var_os("PHRUNNER_PG_POOL_DSN").is_some()||std::env::var_os("PHRUNNER_PG_POOL_SIZE").is_some(){
+        if std::env::var_os("TENSEKAI_PG_POOL_DSN").is_some()||std::env::var_os("TENSEKAI_PG_POOL_SIZE").is_some(){
             return Err("legacy PG profile not admitted by probe qualification".into())
         }
-        if std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some(){
-            if std::env::var_os("PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none(){
+        if std::env::var_os("TENSEKAI_MYSQL_POOL_COUNT").is_some(){
+            if std::env::var_os("TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY").is_none(){
                 return Err("probe MySQL requires a pinned RSA key".into())
             }
-            for key in ["PHRUNNER_NATIVE_PHYSICAL","PHRUNNER_NATIVE_BATCH_RESET","PHRUNNER_NATIVE_MYSQL_SYNC_RESET","PHRUNNER_NATIVE_MYSQL_POLL_READ"]{
+            for key in ["TENSEKAI_NATIVE_PHYSICAL","TENSEKAI_NATIVE_BATCH_RESET","TENSEKAI_NATIVE_MYSQL_SYNC_RESET","TENSEKAI_NATIVE_MYSQL_POLL_READ"]{
                 if std::env::var_os(key).is_some_and(|v|v!="1"){return Err(format!("probe MySQL conflicting setting: {key}").into())}
                 std::env::set_var(key,"1");
             }
-            std::env::set_var("SAKER_MYSQL_OWNER_RESET_EXPERIMENT","1");
-            if probe_mysql_scheduler{std::env::set_var("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT","1");}
+            std::env::set_var("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT","1");
+            if probe_mysql_scheduler{std::env::set_var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1");}
         }
         if production_snapshot{
             libpq_pool::enable_product_snapshot_fifo();
@@ -1618,8 +1618,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Opt-in managed policy readback, once per generation, before readiness.
     // The master has already validated the protected INI path. Read only a
     // bounded flat file, require every locked name to have an explicit value.
-    let verify_locked=std::env::var_os("PHRUNNER_VERIFY_LOCKED_INI");
-    std::env::remove_var("PHRUNNER_VERIFY_LOCKED_INI");
+    let verify_locked=std::env::var_os("TENSEKAI_VERIFY_LOCKED_INI");
+    std::env::remove_var("TENSEKAI_VERIFY_LOCKED_INI");
     let expected_locks=if let Some(flag)=verify_locked{
         if flag!="1"||handoff_sock.is_none(){return Err("locked INI readback requires managed startup".into())}
         if locked_ini.is_empty(){Vec::new()}else{
@@ -1782,10 +1782,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     #[cfg(feature="probe-owner-integration")]
     let probe_wake=if probe_owner&&(production_snapshot||std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor")){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
     let admission=Arc::new(Semaphore::new(http_admission_limit));
-    let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let profile=std::env::var("TENSEKAI_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("TENSEKAI_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
     // Immutable startup opt-in; disabled by default, no scheduler change for normal requests.
-    let experimental_io=std::env::var("SAKER_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");
+    let experimental_io=std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");
     let experimental_db=if experimental_io{let _entered=rt.enter();isekai_io::DbPools::from_env()?}else{None};
     #[cfg(feature="probe-owner-integration")]
     let declared_streams=Arc::new(snapshot_input.as_ref().map_or_else(Vec::new,|(_,decl)|decl.streaming_routes.clone()));
@@ -1930,7 +1930,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 let dir=dual_acme.ok_or_else(||std::io::Error::new(std::io::ErrorKind::InvalidInput,"missing initial ACME webroot"))?;
                 let inner=handoff::HandoffListener::new_pending_tls(sock,local,http)?;
                 let listener=handoff_tls::DualHandoffListener::pending(connection_limit::LimitedListener::new(inner,connections.clone()),http);
-                println!("SAKER_INITIAL_TLS_PENDING {local} {http}");
+                println!("TENSEKAI_INITIAL_TLS_PENDING_LOG {local} {http}");
                 return serve_worker!(listener,Router::new().fallback(handle_dual_acme).layer(axum::Extension(dir)).with_state(app),handoff_tls::DualPeer,|p|p)
             }
             if let Some((certificate,key))=tls{
@@ -1946,18 +1946,18 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if let Some(http)=dual_http{
                     let inner=handoff::HandoffListener::new_dual(sock,local,http,dual_acme.is_some())?;
                     let listener=handoff_tls::DualHandoffListener::new(connection_limit::LimitedListener::new(inner,connections.clone()),Arc::new(config),handoff_hosts,http);
-                    println!("SAKER_DUAL_HANDOFF_WORKER_READY {local} {http}");
+                    println!("TENSEKAI_DUAL_HANDOFF_WORKER_READY {local} {http}");
                     let router=if let Some(dir)=dual_acme{Router::new().fallback(handle_dual_acme).layer(axum::Extension(dir))}else{Router::new().fallback(handle_dual)};
                     return serve_worker!(listener,http3_ingress::tcp_router(router.with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))),handoff_tls::DualPeer,|p|p)
                 }
                 let inner=handoff::HandoffListener::new_mode(sock,local,public_tls)?;
                 let listener=handoff_tls::TlsHandoffListener::new(connection_limit::LimitedListener::new(inner,connections.clone()),Arc::new(config),handoff_hosts);
-                println!("PHRUNNER_HANDOFF_TLS_WORKER_READY {local}");
+                println!("TENSEKAI_HANDOFF_TLS_WORKER_READY {local}");
                 return serve_worker!(listener,http3_ingress::tcp_router(Router::new().fallback(handle_handoff).with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))),handoff::HandoffPeer,handoff::HandoffPeer)
             }
             let listener=handoff::HandoffListener::new_public_mode(sock,local,false,public_http)?;
             let listener=connection_limit::LimitedListener::new(listener,connections.clone());
-            println!("PHRUNNER_HANDOFF_WORKER_READY {local}");
+            println!("TENSEKAI_HANDOFF_WORKER_READY {local}");
             return serve_worker!(listener,Router::new().fallback(handle_handoff).with_state(app),handoff::HandoffPeer,handoff::HandoffPeer)
         }
         if let Some((certificate,key))=tls{

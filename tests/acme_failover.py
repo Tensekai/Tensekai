@@ -56,11 +56,11 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     hold=native/'production-ca-retry.json'
     hold.write_text(json.dumps(dict(until=int(time.time())+172800)));hold.chmod(0o600)
     deferred=run('--prepare')
-    assert deferred.returncode==0 and 'SAKER_TLS_STANDBY_CA_DEFERRED' in deferred.stderr,(deferred.stdout,deferred.stderr)
+    assert deferred.returncode==0 and 'TENSEKAI_TLS_STANDBY_CA_DEFERRED' in deferred.stderr,(deferred.stdout,deferred.stderr)
     def batch(command,*args):
         return subprocess.run([str(MASTER),command,str(config),*args],capture_output=True,text=True,timeout=45)
     hourly=batch('tls-renew-all')
-    assert hourly.returncode==0 and 'SAKER_TLS_FAILOVER_SITE host=a.test mode=--prepare' in hourly.stdout and 'SAKER_TLS_STANDBY_CA_DEFERRED' in hourly.stderr,(hourly.stdout,hourly.stderr)
+    assert hourly.returncode==0 and 'TENSEKAI_TLS_FAILOVER_SITE host=a.test mode=--prepare' in hourly.stdout and 'TENSEKAI_TLS_STANDBY_CA_DEFERRED' in hourly.stderr,(hourly.stdout,hourly.stderr)
     assert marker.read_text().strip()==rev.name
     offline=batch('tls-failover-all','--status')
     assert offline.returncode==0 and 'action=keep-primary' in offline.stdout and 'apply=false' in offline.stdout,(offline.stdout,offline.stderr)
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     ptr=native/'standby.json';record=dict(directory=issued.name,cert_sha256=digest(c),key_sha256=digest(k))
     ptr.write_text(json.dumps(record));ptr.chmod(0o600)
     bad=run('--prepare')
-    assert bad.returncode!=0 and 'SAKER_TLS_STANDBY_READY' not in bad.stdout,(bad.stdout,bad.stderr)
+    assert bad.returncode!=0 and 'TENSEKAI_TLS_STANDBY_READY' not in bad.stdout,(bad.stdout,bad.stderr)
     bad=run('--apply')
     assert bad.returncode!=0 and marker.read_text().strip()==rev.name,(bad.stdout,bad.stderr)
     # Simulate a previously committed standby still serving after a newer
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     ptr.write_text(json.dumps(dict(directory=expired.name,cert_sha256=digest(ec),key_sha256=digest(ek))))
     write(sc=None,sk=None,margin=75)
     renew=run('--prepare')
-    assert renew.returncode==0 and 'SAKER_TLS_STANDBY_RENEW_POLICY' in renew.stdout and 'SAKER_TLS_STANDBY_CA_DEFERRED' in renew.stderr,(renew.stdout,renew.stderr)
+    assert renew.returncode==0 and 'TENSEKAI_TLS_STANDBY_RENEW_POLICY' in renew.stdout and 'TENSEKAI_TLS_STANDBY_CA_DEFERRED' in renew.stderr,(renew.stdout,renew.stderr)
     assert 'level=expired' in renew.stderr and not (native/'renewal-attempt.json').exists()
     assert marker.read_text().strip()==rev.name
     ptr.write_text(json.dumps(record))
@@ -136,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     write()
     # Pre-provisioned standby is never sent to the native preparation path.
     hourly=batch('tls-renew-all')
-    assert hourly.returncode==0 and 'SAKER_TLS_FAILOVER_SUMMARY enrolled=0' in hourly.stdout,(hourly.stdout,hourly.stderr)
+    assert hourly.returncode==0 and 'TENSEKAI_TLS_FAILOVER_SUMMARY enrolled=0' in hourly.stdout,(hourly.stdout,hourly.stderr)
     assert marker.read_text().strip()==rev.name
     # Two distinct opted-in sites: first has a broken marker, second still
     # gets its valid local fallback published. No CA is contacted.
@@ -148,8 +148,8 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     broken=original_config[original_config.index('[[sites]]'):].replace('hosts=["a.test"]','hosts=["0.test"]').replace(q(webroot),q(other_web)).replace(q(marker),q(other_marker))
     config.write_text(original_config+broken)
     switched=batch('tls-failover-all')
-    assert switched.returncode!=0 and 'SAKER_TLS_FAILOVER_SITE_FAILED host=0.test' in switched.stderr and 'SAKER_TLS_FAILOVER_PUBLICATION_REQUESTED host=a.test' in switched.stdout,(switched.stdout,switched.stderr)
-    assert 'SAKER_TLS_FAILOVER_SUMMARY enrolled=2 failed=1' in switched.stdout
+    assert switched.returncode!=0 and 'TENSEKAI_TLS_FAILOVER_SITE_FAILED host=0.test' in switched.stderr and 'TENSEKAI_TLS_FAILOVER_PUBLICATION_REQUESTED host=a.test' in switched.stdout,(switched.stdout,switched.stderr)
+    assert 'TENSEKAI_TLS_FAILOVER_SUMMARY enrolled=2 failed=1' in switched.stdout
     assert other_marker.read_text()=='missing.toml\n'
     config.write_text(original_config)
     new=marker.read_text().strip()
@@ -174,4 +174,4 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     # Normal native issuance must not replace the manually configured primary.
     ordinary=subprocess.run([str(MASTER),'tls-issue',str(config),'a.test','admin@example.com','--plan'],capture_output=True,text=True,timeout=10)
     assert ordinary.returncode!=0 and 'manual-primary' in ordinary.stderr,(ordinary.stdout,ordinary.stderr)
-print('SAKER_TLS_FAILOVER_OK offline selection, protected publication, restore, invalid standby rejection')
+print('TENSEKAI_TLS_FAILOVER_OK offline selection, protected publication, restore, invalid standby rejection')

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Contracts\Http\Kernel;
-if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('SAKER_FIXTURE_DB') === '1') throw new RuntimeException('CI fixture only');
+if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('TENSEKAI_FIXTURE_DB') === '1') throw new RuntimeException('CI fixture only');
 $root=getenv('TENSEI_APP');
 require $root.'/vendor/autoload.php';
 $app=require $root.'/bootstrap/app.php';

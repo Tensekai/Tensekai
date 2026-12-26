@@ -93,4 +93,4 @@ with tempfile.TemporaryDirectory(prefix='saker-proxy-') as td:
         denied=subprocess.run([str(BIN),'--check-config',str(cfg)],capture_output=True,timeout=10)
         assert denied.returncode!=0,(denied.stdout,denied.stderr)
     for server in (upstream,tlsup):server.shutdown();server.server_close()
-print('SAKER_REVERSE_PROXY_OK',flush=True)
+print('TENSEKAI_REVERSE_PROXY_OK',flush=True)

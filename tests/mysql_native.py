@@ -5,7 +5,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results'/'mysql'/'native'
 OUT.mkdir(parents=True,exist_ok=True)
 def run(threads,fn,stop_signal):
-    env=dict(os.environ,PHRUNNER_PROXY_MAX=str(threads),PHRUNNER_NATIVE_MYSQL='1')
+    env=dict(os.environ,TENSEKAI_PROXY_MAX=str(threads),TENSEKAI_NATIVE_MYSQL='1')
     path=OUT/f'compat-{threads}.log'
     with path.open('wb') as log:
         proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(ROOT/'applications/native-mysql-test'),'18084',str(threads),'128'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
@@ -46,10 +46,10 @@ def run(threads,fn,stop_signal):
     assert auth and int(auth[1])==int(m[2]), 'native handshake bypass not exercised for every reused session'
     acquire=re.search(r'MYSQL_NATIVE_ACQUISITION ready=(\d+) slow=(\d+) batch_resets=(\d+)',path.read_text())
     assert acquire and int(acquire[1])+int(acquire[2])==int(auth[1]), 'acquisition accounting mismatch'
-    assert int(acquire[3])==(int(m[3]) if env.get('PHRUNNER_NATIVE_BATCH_RESET')=='1' else 0), 'reset path accounting mismatch'
+    assert int(acquire[3])==(int(m[3]) if env.get('TENSEKAI_NATIVE_BATCH_RESET')=='1' else 0), 'reset path accounting mismatch'
     assert int(m[3])==int(m[1])+int(m[2]), 'not all leases were reset'
     physical=re.search(r'MYSQL_NATIVE_PHYSICAL leases=(\d+)',path.read_text())
-    assert physical and int(physical[1])==(int(auth[1]) if env.get('PHRUNNER_NATIVE_PHYSICAL','1')=='1' else 0), 'physical transport accounting mismatch'
+    assert physical and int(physical[1])==(int(auth[1]) if env.get('TENSEKAI_NATIVE_PHYSICAL','1')=='1' else 0), 'physical transport accounting mismatch'
 def isolation(get):
     assert get('/bad-password')=={'ok':True}
     assert get('/bad-user')=={'ok':True}

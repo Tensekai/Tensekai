@@ -183,7 +183,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     // per owner. K128 can preserve this locality without serializing I/O:
     // the first free world is reused, and all other worlds remain available
     // when a request suspends. Explicit operator policies still win.
-    let adaptive=warm&&settings.map_or_else(||match std::env::var("SAKER_ISEKAI_ADAPTIVE").as_deref(){
+    let adaptive=warm&&settings.map_or_else(||match std::env::var("TENSEKAI_ISEKAI_ADAPTIVE").as_deref(){
         Ok("1")=>true, Ok("0")=>false,
         _=>std::env::var("TENSEKAI_HTTP_K128").as_deref()==Ok("1"),
     },|v|v.adaptive);
@@ -207,10 +207,10 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
         println!("ISEKAI_PREWARM_READY owner={owner} isekai={prewarm} capacity={capacity}");
     }
     if warm{println!("ISEKAI_WARM_FIXED32_READY capacity={capacity} dispatch=concurrent owner={owner}");}
-    else{println!("SAKER_FIXED32_MAIN_READY capacity=32 owner={owner}");}
+    else{println!("TENSEKAI_FIXED32_MAIN_READY capacity=32 owner={owner}");}
     let deferred=std::env::var("ISEKAI_DEFERRED_CLEANUP").as_deref()==Ok("1");
     if deferred{
-        assert!(warm&&std::env::var("SAKER_ISEKAI_SYNC_ONLY").as_deref()==Ok("1")&&prewarm==capacity,"deferred cleanup requires fully prewarmed synchronous Warm");
+        assert!(warm&&std::env::var("TENSEKAI_ISEKAI_SYNC_ONLY").as_deref()==Ok("1")&&prewarm==capacity,"deferred cleanup requires fully prewarmed synchronous Warm");
     }
     ready.send(()).unwrap();
     if deferred{
@@ -224,7 +224,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     if adaptive{println!("ISEKAI_ADAPTIVE_READY owner={owner} max_isekai={capacity}");}
     let(mut admitted,mut completed,mut abandoned,mut peak)=(0u64,0u64,0u64,0usize);
     let mut native_waits=0u64;
-    let diagnostic=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let diagnostic=std::env::var("TENSEKAI_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let(mut queue_ns,mut queue_count,mut fd_wait_ns,mut ready_resume_ns,mut fd_count)=(0u128,0u64,0u128,0u128,0u64);
     loop{
         for id in 0..capacity{
@@ -311,7 +311,7 @@ pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender
     if diagnostic{println!("ISEKAI_SCHEDULER_PHASE owner={owner} queue_count={queue_count} queue_ns={queue_ns} fd_count={fd_count} fd_submit_to_ready_ns={fd_wait_ns} ready_to_resume_ns={ready_resume_ns}");}
     if warm{println!("ISEKAI_NATIVE_FD_WAITS owner={owner} count={native_waits}");}
     if warm{println!("ISEKAI_WARM_FIXED32_DRAINED admitted={admitted} completed={completed} abandoned={abandoned} peak={peak} owner={owner}");}
-    else{println!("SAKER_FIXED32_MAIN_DRAINED admitted={admitted} completed={completed} abandoned={abandoned} peak={peak} owner={owner}");}
+    else{println!("TENSEKAI_FIXED32_MAIN_DRAINED admitted={admitted} completed={completed} abandoned={abandoned} peak={peak} owner={owner}");}
 }
 
 

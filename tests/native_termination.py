@@ -47,7 +47,7 @@ phrunner_on_request(static function() use($boot){
     echo error_get_last()===null?'clean':'dirty';
 },native_http:true);
 ''')
-    env=dict(os.environ);env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     for mode in ('classic','native'):
         with socket.socket() as sk:
             sk.bind(('127.0.0.1',0));port=sk.getsockname()[1]
@@ -79,10 +79,10 @@ phrunner_on_request(static function() use($boot){
                     s,k,b=req('/numeric-exit');assert (s,k,b)==(200,boot,'numeric-body|boot-shutdown:none'),(s,k,b)
                     assert req('/failure')[0]==500
                     s,k,b=req('/');assert s==200 and k!=boot and b=='clean|boot-shutdown:none',(s,k,b)
-                print('SAKER_NATIVE_TERMINATION_MODE_OK',mode,flush=True)
+                print('TENSEKAI_NATIVE_TERMINATION_MODE_OK',mode,flush=True)
             finally:
                 if proc.poll() is None:proc.send_signal(signal.SIGINT)
                 try:proc.wait(timeout=20)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             assert proc.returncode==0,(mode,proc.returncode)
-print('SAKER_NATIVE_TERMINATION_OK exit, die, shutdown order, dynamic callbacks and error isolation',flush=True)
+print('TENSEKAI_NATIVE_TERMINATION_OK exit, die, shutdown order, dynamic callbacks and error isolation',flush=True)

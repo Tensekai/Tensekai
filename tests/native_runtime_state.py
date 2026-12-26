@@ -41,7 +41,7 @@ class FixtureState {
     }
 }
 $state=phrunner_run_once(static fn()=>new FixtureState());
-$opaque=phrunner_run_once(static fn()=>getenv('SAKER_OPAQUE_FIXTURE')==='1' ? new DateTime('2020-01-01',new DateTimeZone('UTC')) : null);
+$opaque=phrunner_run_once(static fn()=>getenv('TENSEKAI_OPAQUE_FIXTURE')==='1' ? new DateTime('2020-01-01',new DateTimeZone('UTC')) : null);
 $nested=phrunner_run_once(static function(){
     $child=(object)['value'=>'original'];
     $root=(object)['child'=>$child,'second'=>$child];
@@ -83,7 +83,7 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
         ini_set('serialize_precision','3');
         ini_set('default_mimetype','');
         Locale::setDefault('ja_JP');
-        ini_set('error_log',getenv('SAKER_STATE_LOG'));
+        ini_set('error_log',getenv('TENSEKAI_STATE_LOG'));
         error_log('fixture-mutated-log');
         date_default_timezone_set('Asia/Tokyo');
         strtok('private:token',':');
@@ -146,7 +146,7 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
     if($path==='/catalog') $GLOBALS['catalog']['route']='mutated';
     if($path==='/unset-catalog') unset($GLOBALS['catalog']);
     if($path==='/db'){
-        $pdo=new PDO('sqlite:'.getenv('SAKER_STATE_DB'));
+        $pdo=new PDO('sqlite:'.getenv('TENSEKAI_STATE_DB'));
         $pdo->beginTransaction();
         $pdo->exec("INSERT INTO fixture VALUES ('uncommitted')");
         $GLOBALS['retained_database']=$pdo;
@@ -175,11 +175,11 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
     echo json_encode($row);
 },native_http:true);
 ''')
-    env=dict(os.environ,SAKER_STATE_DB=str(db));env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env=dict(os.environ,TENSEKAI_STATE_DB=str(db));env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     for mode in ('classic','native','native-opaque'):
         log_target=base/(mode+'-request-error.log')
-        env['SAKER_STATE_LOG']=str(log_target)
-        env['SAKER_OPAQUE_FIXTURE']='1' if mode=='native-opaque' else '0'
+        env['TENSEKAI_STATE_LOG']=str(log_target)
+        env['TENSEKAI_OPAQUE_FIXTURE']='1' if mode=='native-opaque' else '0'
         with socket.socket() as sk:
             sk.bind(('127.0.0.1',0));port=sk.getsockname()[1]
         cfg=base/(mode+'.toml')
@@ -205,7 +205,7 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
                     clean=req('/')
                     assert dirty['opaque_date']=='2020-01-02' and clean['opaque_date']=='2020-01-01', (dirty,clean)
                     assert first['boot']!=dirty['boot'] and dirty['boot']!=clean['boot'],(first,dirty,clean)
-                    print('SAKER_OPAQUE_BOOTSTRAP_RECYCLE_OK',flush=True)
+                    print('TENSEKAI_OPAQUE_BOOTSTRAP_RECYCLE_OK',flush=True)
                     continue
                 changed=req('/mutate')
                 assert changed['precision']=='4' and changed['serialize']=='3' and changed['tz']=='Asia/Tokyo',changed
@@ -284,7 +284,7 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
                     assert conn.execute('SELECT count(*) FROM fixture').fetchone()[0]==0
                     conn.execute("INSERT INTO fixture VALUES ('committed')")
                     conn.execute('DELETE FROM fixture')
-                print('SAKER_RUNTIME_STATE_MODE_OK',mode,flush=True)
+                print('TENSEKAI_RUNTIME_STATE_MODE_OK',mode,flush=True)
             finally:
                 if proc.poll() is None:proc.send_signal(signal.SIGINT)
                 try:proc.wait(timeout=20)
@@ -292,8 +292,8 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
                 assert proc.returncode==0,(mode,proc.returncode)
         if mode=='native':
             diagnostics=(OUT/(mode+'.log')).read_text()
-            assert 'SAKER_NATIVE_INI_UNRESTORABLE reason=unreviewed name=default_socket_timeout\n' in diagnostics,diagnostics
-            assert 'SAKER_NATIVE_RUNTIME_UNRESTORABLE reason=error-handler\n' in diagnostics,diagnostics
-            assert 'SAKER_NATIVE_RUNTIME_UNRESTORABLE reason=exception-handler\n' in diagnostics,diagnostics
-            assert 'SAKER_NATIVE_RUNTIME_UNRESTORABLE reason=database-object\n' in diagnostics,diagnostics
-print('SAKER_NATIVE_RUNTIME_STATE_OK ini, timezone, tokenizer, handler/global recycle, plain property/class/function static and simple request-object restore, complex object recycle and rollback',flush=True)
+            assert 'TENSEKAI_NATIVE_INI_UNRESTORABLE reason=unreviewed name=default_socket_timeout\n' in diagnostics,diagnostics
+            assert 'TENSEKAI_NATIVE_RUNTIME_UNRESTORABLE reason=error-handler\n' in diagnostics,diagnostics
+            assert 'TENSEKAI_NATIVE_RUNTIME_UNRESTORABLE reason=exception-handler\n' in diagnostics,diagnostics
+            assert 'TENSEKAI_NATIVE_RUNTIME_UNRESTORABLE reason=database-object\n' in diagnostics,diagnostics
+print('TENSEKAI_NATIVE_RUNTIME_STATE_OK ini, timezone, tokenizer, handler/global recycle, plain property/class/function static and simple request-object restore, complex object recycle and rollback',flush=True)

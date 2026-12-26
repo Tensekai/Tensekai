@@ -132,7 +132,7 @@ impl Fleet{
         let thread=thread::Builder::new().name("saker-process-manager".into()).spawn(move||{
             for (p,auto) in &mut processes{
                 if signal.load(Ordering::Acquire){break}
-                if p.boot(*auto).is_err(){eprintln!("SAKER_PROCESS_BOOT_FAILED");}
+                if p.boot(*auto).is_err(){eprintln!("TENSEKAI_PROCESS_BOOT_FAILED");}
             }
             while !signal.load(Ordering::Acquire){
                 for (p,_) in &mut processes{
@@ -147,7 +147,7 @@ impl Fleet{
                         let _=Control::reply(stream,&response);
                     },
                     Ok(None)=>{},
-                    Err(_)=>eprintln!("SAKER_PROCESS_CONTROL_REQUEST_REJECTED"),
+                    Err(_)=>eprintln!("TENSEKAI_PROCESS_CONTROL_REQUEST_REJECTED"),
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -165,7 +165,7 @@ impl Fleet{
 impl Drop for Fleet{
     fn drop(&mut self){
         self.stop.store(true,Ordering::Release);
-        if let Some(t)=self.thread.take(){if t.join().is_err(){eprintln!("SAKER_PROCESS_MANAGER_PANICKED");}}
+        if let Some(t)=self.thread.take(){if t.join().is_err(){eprintln!("TENSEKAI_PROCESS_MANAGER_PANICKED");}}
     }
 }
 
@@ -276,6 +276,6 @@ mod integration{
         let data=call(Operation::Logs{site:"b.test".into(),name:"rotate".into(),stderr:false,bytes:64});
         assert!(base64::engine::general_purpose::STANDARD.decode(data["data"].as_str().unwrap()).unwrap().ends_with(b"ROTATION_END"));
         drop(fleet);
-        println!("SAKER_PROCESS_FLEET_OK");
+        println!("TENSEKAI_PROCESS_FLEET_OK");
     }
 }

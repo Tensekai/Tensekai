@@ -119,4 +119,4 @@ with tempfile.TemporaryDirectory(prefix='saker-proxy-stream-') as td:
             p.wait(timeout=15)
         assert p.returncode==0,log.read_text()
     backend.shutdown();backend.server_close()
-print('SAKER_REVERSE_PROXY_STREAM_OK',flush=True)
+print('TENSEKAI_REVERSE_PROXY_STREAM_OK',flush=True)

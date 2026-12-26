@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as td:
         try:
             for _ in range(400):
                 if p.poll() is not None:raise RuntimeError(logfile.read_text())
-                if 'PHRUNNER_HANDOFF_READY' in logfile.read_text():break
+                if 'TENSEKAI_HANDOFF_READY' in logfile.read_text():break
                 time.sleep(.05)
             else:raise RuntimeError('master readiness timeout')
             a=get('a.test');b=get('b.test');seen.update((a,b))
@@ -56,11 +56,11 @@ with tempfile.TemporaryDirectory() as td:
                     raise AssertionError('unexpected sixth restart')
                 except (OSError,http.client.HTTPException):pass
                 time.sleep(.05)
-            assert logfile.read_text().count('PHRUNNER_WORKER_RESTART pid=')==5,logfile.read_text()
+            assert logfile.read_text().count('TENSEKAI_WORKER_RESTART pid=')==5,logfile.read_text()
         finally:
             if p.poll() is None:p.send_signal(signal.SIGTERM)
             try:p.wait(timeout=20)
             except subprocess.TimeoutExpired:p.kill();p.wait()
         assert p.returncode==0,logfile.read_text()
         for pid in seen:assert not pathlib.Path(f'/proc/{pid}').exists(),pid
-    print('PHRUNNER_SUPERVISOR_RECOVERY_OK five readiness-gated restarts crash circuit breaker unaffected second site and graceful shutdown',flush=True)
+    print('TENSEKAI_SUPERVISOR_RECOVERY_OK five readiness-gated restarts crash circuit breaker unaffected second site and graceful shutdown',flush=True)

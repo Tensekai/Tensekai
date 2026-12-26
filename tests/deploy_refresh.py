@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="tensekai-deploy-") as temp:
             observed = get()
             assert observed == (200, b"new-include-new"), (observed, log_path.read_text())
             deadline = time.monotonic() + 5
-            while "SAKER_PERSISTENT_GENERATION epoch=" not in log_path.read_text():
+            while "TENSEKAI_PERSISTENT_GENERATION epoch=" not in log_path.read_text():
                 assert time.monotonic() < deadline, log_path.read_text()
                 time.sleep(.03)
             print("TENSEKAI_STANDALONE_DEPLOY_REFRESH_OK")

@@ -107,4 +107,4 @@ echo json_encode(["nonce"=>bin2hex(random_bytes(8)),"auth"=>$_SERVER["HTTP_AUTHO
         assert proc.returncode==0,log.read_text()
     cfg.write_text(settings.replace(f'[server.tls]\ncertificate={json.dumps(str(cert))}\nprivate_key={json.dumps(str(key))}\n',''))
     assert subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10).returncode!=0
-print('SAKER_HTTP_ACCESS_EXTENDED_OK',flush=True)
+print('TENSEKAI_HTTP_ACCESS_EXTENDED_OK',flush=True)

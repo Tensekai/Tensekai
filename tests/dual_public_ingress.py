@@ -49,10 +49,10 @@ try:
             os.chown(worker,0,uid);worker.chmod(0o640)
             marker=base/(host+'.marker');marker.write_text(worker.name+'\n');marker.chmod(0o600)
             text+=f'[[sites]]\nhosts=["{host}"]\ntransport="{transport}"\nruntime_id="php85"\nconfig={json.dumps(str(worker))}\nuid={uid}\ngid={uid}\n[sites.limits]\ncpu_millis=2000\nmemory_mib=1024\npids_max=128\n[sites.deploy]\nmarker={json.dumps(str(marker))}\ngeneration_memory_mib=512\ngeneration_pids_max=64\n'
-        POLICY=os.environ.get('SAKER_TEST_HTTP_POLICY')=='1'
-        INITIAL=os.environ.get('SAKER_TEST_INITIAL_TLS')=='1'
-        DUAL_ACME=os.environ.get('SAKER_TEST_DUAL_ACME')=='1' or INITIAL
-        DUAL=os.environ.get('SAKER_TEST_DUAL_SITE')=='1' or DUAL_ACME
+        POLICY=os.environ.get('TENSEKAI_TEST_HTTP_POLICY')=='1'
+        INITIAL=os.environ.get('TENSEKAI_TEST_INITIAL_TLS')=='1'
+        DUAL_ACME=os.environ.get('TENSEKAI_TEST_DUAL_ACME')=='1' or INITIAL
+        DUAL=os.environ.get('TENSEKAI_TEST_DUAL_SITE')=='1' or DUAL_ACME
         assert not (POLICY and DUAL)
         GHOST=not (POLICY or DUAL)
         if GHOST:
@@ -150,7 +150,7 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
         with logfile.open('wb') as log:
             p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
             try:
-                wait(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==2)
+                wait(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 a=get('a.test',False)
                 if INITIAL:
                     before=get('b.test',False);assert before['https']=='off' and before['scheme']=='http' and int(before['port'])==HTTP
@@ -284,12 +284,12 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
                         return subprocess.run([str(MASTER),'tls-issue',str(config),host,email,mode],capture_output=True,text=True,timeout=5)
                     marker_before=(base/'b.test.marker').read_bytes()
                     good=issue();assert good.returncode==0,(good.stdout,good.stderr)
-                    audit=[json.loads(l.split('SAKER_AUDIT ',1)[1]) for l in good.stderr.splitlines() if l.startswith('SAKER_AUDIT ')]
+                    audit=[json.loads(l.split('TENSEKAI_AUDIT ',1)[1]) for l in good.stderr.splitlines() if l.startswith('TENSEKAI_AUDIT ')]
                     assert any(e['kind']=='management' and e['event']=='tls-issue' and e['success'] is True for e in audit),good.stderr
-                    assert 'domains=b.test' in good.stdout and 'lineage=sakerphp-' in good.stdout and 'SAKER_ACME_CLIENT native' in good.stdout
+                    assert 'domains=b.test' in good.stdout and 'lineage=sakerphp-' in good.stdout and 'TENSEKAI_ACME_CLIENT native' in good.stdout
                     for denied in [issue('a.test'),issue('unknown.test'),issue(email='--force-renewal'),issue(mode='--unexpected'),issue(config=cfg)]:
                         assert denied.returncode!=0,(denied.stdout,denied.stderr)
-                        audit=[json.loads(l.split('SAKER_AUDIT ',1)[1]) for l in denied.stderr.splitlines() if l.startswith('SAKER_AUDIT ')]
+                        audit=[json.loads(l.split('TENSEKAI_AUDIT ',1)[1]) for l in denied.stderr.splitlines() if l.startswith('TENSEKAI_AUDIT ')]
                         assert any(e['kind']=='management' and e['event']=='tls-issue' and e['success'] is False for e in audit),denied.stderr
                     assert (base/'b.test.marker').read_bytes()==marker_before
                     assert get('a.test',False)==a and get('b.test',True)==b
@@ -344,8 +344,8 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
             assert p.returncode==0,logfile.read_text()
             audit=[]
             for line in logfile.read_text().splitlines():
-                if line.startswith('SAKER_AUDIT '):
-                    try:audit.append(json.loads(line.split('SAKER_AUDIT ',1)[1]))
+                if line.startswith('TENSEKAI_AUDIT '):
+                    try:audit.append(json.loads(line.split('TENSEKAI_AUDIT ',1)[1]))
                     except json.JSONDecodeError as err:raise AssertionError(('invalid master audit framing',repr(line))) from err
             assert {'a.test','b.test'}<={e['site'] for e in audit if e['event']=='deploy_activated'},audit
             if POLICY:
@@ -355,7 +355,7 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
                 assert all('token' not in e and 'path' not in e and 'query' not in e for e in ingress)
         proxy_backend.shutdown();proxy_backend.server_close()
         proxy_second.shutdown();proxy_second.server_close()
-    print('SAKER_DUAL_PUBLIC_INGRESS_OK simultaneous protocol-specific listeners and isolated site deployments',flush=True)
+    print('TENSEKAI_DUAL_PUBLIC_INGRESS_OK simultaneous protocol-specific listeners and isolated site deployments',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

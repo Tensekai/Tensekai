@@ -11,10 +11,10 @@ assert driver in ('mysql','pgsql')
 env=dict(os.environ,PLAIN_DB=driver,TENSEKAI_CI_PROBE_OWNER='1',
          TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',
          TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
-         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL='8')
+         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_DB_POOL_MAX_TOTAL='8')
 engine='MYSQL' if driver=='mysql' else 'PG'
-prefix=f'PHRUNNER_{engine}_POOL_1_'
-env[f'PHRUNNER_{engine}_POOL_COUNT']='1'
+prefix=f'TENSEKAI_{engine}_POOL_1_'
+env[f'TENSEKAI_{engine}_POOL_COUNT']='1'
 env.update({prefix+'NAME':'plain',prefix+'MAX':'8',prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()

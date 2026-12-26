@@ -99,7 +99,7 @@ impl ManagedProcess{
             // start a new generation after a cgroup/log persistence fault.
             if !self.faulted{let now=self.now();self.incident.begin(now);let _=self.record(Kind::SupervisionFault,self.pid(),None);}
             self.faulted=true;self.running.take();self.health=None;
-            eprintln!("SAKER_PROCESS_SUPERVISION_FAULT uid={} process={}",self.uid,self.def.name);
+            eprintln!("TENSEKAI_PROCESS_SUPERVISION_FAULT uid={} process={}",self.uid,self.def.name);
         }
         result
     }

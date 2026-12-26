@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 function connect(?string $password=null): PDO {
-    return new PDO(getenv('PHRUNNER_BENCH_DSN'),getenv('PHRUNNER_BENCH_USER'),$password ?? getenv('PHRUNNER_BENCH_PASSWORD'),[
+    return new PDO(getenv('TENSEKAI_BENCH_DSN'),getenv('TENSEKAI_BENCH_USER'),$password ?? getenv('TENSEKAI_BENCH_PASSWORD'),[
         PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_PERSISTENT=>false,
     ]);
 }

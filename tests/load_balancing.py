@@ -96,4 +96,4 @@ with tempfile.TemporaryDirectory(prefix='saker-lb-') as td:
         assert p.returncode==0,log.read_text()
     dead.close()
     for server in servers:server.shutdown();server.server_close()
-print('SAKER_LOAD_BALANCING_OK',flush=True)
+print('TENSEKAI_LOAD_BALANCING_OK',flush=True)

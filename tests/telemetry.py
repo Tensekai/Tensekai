@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix='saker-log-') as td:
     # PHP SAPI diagnostics are correlated without storing raw message text.
     php_logs=base/'php-logs';php_logs.mkdir(mode=0o700)
     (pub/'index.html').unlink()
-    (pub/'index.php').write_text('<?php error_log("SECRET-PHP-DIAGNOSTIC"); echo $_SERVER["SAKER_REQUEST_ID"];')
+    (pub/'index.php').write_text('<?php error_log("SECRET-PHP-DIAGNOSTIC"); echo $_SERVER["TENSEKAI_REQUEST_ID"];')
     cfg.write_text(cfg.read_text().replace(str(logs),str(php_logs))+f'[php]\nini={json.dumps(str(ROOT/"php.ini"))}\n')
     with diagnostic.open('wb') as out:
         p=subprocess.Popen([str(BIN),'--config',str(cfg)],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT)
@@ -121,4 +121,4 @@ with tempfile.TemporaryDirectory(prefix='saker-log-') as td:
     cfg.write_text(cfg.read_text().replace(str(php_logs),str(logs)))
     logs.chmod(0o755)
     assert subprocess.run([str(BIN),'--check-config',str(cfg)],capture_output=True,timeout=10).returncode!=0
-print('SAKER_TELEMETRY_OK',flush=True)
+print('TENSEKAI_TELEMETRY_OK',flush=True)

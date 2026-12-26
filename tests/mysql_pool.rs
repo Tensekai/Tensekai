@@ -5,9 +5,9 @@ use phrunner::mysql::{ConnectionManager,PoolConfig,PoolError};
 use std::{collections::HashSet,future::{Future,poll_fn},task::Poll,time::{Duration,Instant}};
 
 #[tokio::test(flavor="multi_thread",worker_threads=4)]
-#[ignore = "requires disposable MySQL test database and PHRUNNER_TEST_MYSQL_URL"]
+#[ignore = "requires disposable MySQL test database and TENSEKAI_TEST_MYSQL_URL"]
 async fn mysql_pool_lifecycle() {
-    let url=std::env::var("PHRUNNER_TEST_MYSQL_URL").expect("test database URL required");
+    let url=std::env::var("TENSEKAI_TEST_MYSQL_URL").expect("test database URL required");
     let cfg=PoolConfig{min:1,max:1,acquire_timeout:Duration::from_millis(500),..PoolConfig::default()};
     let pool=ConnectionManager::new(&url,cfg).unwrap();
     pool.warmup().await.unwrap();
@@ -121,9 +121,9 @@ async fn mysql_pool_lifecycle() {
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=4)]
-#[ignore = "requires disposable MySQL test database and PHRUNNER_TEST_MYSQL_URL"]
+#[ignore = "requires disposable MySQL test database and TENSEKAI_TEST_MYSQL_URL"]
 async fn concurrent_session_reset() {
-    let url=std::env::var("PHRUNNER_TEST_MYSQL_URL").expect("test database URL required");
+    let url=std::env::var("TENSEKAI_TEST_MYSQL_URL").expect("test database URL required");
     let cfg=PoolConfig{min:4,max:4,acquire_timeout:Duration::from_secs(10),..PoolConfig::default()};
     let pool=ConnectionManager::new(&url,cfg).unwrap();
     pool.warmup().await.unwrap();

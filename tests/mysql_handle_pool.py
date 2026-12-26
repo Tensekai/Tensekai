@@ -4,12 +4,12 @@ import concurrent.futures,json,os,pathlib,re,signal,subprocess,time,urllib.reque
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'competitive-results/mysql-handle/security';OUT.mkdir(parents=True,exist_ok=True)
 def run(threads,fn):
-    env=dict(os.environ,SAKER_MYSQL_HANDLE_POOL='1',SAKER_MYSQL_HANDLE_HOST='127.0.0.1',
-        SAKER_MYSQL_HANDLE_PORT='13306',SAKER_MYSQL_HANDLE_USER='phrunner_ci',SAKER_MYSQL_HANDLE_DB='phrunner_ci',
-        SAKER_MYSQL_HANDLE_PASSWORD='phrunner-ci-test-only',SAKER_MYSQL_HANDLE_MAX=str(max(2,threads)),
-        PHRUNNER_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4',
-        PHRUNNER_BENCH_USER='phrunner_ci',PHRUNNER_BENCH_PASSWORD='phrunner-ci-test-only',PHRUNNER_NATIVE_MYSQL='0')
-    policy=os.environ.get('SAKER_MYSQL_HANDLE_RESET','change-user')+'-'+os.environ.get('SAKER_MYSQL_HANDLE_HEALTH','ping')
+    env=dict(os.environ,TENSEKAI_MYSQL_HANDLE_POOL='1',TENSEKAI_MYSQL_HANDLE_HOST='127.0.0.1',
+        TENSEKAI_MYSQL_HANDLE_PORT='13306',TENSEKAI_MYSQL_HANDLE_USER='phrunner_ci',TENSEKAI_MYSQL_HANDLE_DB='phrunner_ci',
+        TENSEKAI_MYSQL_HANDLE_PASSWORD='phrunner-ci-test-only',TENSEKAI_MYSQL_HANDLE_MAX=str(max(2,threads)),
+        TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4',
+        TENSEKAI_BENCH_USER='phrunner_ci',TENSEKAI_BENCH_PASSWORD='phrunner-ci-test-only',TENSEKAI_NATIVE_MYSQL='0')
+    policy=os.environ.get('TENSEKAI_MYSQL_HANDLE_RESET','change-user')+'-'+os.environ.get('TENSEKAI_MYSQL_HANDLE_HEALTH','ping')
     logfile=OUT/f'{policy}-workers-{threads}.log'
     with tempfile.TemporaryDirectory() as temp:
         app=pathlib.Path(temp)/'app';shutil.copytree(ROOT/'applications/native-mysql-test',app)

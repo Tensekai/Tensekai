@@ -618,7 +618,7 @@ mod tests{
         assert!(publish_file(&dangling,b"replacement",0o644).is_err());
         assert!(dangling.is_symlink());
         assert!(UNIT.contains("Type=notify")&&UNIT.contains("NotifyAccess=main"));
-        println!("SAKER_INSTALLER_LAYOUT_OK");
+        println!("TENSEKAI_INSTALLER_LAYOUT_OK");
     }
     #[test]
     #[ignore = "requires root and disposable protected /var/lib subtree"]
@@ -684,7 +684,7 @@ mod tests{
         update(&prefix,&old,&mut service).unwrap();
         assert_eq!(selected(&prefix).unwrap(),Some(old));
         assert_eq!(fs::read_to_string(config).unwrap(),"keep");
-        println!("SAKER_INSTALLER_UPDATE_OK");
+        println!("TENSEKAI_INSTALLER_UPDATE_OK");
     }
     #[test]fn collision_dangling_symlink(){
         let f=fixture();let p=f.0.join("tensekai");fs::remove_file(&p).unwrap();symlink("missing",&p).unwrap();

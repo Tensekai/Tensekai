@@ -16,7 +16,7 @@ binary=Path(sys.argv[1]).resolve(strict=True)
 repo=Path(__file__).resolve().parents[1]
 env=dict(os.environ)
 for k in ("TENSEKAI_RUNTIME_MODE","TENSEKAI_CORE_PROFILE","TENSEKAI_HTTP_K128",
-          "SAKER_EXPERIMENTAL_FIXED32","SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR"):
+          "TENSEKAI_EXPERIMENTAL_FIXED32","TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR"):
     env.pop(k,None)
 with tempfile.TemporaryDirectory() as td:
     root=Path(td)
@@ -41,8 +41,8 @@ require dirname(__DIR__).'/Runtime.php';
     ini.write_text("max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.protect_memory=0\nopcache.memory_consumption=128\nopcache.jit=disable\nopcache.jit_buffer_size=0\n")
     for persistent,hot in ((False,False),(True,False),(True,True)):
         case_env=dict(env)
-        case_env.pop("SAKER_ISEKAI_ADAPTIVE",None)
-        if persistent and not hot:case_env["SAKER_ISEKAI_ADAPTIVE"]="0"
+        case_env.pop("TENSEKAI_ISEKAI_ADAPTIVE",None)
+        if persistent and not hot:case_env["TENSEKAI_ISEKAI_ADAPTIVE"]="0"
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         cfg=root/"site.toml"

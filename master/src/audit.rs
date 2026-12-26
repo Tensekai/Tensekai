@@ -13,7 +13,7 @@ fn event(kind:&'static str,code:&'static str,site:Option<&str>,pid:Option<u32>,g
 // Assemble one bounded record and issue exactly one successful write.
 const MAX_RECORD:usize=4096; // Linux PIPE_BUF
 fn encode(event:&Event)->io::Result<Vec<u8>>{
-    let mut line=b"SAKER_AUDIT ".to_vec();
+    let mut line=b"TENSEKAI_AUDIT ".to_vec();
     serde_json::to_writer(&mut line,event).map_err(io::Error::other)?;
     line.push(b'\n');
     if line.len()>MAX_RECORD{return Err(io::Error::other("audit record exceeds atomic pipe write bound"))}
@@ -57,7 +57,7 @@ impl Audit{
         let writer=thread::Builder::new().name("saker-master-audit".into()).spawn(move||{
             for e in rx{if write(&e).is_err(){count.fetch_add(1,Relaxed);}}
             let n=count.load(Relaxed);
-            if n!=0{let _=write_record(libc::STDERR_FILENO,format!("SAKER_AUDIT_DROPPED {n}\n").as_bytes());}
+            if n!=0{let _=write_record(libc::STDERR_FILENO,format!("TENSEKAI_AUDIT_DROPPED {n}\n").as_bytes());}
         })?;
         Ok(Self{sink:Some(Sink{tx,dropped}),writer:Some(writer)})
     }
@@ -82,7 +82,7 @@ mod tests{
             let mut records=std::collections::HashSet::new();
             for line in BufReader::new(reader).lines(){
                 let line=line.unwrap();
-                let value:serde_json::Value=serde_json::from_str(line.strip_prefix("SAKER_AUDIT ").unwrap()).unwrap();
+                let value:serde_json::Value=serde_json::from_str(line.strip_prefix("TENSEKAI_AUDIT ").unwrap()).unwrap();
                 assert_eq!(value["event"],"worker_started");
                 let pid=value["pid"].as_u64().unwrap();
                 let generation=value["generation"].as_u64().unwrap();

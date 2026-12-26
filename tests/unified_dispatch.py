@@ -132,4 +132,4 @@ echo json_encode(['script'=>$_SERVER['SCRIPT_NAME'],'filename'=>$_SERVER['SCRIPT
                 script.unlink();script.with_suffix('.saved').rename(script)
                 assert req(18090,'/api/index.php')[0]==200
             finally:stop(p)
-    print('PHRUNNER_UNIFIED_DISPATCH_OK static no Zend workers nested PHP authorization opt-out duplicate rejection private includes',flush=True)
+    print('TENSEKAI_UNIFIED_DISPATCH_OK static no Zend workers nested PHP authorization opt-out duplicate rejection private includes',flush=True)

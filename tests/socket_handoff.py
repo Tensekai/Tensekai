@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as td:
         for i,p in enumerate(procs):
             for _ in range(150):
                 if p.poll() is not None:raise RuntimeError((base/f'{i}.log').read_text())
-                if 'PHRUNNER_HANDOFF_WORKER_READY' in (base/f'{i}.log').read_text():break
+                if 'TENSEKAI_HANDOFF_WORKER_READY' in (base/f'{i}.log').read_text():break
                 time.sleep(.05)
             else:raise RuntimeError('worker readiness')
         log=(base/'master.log').open('wb');logs.append(log)
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as td:
         for a in master_ends:a.close()
         for _ in range(150):
             assert p.poll() is None
-            if 'PHRUNNER_HANDOFF_READY' in (base/'master.log').read_text():break
+            if 'TENSEKAI_HANDOFF_READY' in (base/'master.log').read_text():break
             time.sleep(.05)
         else:raise RuntimeError('master readiness')
         import json
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as td:
             stop(procs.pop())
             assert request(c,'a.test')[0]==200
         finally:c.close()
-        print('PHRUNNER_HANDOFF_OK two sites same connection host veto fragmented header original peer body master exit',flush=True)
+        print('TENSEKAI_HANDOFF_OK two sites same connection host veto fragmented header original peer body master exit',flush=True)
     finally:
         for p in reversed(procs):
             try:stop(p)

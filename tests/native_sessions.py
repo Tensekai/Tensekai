@@ -35,7 +35,7 @@ phrunner_on_request(static function() use($boot){
 ''')
     ini=base/'php.ini'
     ini.write_text((ROOT/'php.ini').read_text()+f'\nsession.save_handler=files\nsession.save_path="{sessions}"\nsession.use_only_cookies=1\nsession.use_strict_mode=1\nsession.use_trans_sid=0\nsession.auto_start=0\nsession.cookie_secure=0\nsession.gc_probability=0\n')
-    env=dict(os.environ);env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     for mode in ('classic','native'):
         with socket.socket() as sk:
             sk.bind(('127.0.0.1',0));port=sk.getsockname()[1]
@@ -80,10 +80,10 @@ phrunner_on_request(static function() use($boot){
                     _,r=ok('/read',new);assert r['identity']=='alpha' and r['boot']!=p['boot'],r
                 ok('/destroy',new);_,r=ok('/read',new);assert r['identity'] is None,r
                 _,r=ok('/read',cb);assert r['identity']=='beta',r
-                print('SAKER_NATIVE_SESSION_MODE_OK',mode,flush=True)
+                print('TENSEKAI_NATIVE_SESSION_MODE_OK',mode,flush=True)
             finally:
                 if proc.poll() is None:proc.send_signal(signal.SIGINT)
                 try:proc.wait(timeout=20)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             assert proc.returncode==0,(mode,proc.returncode)
-print('SAKER_NATIVE_SESSIONS_OK files, cookie isolation, save/close/abort/regenerate/destroy, INI restore',flush=True)
+print('TENSEKAI_NATIVE_SESSIONS_OK files, cookie isolation, save/close/abort/regenerate/destroy, INI restore',flush=True)

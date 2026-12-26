@@ -358,7 +358,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         "reactor"=>Waits::Local(local_wait::LocalWait::reactor(width,wake.as_ref().unwrap().fd(owner))),
         _=>panic!("invalid readiness backend")
     };
-    let profile=!product&&std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let profile=!product&&std::env::var("TENSEKAI_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let optimized=mode=="reactor";
     let adaptive_grace=!product&&optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
     let pressure=!product&&optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");

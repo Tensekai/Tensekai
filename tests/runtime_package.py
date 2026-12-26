@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='saker-package-',dir='/var/lib') as td:
         manifest.write_text(original)
         def run(digest=None):
             return subprocess.run([str(MASTER),'runtime-package-check',str(manifest),digest or sha(manifest)],capture_output=True,text=True,timeout=20)
-        r=run();assert r.returncode==0 and 'SAKER_RUNTIME_PACKAGE_VERIFIED' in r.stdout,(r.stdout,r.stderr)
+        r=run();assert r.returncode==0 and 'TENSEKAI_RUNTIME_PACKAGE_VERIFIED' in r.stdout,(r.stdout,r.stderr)
         assert run('0'*64).returncode!=0
         defaults.write_text('memory_limit=999M\n')
         r=run();assert r.returncode!=0 and 'defaults checksum mismatch' in r.stderr,r.stderr
@@ -59,4 +59,4 @@ with tempfile.TemporaryDirectory(prefix='saker-package-',dir='/var/lib') as td:
         cli.unlink()
         manifest.write_text(original)
         assert check().returncode!=0
-print('SAKER_RUNTIME_PACKAGE_OK exact binary, PHP version, architecture, defaults, CLI companion integrity and immutable mode',flush=True)
+print('TENSEKAI_RUNTIME_PACKAGE_OK exact binary, PHP version, architecture, defaults, CLI companion integrity and immutable mode',flush=True)

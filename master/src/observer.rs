@@ -78,7 +78,7 @@ impl Observer{
         // After rename the state is logically committed; a directory fsync
         // error is an explicit durability warning, not a false rollback.
         if let Err(e)=File::open(dir).and_then(|d|d.sync_all()){
-            eprintln!("PHRUNNER_DEPLOY_STATE_DURABILITY_WARNING: {e}");
+            eprintln!("TENSEKAI_DEPLOY_STATE_DURABILITY_WARNING: {e}");
         }
         Ok(())
     }
@@ -127,7 +127,7 @@ impl Observer{
                 self.last=Some(path.clone());Some(path)
             }
             Err(e)=>{
-                if !self.invalid{eprintln!("PHRUNNER_DEPLOY_MARKER_INVALID: {e}");self.invalid=true;}
+                if !self.invalid{eprintln!("TENSEKAI_DEPLOY_MARKER_INVALID: {e}");self.invalid=true;}
                 None
             }
         }

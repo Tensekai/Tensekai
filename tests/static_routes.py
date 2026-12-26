@@ -85,4 +85,4 @@ with tempfile.TemporaryDirectory(prefix='saker-static-routes-') as td:
         cfg.write_text(original+invalid+'\n')
         result=subprocess.run([str(RUNTIME),'--check-config',str(cfg)],capture_output=True,timeout=10)
         assert result.returncode!=0,invalid
-print('SAKER_STATIC_ROUTES_OK',flush=True)
+print('TENSEKAI_STATIC_ROUTES_OK',flush=True)

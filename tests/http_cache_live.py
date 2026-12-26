@@ -103,7 +103,7 @@ echo json_encode(["nonce"=>bin2hex(random_bytes(8)),"uri"=>$_SERVER["REQUEST_URI
             response=conn.getresponse();response.read()
             assert response.status==200 and response.getheader('X-JWT')=='fixture-token' and response.getheader('Age') is None
         finally:conn.close()
-        print('PHRUNNER_CACHE_HEADER_VETO_OK case-insensitive request response header presence preserves original header policy epoch built-in credential response veto',flush=True)
+        print('TENSEKAI_CACHE_HEADER_VETO_OK case-insensitive request response header presence preserves original header policy epoch built-in credential response veto',flush=True)
         publish(a,'Cache Off\nAuthorization Off\n')
         wait_for(lambda:get(18159,'/public/item?x=1',{'Authorization':'Bearer reload-probe'})[0]['auth'] is None)
         miss('/public/item?x=1')
@@ -114,4 +114,4 @@ echo json_encode(["nonce"=>bin2hex(random_bytes(8)),"uri"=>$_SERVER["REQUEST_URI
             try:p.wait(timeout=20)
             except subprocess.TimeoutExpired:p.kill();p.wait()
         for log in logs:log.close()
-    print('PHRUNNER_HTTP_CACHE_LIVE_OK public PHP hit query variants credential veto private response veto refresh TTL purge clear in-flight fence invalid policy isolation',flush=True)
+    print('TENSEKAI_HTTP_CACHE_LIVE_OK public PHP hit query variants credential veto private response veto refresh TTL purge clear in-flight fence invalid policy isolation',flush=True)

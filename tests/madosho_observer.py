@@ -59,7 +59,7 @@ phrunner_on_request(static fn(array $request): array => [
             c.close()
 
     env = dict(os.environ)
-    env.pop("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP", None)
+    env.pop("TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP", None)
     with (OUT / "madosho-observer.log").open("wb") as log:
         child = subprocess.Popen(
             [str(ROOT / "target/release/phrunner"), "--config", str(cfg)],

@@ -107,7 +107,7 @@ extern void pr_mysql_native_wait_cancel(void *);
 static _Thread_local int mysql_wait_enabled=-1;
 void pr_mysql_wait_scope(zend_fiber *owner){
     if(mysql_wait_enabled<0){
-        const char *mode=getenv("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT");
+        const char *mode=getenv("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT");
         mysql_wait_enabled=mode && strcmp(mode,"1")==0;
     }
     (void)owner;

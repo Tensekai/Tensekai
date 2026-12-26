@@ -39,8 +39,8 @@ $q=$pdo->prepare('DELETE FROM phrunner_pg_ci WHERE id=?');$q->execute([$id]);
 $pdo->commit();echo '{"ok":true}';
 ''')
     env=dict(os.environ)
-    env['PHRUNNER_LIBPQ_TRACE']='1'
-    env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env['TENSEKAI_LIBPQ_TRACE']='1'
+    env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     with (OUT/'server.log').open('wb') as log:
         p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18097','4','32'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         def request(path):
@@ -72,7 +72,7 @@ $pdo->commit();echo '{"ok":true}';
         assert p.returncode==0,p.returncode
 
     diagnostic=(OUT/'server.log').read_text(errors='replace')
-    match=re.search(r'^PHRUNNER_LIBPQ_TRACE (.+)$',diagnostic,re.M)
+    match=re.search(r'^TENSEKAI_LIBPQ_TRACE (.+)$',diagnostic,re.M)
     assert match,'Missing libpq linker diagnostic'
     counts={key:int(value) for key,value in re.findall(r'(\w+)=(\d+)',match.group(1))}
     total=sum(counts[k] for k in ('sync','params','start','start_params'))

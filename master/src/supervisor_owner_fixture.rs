@@ -108,7 +108,7 @@ fn launch_fixture(
                 if realpath {cmd.env("TENSEI_CI_WP_REALPATH","1");}
                 cmd.env("TENSEI_CI_WP_BENCH_MULTI","1")
                     .env("TENSEI_TRACKED_EPOCH","128")
-                    .env("SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR","1");
+                    .env("TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR","1");
             }
         }
     }else if let Some(fd)=fd{

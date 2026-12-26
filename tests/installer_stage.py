@@ -57,5 +57,5 @@ with tempfile.TemporaryDirectory(prefix="saker-installer-ci-",dir="/var/lib") as
     assert installer("status",prefix).returncode!=0
     bad_mode.chmod(0o644)
     assert installer("status",prefix).returncode==0
-    print("SAKER_INSTALLER_OWNERSHIP_OK")
-    print("SAKER_INSTALLER_STAGE_OK")
+    print("TENSEKAI_INSTALLER_OWNERSHIP_OK")
+    print("TENSEKAI_INSTALLER_STAGE_OK")

@@ -86,7 +86,7 @@ impl Journal{
                 let len=data.iter().rposition(|b|*b==b'\n').map_or(0,|p|p+1);
                 let f=OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(&active)?;
                 checked(&f)?;f.set_len(len as u64)?;f.sync_data()?;File::open(dir)?.sync_all()?;
-                eprintln!("SAKER_PROCESS_HISTORY_INCOMPLETE_TAIL_RECOVERED");
+                eprintln!("TENSEKAI_PROCESS_HISTORY_INCOMPLETE_TAIL_RECOVERED");
             }
         }
         let mut sequence=0;

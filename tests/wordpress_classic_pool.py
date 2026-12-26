@@ -39,20 +39,20 @@ mysqli.allow_persistent=0
 # Both arms use the same immutable application fixture and policy. Never
 # substitute query-only callbacks for WordPress rendering.
 POOL={
-    "PHRUNNER_NATIVE_MYSQL":"1",
-    "PHRUNNER_NATIVE_MYSQLI_SCOPED":"1",
-    "PHRUNNER_NATIVE_PHYSICAL":"1",
-    "PHRUNNER_NATIVE_BATCH_RESET":"1",
-    "PHRUNNER_NATIVE_MYSQL_SYNC_RESET":"1",
-    "PHRUNNER_NATIVE_MYSQL_POLL_READ":"1",
-    "PHRUNNER_NATIVE_MYSQL_KEEPALIVE_SECONDS":"0",
-    "PHRUNNER_PROXY_UPSTREAM":"127.0.0.1:13306",
-    "PHRUNNER_PROXY_USER":"wordpress",
-    "PHRUNNER_PROXY_DB":"wordpress",
-    "PHRUNNER_PROXY_PASSWORD":"tensekai-ci-fixture-only",
-    "PHRUNNER_PROXY_UPSTREAM_PASSWORD":"tensekai-ci-fixture-only",
-    "PHRUNNER_PROXY_MAX":"8",
-    "PHRUNNER_PROXY_PROFILE":"1",
+    "TENSEKAI_NATIVE_MYSQL":"1",
+    "TENSEKAI_NATIVE_MYSQLI_SCOPED":"1",
+    "TENSEKAI_NATIVE_PHYSICAL":"1",
+    "TENSEKAI_NATIVE_BATCH_RESET":"1",
+    "TENSEKAI_NATIVE_MYSQL_SYNC_RESET":"1",
+    "TENSEKAI_NATIVE_MYSQL_POLL_READ":"1",
+    "TENSEKAI_NATIVE_MYSQL_KEEPALIVE_SECONDS":"0",
+    "TENSEKAI_PROXY_UPSTREAM":"127.0.0.1:13306",
+    "TENSEKAI_PROXY_USER":"wordpress",
+    "TENSEKAI_PROXY_DB":"wordpress",
+    "TENSEKAI_PROXY_PASSWORD":"tensekai-ci-fixture-only",
+    "TENSEKAI_PROXY_UPSTREAM_PASSWORD":"tensekai-ci-fixture-only",
+    "TENSEKAI_PROXY_MAX":"8",
+    "TENSEKAI_PROXY_PROFILE":"1",
 }
 PLUGIN=r"""<?php
 add_action('wp_loaded',static function(){
@@ -157,7 +157,7 @@ def fingerprint(path):
 
 def parse_profile(log,pool):
     rows=[{k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",line)}
-          for line in log.splitlines() if line.startswith("PHRUNNER_SAPI_PROFILE ")]
+          for line in log.splitlines() if line.startswith("TENSEKAI_SAPI_PROFILE ")]
     assert len(rows)==4 and len({r["worker"] for r in rows})==4, "missing worker profiles"
     n=sum(r["samples"] for r in rows)
     assert n>0 and not sum(r["failed"] for r in rows)
@@ -214,7 +214,7 @@ def run_pool_screen(root,public,identities,out):
     for idx,pool in enumerate((False,True,True,False)):
         arm=dest/f"{idx}-{'pool' if pool else 'direct'}";arm.mkdir()
         unit="tensekai-wp-pool-"+uuid.uuid4().hex[:12]+".service"
-        env={"GITHUB_ACTIONS":"true","PHP_INI_SCAN_DIR":"","PHRUNNER_SAPI_PROFILE":"1"}
+        env={"GITHUB_ACTIONS":"true","PHP_INI_SCAN_DIR":"","TENSEKAI_SAPI_PROFILE":"1"}
         if pool:env.update(POOL)
         args=["sudo","systemd-run","--quiet","--wait","--collect","--pipe","--unit",unit,
               "--uid",str(os.getuid()),"--gid",str(os.getgid()),"--working-directory",str(ROOT),

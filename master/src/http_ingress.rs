@@ -71,7 +71,7 @@ pub(crate) async fn dispatch(listener:TcpListener,listen:SocketAddr,routes:LiveR
     let slots=Arc::new(Semaphore::new(128));
     let mut term=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut intr=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    println!("PHRUNNER_HANDOFF_READY {listen}");
+    println!("TENSEKAI_HANDOFF_READY {listen}");
     loop{
         tokio::select!{
             _=term.recv()=>break,

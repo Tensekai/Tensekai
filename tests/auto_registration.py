@@ -56,7 +56,7 @@ catch(Error $e){http_response_code(409);echo '{"rejected":true}';}
 ''')
     cfg=pathlib.Path(tmp)/'auto.toml'
     cfg.write_text(f'[server]\nlisten="127.0.0.1:18134"\nphp_threads=4\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\nentrypoints=["/index.php","/classic.php","/value.php","/conditional.php","/duplicate.php","/split.php"]\npersistent_auto=true\n')
-    env=dict(os.environ);env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     env.pop('TENSEKAI_RUNTIME_MODE',None)
     with (OUT/'auto.log').open('wb') as log:
         proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
@@ -97,7 +97,7 @@ catch(Error $e){http_response_code(409);echo '{"rejected":true}';}
                 assert req('/classic.php')[2]=={'count':1,'auth':None}
             assert len(set(split_boots))==2,'unqualified included facade retained bootstrap'
             assert log_path.read_text().count('TENSEKAI_CLASSIC_LIFECYCLE_OBSERVED source=gateway')==markers+2, 'both split POSTs must be observed by the native lifecycle'
-            assert 'SAKER_AUTO_PROMOTED' not in log_path.read_text(), 'facade observation is not legacy or ISEKAI admission'
+            assert 'TENSEKAI_AUTO_PROMOTED' not in log_path.read_text(), 'facade observation is not legacy or ISEKAI admission'
 
             def check(i):
                 token='t'+str(i)
@@ -116,4 +116,4 @@ catch(Error $e){http_response_code(409);echo '{"rejected":true}';}
             log.flush()
             print((OUT/'auto.log').read_text(errors='replace')[-5000:],flush=True)
         assert proc.returncode==0,proc.returncode
-print('SAKER_AUTO_REAL_REQUEST_OK multiple entrypoints, POST exactly once, conditional/duplicate registration, no retained context',flush=True)
+print('TENSEKAI_AUTO_REAL_REQUEST_OK multiple entrypoints, POST exactly once, conditional/duplicate registration, no retained context',flush=True)

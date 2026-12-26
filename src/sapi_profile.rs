@@ -23,6 +23,6 @@ impl Profile{
     pub fn report(&self,worker:usize,requests:u64){
         // One atomic stdout line per worker, after all requests finish.
         let phases=PHASES.iter().enumerate().map(|(i,p)|format!("{p}_ns={} {p}_max_ns={}",self.totals[i],self.maxima[i])).collect::<Vec<_>>().join(" ");
-        println!("PHRUNNER_SAPI_PROFILE worker={worker} requests={requests} samples={} failed={} body_bytes={} {phases}",self.count,self.failed,self.body_bytes);
+        println!("TENSEKAI_SAPI_PROFILE worker={worker} requests={requests} samples={} failed={} body_bytes={} {phases}",self.count,self.failed,self.body_bytes);
     }
 }

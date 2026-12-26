@@ -1,5 +1,5 @@
-#ifndef PHRUNNER_BRIDGE_H
-#define PHRUNNER_BRIDGE_H
+#ifndef TENSEKAI_BRIDGE_H
+#define TENSEKAI_BRIDGE_H
 #include <stddef.h>
 #include <stdint.h>
 

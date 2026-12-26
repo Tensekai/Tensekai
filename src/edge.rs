@@ -159,9 +159,9 @@ pub async fn run(path:PathBuf)->Result<()>{
             let next_path=path.clone();
             match tokio::task::spawn_blocking(move||load(&next_path).map_err(|_|())).await{
                 Ok(Ok((next,hosts))) if next==previous=>{
-                    if let Ok(mut map)=reload_edge.hosts.write(){*map=hosts;println!("PHRUNNER_EDGE_RELOAD_OK");}
+                    if let Ok(mut map)=reload_edge.hosts.write(){*map=hosts;println!("TENSEKAI_EDGE_RELOAD_OK");}
                 },
-                _=>eprintln!("PHRUNNER_EDGE_RELOAD_REJECTED keeping last valid routes"),
+                _=>eprintln!("TENSEKAI_EDGE_RELOAD_REJECTED keeping last valid routes"),
             }
         }
     });

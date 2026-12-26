@@ -58,4 +58,4 @@ with tempfile.TemporaryDirectory(prefix='saker-tcp-limit-') as td:
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             assert proc.returncode==0,log.read_text()
     run(False);run(True)
-print('SAKER_CONNECTION_LIMIT_OK',flush=True)
+print('TENSEKAI_CONNECTION_LIMIT_OK',flush=True)

@@ -174,8 +174,8 @@ with tempfile.TemporaryDirectory() as temp:
             assert request('GET','/response-limit')[0]==500
             assert data('GET','/')[1]=={'ok':True}
             assert proc.poll() is None
-            print('PHRUNNER_SAPI_PATH_LIMITS_OK normalized utf8 protected paths no symlinks bounded static upload and response limits',flush=True)
-            print('PHRUNNER_SAPI_COMPAT_OK headers auth metadata binary multipart cleanup sessions methods chunked status isolation',flush=True)
+            print('TENSEKAI_SAPI_PATH_LIMITS_OK normalized utf8 protected paths no symlinks bounded static upload and response limits',flush=True)
+            print('TENSEKAI_SAPI_COMPAT_OK headers auth metadata binary multipart cleanup sessions methods chunked status isolation',flush=True)
         finally:
             if proc.poll() is None:proc.send_signal(signal.SIGINT)
             try:proc.wait(timeout=15)

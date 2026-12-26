@@ -21,7 +21,7 @@ phrunner_on_request(static function(array $r) use ($state):array {
 });
 ''')
     env=dict(os.environ)
-    env.pop('PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
+    env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     for mode,port in [('inline',18094),('classic',18095),('stock',18096)]:
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode=="inline").lower()}\n')
@@ -67,4 +67,4 @@ phrunner_on_request(static function(array $r) use ($state):array {
                 try:p.wait(timeout=20)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             if mode!='stock':assert p.returncode==0,p.returncode
-print('PHRUNNER_INLINE_PERSISTENT_OK same index native and portable fallback',flush=True)
+print('TENSEKAI_INLINE_PERSISTENT_OK same index native and portable fallback',flush=True)

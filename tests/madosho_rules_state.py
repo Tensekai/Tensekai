@@ -60,7 +60,7 @@ try:
                 assert p.returncode==0,logfile.read_text()
             p=start()
             try:
-                wait_for(lambda:'PHRUNNER_HANDOFF_READY' in logfile.read_text())
+                wait_for(lambda:'TENSEKAI_HANDOFF_READY' in logfile.read_text())
                 a=info('a.test');b=info('b.test')
                 for state in states.values():assert state.stat().st_uid==0 and state.stat().st_mode&0o777==0o600
                 assert get('a.test','/secret.txt')[0]==403 and get('b.test','/secret.txt')[0]==200
@@ -78,14 +78,14 @@ try:
                 (base/'a.test'/'Madosho.rules').unlink()
                 stop(p)
                 p=start()
-                wait_for(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==2)
+                wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 assert get('a.test','/secret.txt')[0]==403 and get('a.test','/old')[0]==301
                 publish('a.test','')
                 wait_for(lambda:get('a.test','/secret.txt')[0]==200)
                 assert states['a.test'].read_bytes()==b''
                 stop(p)
                 p=start()
-                wait_for(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==3)
+                wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==3)
                 assert get('a.test','/secret.txt')[0]==200 and get('b.test','/secret.txt')[0]==200
             finally:stop(p)
         assert not list(parent.glob('saker-site-*'))

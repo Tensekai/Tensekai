@@ -5,11 +5,11 @@ binary,source,out=map(lambda a:pathlib.Path(a).resolve(),sys.argv[1:4])
 out.mkdir(parents=True,exist_ok=True)
 php=binary.parent/'php'
 assert php.is_file()
-env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_PROBE_','TENSEKAI_CI_','TENSEKAI_CORE_','SAKER_EXPERIMENTAL_','SAKER_COMPARE_','PHRUNNER_'))}
-env.update(APP_ENV='prod',APP_DEBUG='0',SAKER_FIXTURE_DB='0',SAKER_FIXTURE_DB_ENGINE='none',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',
-           PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='framework',
-           PHRUNNER_PG_POOL_1_MAX='64',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
-           PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
+env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_PROBE_','TENSEKAI_CI_','TENSEKAI_CORE_','TENSEKAI_EXPERIMENTAL_','TENSEKAI_COMPARE_','TENSEKAI_'))}
+env.update(APP_ENV='prod',APP_DEBUG='0',TENSEKAI_FIXTURE_DB='0',TENSEKAI_FIXTURE_DB_ENGINE='none',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',
+           TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',
+           TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
+           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
 ROUTES=r"""
         $routes->add('train_json','/__pgo_train/json')->controller([$this,'pgoTrain'])->methods(['GET','POST']);
         $routes->add('train_sql','/__pgo_train/sql')->controller([$this,'pgoSql'])->methods(['GET']);

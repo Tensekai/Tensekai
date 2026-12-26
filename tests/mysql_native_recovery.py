@@ -14,9 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / 'benchmark-results/mysql/native-recovery'
 OUT.mkdir(parents=True, exist_ok=True)
 # Explicitly restrict the destructive test to the CI container and database.
-assert os.environ.get('PHRUNNER_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
-assert os.environ.get('PHRUNNER_PROXY_UPSTREAM') == '127.0.0.1:13306'
-assert os.environ.get('PHRUNNER_PROXY_DB') == 'phrunner_ci'
+assert os.environ.get('TENSEKAI_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
+assert os.environ.get('TENSEKAI_PROXY_UPSTREAM') == '127.0.0.1:13306'
+assert os.environ.get('TENSEKAI_PROXY_DB') == 'phrunner_ci'
 
 def sql(statement):
     result = subprocess.run(
@@ -33,8 +33,8 @@ def get(path):
 
 def exercise(physical):
     transport = 'physical' if physical else 'actor'
-    env = dict(os.environ, PHRUNNER_NATIVE_MYSQL='1', PHRUNNER_NATIVE_BATCH_RESET='1',
-               PHRUNNER_NATIVE_PHYSICAL=str(int(physical)), PHRUNNER_PROXY_MAX='1')
+    env = dict(os.environ, TENSEKAI_NATIVE_MYSQL='1', TENSEKAI_NATIVE_BATCH_RESET='1',
+               TENSEKAI_NATIVE_PHYSICAL=str(int(physical)), TENSEKAI_PROXY_MAX='1')
     path = OUT / f'{transport}.log'
     with path.open('wb') as log:
         proc = subprocess.Popen([str(ROOT/'target/release/phrunner'),

@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='classic-discovery-',dir=os.environ['RUN
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     cfg=root/'server.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
-    env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_CI_','TENSEKAI_PROBE_','PHRUNNER_','SAKER_EXPERIMENTAL_')) and k!='GITHUB_ACTIONS'}
+    env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_CI_','TENSEKAI_PROBE_','TENSEKAI_','TENSEKAI_EXPERIMENTAL_')) and k!='GITHUB_ACTIONS'}
     env['PHP_INI_SCAN_DIR']=''
     with (root/'server.log').open('wb') as log:
         proc=subprocess.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=subprocess.STDOUT)

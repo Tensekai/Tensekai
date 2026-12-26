@@ -135,7 +135,7 @@ if __name__=='__main__':
                 return r.status,r.getheader('Alt-Svc'),json.loads(r.read())
             finally:c.close()
         with log.open('wb') as out:
-            p=subprocess.Popen([str(BIN),'--config',str(config)],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,env={**os.environ,'SAKER_HTTP3_TEST_TRACE':'1'})
+            p=subprocess.Popen([str(BIN),'--config',str(config)],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,env={**os.environ,'TENSEKAI_HTTP3_TEST_TRACE':'1'})
             try:
                 for _ in range(200):
                     if p.poll() is not None:raise RuntimeError(log.read_text())

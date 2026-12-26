@@ -267,8 +267,8 @@ pub fn install_runtime_package(args:&[String])->Result<()>{
     let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
     let result=(||->Result<()>{writeln!(file,"{revision_name}")?;file.sync_all()?;unchanged()?;fs::rename(&tmp,&marker)?;Ok(())})();
     if result.is_err(){let _=fs::remove_file(&tmp);}result?;
-    if let Err(e)=File::open(dir).and_then(|f|f.sync_all()){eprintln!("SAKER_RUNTIME_INSTALL_DURABILITY_WARNING: {e}");}
-    println!("SAKER_RUNTIME_INSTALL_REQUESTED runtime={id} revision={revision_name}");
+    if let Err(e)=File::open(dir).and_then(|f|f.sync_all()){eprintln!("TENSEKAI_RUNTIME_INSTALL_DURABILITY_WARNING: {e}");}
+    println!("TENSEKAI_RUNTIME_INSTALL_REQUESTED runtime={id} revision={revision_name}");
     Ok(())
 }
 
@@ -283,7 +283,7 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
     let names=crate::php_ini_migration::catalog(&discover_ini_inventory(&runtime,"")?)?;
     let values=crate::ini_portable::parse(&read_toml(&defaults)?)?;
     if values.keys().any(|k|!names.contains(k)){return Err("runtime package defaults contain unregistered directives".into())}
-    println!("SAKER_RUNTIME_PACKAGE_VERIFIED php={} cli={}",runtime.php_version,runtime.cli.is_some());
+    println!("TENSEKAI_RUNTIME_PACKAGE_VERIFIED php={} cli={}",runtime.php_version,runtime.cli.is_some());
     Ok(())
 }
 #[derive(Deserialize)]
@@ -619,7 +619,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         }
         if site.shared_downloads&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("shared downloads require isolated cgroups".into())}
         if site.persist_madosho_rules&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected Madosho.rules persistence requires isolated cgroups".into())}
-        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_SNAPSHOT_RESTART"|"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"TENSEKAI_MADOSHO_RULES_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
+        if site.env.keys().any(|k|!approved_worker_env(k)){return Err("invalid worker env key".into())}
         site.hosts.sort();
         let watch=if let Some(d)=site.deploy.as_mut(){
             if d.source_owner_uid.is_some_and(|u|u<1000||u==65534||u==u32::MAX)||d.source_owner_uid.is_some()&&d.source_root.is_none(){return Err("invalid authorized source owner".into())}
@@ -699,7 +699,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         if let Some(a)=&audit_sink{a.emit("worker_started",Some(&site.hosts[0]),Some(child.id()),Some(0),Some(true));}
         managed.push(Managed{site,slot,child:Some(child),generation,retired:None,group,watch,source,sequence:0,owner_input,quic,started:Instant::now(),retry_at:Instant::now(),attempts:0,downloads,download_cleanup:Instant::now()});
     }
-    println!("PHRUNNER_MASTER_WORKERS_READY count={}",managed.len());
+    println!("TENSEKAI_MASTER_WORKERS_READY count={}",managed.len());
     let rt=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let process_fleet=crate::process_fleet::Fleet::start(prepared_processes,cfg.process_state_dir.clone(),cgroup_parent.clone(),process_sites)?;
     if let Some(a)=&audit_sink{a.emit("master_ready",None,Some(std::process::id()),None,Some(true));}
@@ -718,8 +718,8 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
                         Ok(candidate)
                     })();
                     match result{
-                        Ok(candidate)=>{runtimes=candidate;if let Some(a)=&monitor_audit{a.emit("catalog_activated",None,None,None,Some(true));}println!("PHRUNNER_CATALOG_ACTIVATED runtimes={}",runtimes.len());},
-                        Err(e)=>{if let Some(a)=&monitor_audit{a.emit("catalog_rejected",None,None,None,Some(false));}eprintln!("PHRUNNER_CATALOG_REJECTED: {e}");},
+                        Ok(candidate)=>{runtimes=candidate;if let Some(a)=&monitor_audit{a.emit("catalog_activated",None,None,None,Some(true));}println!("TENSEKAI_CATALOG_ACTIVATED runtimes={}",runtimes.len());},
+                        Err(e)=>{if let Some(a)=&monitor_audit{a.emit("catalog_rejected",None,None,None,Some(false));}eprintln!("TENSEKAI_CATALOG_REJECTED: {e}");},
                     }
                 }
             }
@@ -753,7 +753,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
                                         let uses_tls=if m.site.public_http{false}else{tls};
                                         if let Err(e)=deploy(m,next,&runtimes,&stop_worker,address,uses_tls){
                                             if let Some(a)=&monitor_audit{a.emit("deploy_rejected",Some(&m.site.hosts[0]),None,Some(m.sequence),Some(false));}
-                                            eprintln!("PHRUNNER_DEPLOY_REJECTED host={} error={e}",m.site.hosts[0]);
+                                            eprintln!("TENSEKAI_DEPLOY_REJECTED host={} error={e}",m.site.hosts[0]);
                                         }else if let Some(a)=&monitor_audit{a.emit("deploy_activated",Some(&m.site.hosts[0]),m.child.as_ref().map(|c|c.id()),Some(m.sequence),Some(true));}
                                     }
                                 }else if m.watch.as_ref().and_then(|w|w.desired().ok()).as_ref()==Some(&m.site.config)
@@ -774,11 +774,11 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
                         },
                         Ok(Some(_))=>{
                             if let Some(a)=&monitor_audit{a.emit("worker_exit",Some(&m.site.hosts[0]),Some(child.id()),Some(m.sequence),None);}
-                            eprintln!("PHRUNNER_WORKER_EXIT pid={} (other sites remain active)",child.id());
+                            eprintln!("TENSEKAI_WORKER_EXIT pid={} (other sites remain active)",child.id());
                             if let Ok(mut slot)=m.slot.write(){*slot=None;}
                             m.child.take();m.quic.take();m.owner_input.take();
                             if let Some(g)=m.generation.as_ref().or(m.group.as_ref()){
-                                if let Err(e)=g.clear(){eprintln!("PHRUNNER_CGROUP_CLEAR_FAILED: {e}");}
+                                if let Err(e)=g.clear(){eprintln!("TENSEKAI_CGROUP_CLEAR_FAILED: {e}");}
                             }
                             if m.started.elapsed()>=Duration::from_secs(60){m.attempts=0;}
                             m.retry_at=Instant::now()+Duration::from_millis(250u64<<m.attempts.min(5));
@@ -794,12 +794,12 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
                         if let Ok(mut slot)=m.slot.write(){*slot=Some(channel);}
                          if let Some(q)=&quic{q.publish();}m.quic=quic;
                         if let Some(a)=&monitor_audit{a.emit("worker_restarted",Some(&m.site.hosts[0]),Some(pid),Some(m.sequence),Some(true));}
-                        println!("PHRUNNER_WORKER_RESTART pid={pid} attempt={}",m.attempts);
+                        println!("TENSEKAI_WORKER_RESTART pid={pid} attempt={}",m.attempts);
                     }
                     Err(_)=>{
                         m.retry_at=Instant::now()+Duration::from_millis(250u64<<m.attempts.min(5));
                         if let Some(a)=&monitor_audit{a.emit("worker_restart_failed",Some(&m.site.hosts[0]),None,Some(m.sequence),Some(false));}
-                        eprintln!("PHRUNNER_WORKER_RESTART_FAILED attempt={} circuit_open={}",m.attempts,m.attempts>=5);
+                        eprintln!("TENSEKAI_WORKER_RESTART_FAILED attempt={} circuit_open={}",m.attempts,m.attempts>=5);
                     }
                 }
             }
@@ -1097,25 +1097,25 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         let identity=site.uid.zip(site.gid);
         let mut cmd=Command::new(&runtime);
         cmd.arg("--handoff-fd").arg(fd.to_string()).arg("--config").arg(config)
-            .env_clear().envs(&site.env).env("PHRUNNER_HANDOFF_READY_ACK","1");
-        if site.restart_snapshot{cmd.env("PHRUNNER_SNAPSHOT_RESTART","1");}
-        if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("PHRUNNER_REQUIRE_K128_DEPLOY","1");}
-        if site.public_tls{cmd.env("PHRUNNER_PUBLIC_TLS_HANDOFF","1");}
-        if pending_tls{cmd.env("PHRUNNER_INITIAL_TLS_PENDING","1");}
-        if site.public_http{cmd.env("PHRUNNER_PUBLIC_HTTP_HANDOFF","1");}
+            .env_clear().envs(&site.env).env("TENSEKAI_HANDOFF_READY_ACK","1");
+        if site.restart_snapshot{cmd.env("TENSEKAI_SNAPSHOT_RESTART","1");}
+        if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("TENSEKAI_REQUIRE_K128_DEPLOY","1");}
+        if site.public_tls{cmd.env("TENSEKAI_PUBLIC_TLS_HANDOFF","1");}
+        if pending_tls{cmd.env("TENSEKAI_INITIAL_TLS_PENDING","1");}
+        if site.public_http{cmd.env("TENSEKAI_PUBLIC_HTTP_HANDOFF","1");}
         if let Some(http)=site.secondary_http{
-            cmd.env("PHRUNNER_DUAL_HTTP_HANDOFF",http.to_string());
-            if let Some(webroot)=site.acme_webroot.as_ref(){crate::acme_http01::challenge_dir(webroot)?;cmd.env("PHRUNNER_DUAL_ACME_WEBROOT",webroot);}
+            cmd.env("TENSEKAI_DUAL_HTTP_HANDOFF",http.to_string());
+            if let Some(webroot)=site.acme_webroot.as_ref(){crate::acme_http01::challenge_dir(webroot)?;cmd.env("TENSEKAI_DUAL_ACME_WEBROOT",webroot);}
         }
-        if let Some(fd)=download_fd{cmd.env("PHRUNNER_DOWNLOAD_BROKER_FD",fd.to_string());}
-        if let Some(fd)=quic_fd{cmd.env("PHRUNNER_QUIC_RELAY_FD",fd.to_string());}
+        if let Some(fd)=download_fd{cmd.env("TENSEKAI_DOWNLOAD_BROKER_FD",fd.to_string());}
+        if let Some(fd)=quic_fd{cmd.env("TENSEKAI_QUIC_RELAY_FD",fd.to_string());}
         if let Some(fd)=admission_scope_fd{cmd.env("TENSEKAI_MANAGED_SCOPE_FD",fd.to_string());}
         if let Some(fd)=admission_cli_fd{cmd.env("TENSEKAI_MANAGED_CLI_FD",fd.to_string());}
         if let Some(fd)=plan_fd{cmd.env("TENSEKAI_MANAGED_PLAN_OFFER_FD",fd.to_string());}
         if let Some(state_fd)=state_fd{cmd.env("TENSEKAI_MADOSHO_RULES_STATE_FD",state_fd.to_string());}
-        if let Some(version)=&expected_php{cmd.env("PHRUNNER_EXPECTED_PHP_VERSION",version);}
-        if !managed_extensions.is_empty(){cmd.env("PHRUNNER_MANAGED_EXTENSIONS",managed_extensions);}
-        if site.validate_portable_ini{cmd.env("PHRUNNER_VERIFY_LOCKED_INI","1");}
+        if let Some(version)=&expected_php{cmd.env("TENSEKAI_EXPECTED_PHP_VERSION",version);}
+        if !managed_extensions.is_empty(){cmd.env("TENSEKAI_MANAGED_EXTENSIONS",managed_extensions);}
+        if site.validate_portable_ini{cmd.env("TENSEKAI_VERIFY_LOCKED_INI","1");}
         // Only async-signal-safe system calls between fork and exec.
         unsafe{cmd.pre_exec(move||{
             constrain_site_child(attach.as_ref(),identity,parent)?;
@@ -1487,7 +1487,7 @@ pub fn stage_php_revision(args:&[String])->Result<()>{
     // Receipt exists only after successful staging. Failed artifacts cannot
     // be approved through the management command.
     create(dir,&receipt_path,toml::to_string(&receipt)?.as_bytes(),0,0o600)?;
-    println!("SAKER_PHP_REVISION_STAGED runtime={} revision={name}",args[2]);
+    println!("TENSEKAI_PHP_REVISION_STAGED runtime={} revision={name}",args[2]);
     Ok(())
 }
 
@@ -1560,9 +1560,9 @@ pub fn approve_php_revision(args:&[String])->Result<()>{
     drop(out);
     if result.is_err(){let _=fs::remove_file(&tmp);return result}
     if let Err(e)=File::open(dir).and_then(|d|d.sync_all()){
-        eprintln!("SAKER_PHP_APPROVAL_DURABILITY_WARNING: {e}");
+        eprintln!("TENSEKAI_PHP_APPROVAL_DURABILITY_WARNING: {e}");
     }
-    println!("SAKER_PHP_REVISION_REQUESTED revision={name}");
+    println!("TENSEKAI_PHP_REVISION_REQUESTED revision={name}");
     Ok(())
 }
 
@@ -1591,7 +1591,7 @@ pub fn notify_tls(args:&[String])->Result<()>{
     let cfg:Config=toml::from_str(&read_toml(&master)?)?;
     if !cfg.isolate_users{return Err("TLS notifications require isolated administrator master".into())}
     let Some(policy)=cfg.tls_notifications.as_ref()else{
-        println!("SAKER_TLS_NOTIFY_DISABLED");return Ok(())
+        println!("TENSEKAI_TLS_NOTIFY_DISABLED");return Ok(())
     };
     crate::tls_notifications::deliver(policy,args.len()==2)
 }
@@ -1636,7 +1636,7 @@ fn scheduled_tls(args:&[String],selection:bool)->Result<()>{
             if selection||plan||status||fallback.standby_certificate.is_none()&&policy.enabled{
                 fallbacks.push(hosts[0].clone());
             }else if fallback.standby_certificate.is_none(){
-                println!("SAKER_TLS_STANDBY_DISABLED host={}",hosts[0]);
+                println!("TENSEKAI_TLS_STANDBY_DISABLED host={}",hosts[0]);
             }
         }
         if let Some(email)=site.acme_email.as_ref(){
@@ -1650,7 +1650,7 @@ fn scheduled_tls(args:&[String],selection:bool)->Result<()>{
             hosts.sort();
             if !selection{
                 if policy.enabled||status{enrolled.push((hosts[0].clone(),email.clone()));}
-                else{println!("SAKER_ACME_RENEW_DISABLED host={}",hosts[0]);}
+                else{println!("TENSEKAI_ACME_RENEW_DISABLED host={}",hosts[0]);}
             }
         }
     }
@@ -1661,33 +1661,33 @@ fn scheduled_tls(args:&[String],selection:bool)->Result<()>{
     for host in &fallbacks{
         if protected_digest(&master,true)?!=hash{return Err("ACME master changed during scheduled pass".into())}
         let mode=if plan||status{"--plan"}else if selection{"--apply"}else{"--prepare"};
-        println!("SAKER_TLS_FAILOVER_SITE host={host} mode={mode}");
+        println!("TENSEKAI_TLS_FAILOVER_SITE host={host} mode={mode}");
         let a=[args[0].clone(),host.clone(),mode.to_owned()];
         if failover_tls(&a).is_err(){
             fallback_failures+=1;
-            eprintln!("SAKER_TLS_FAILOVER_SITE_FAILED host={host} mode={mode}");
+            eprintln!("TENSEKAI_TLS_FAILOVER_SITE_FAILED host={host} mode={mode}");
             if !plan&&!status{crate::tls_notifications::emit(cfg.tls_notifications.as_ref(),host,if selection{"failover-failed"}else{"standby-failed"},None,None);}
         }
     }
-    println!("SAKER_TLS_FAILOVER_SUMMARY enrolled={} failed={fallback_failures} plan={plan} status={status} selection={selection}",fallbacks.len());
+    println!("TENSEKAI_TLS_FAILOVER_SUMMARY enrolled={} failed={fallback_failures} plan={plan} status={status} selection={selection}",fallbacks.len());
     if selection{
         if fallback_failures!=0{return Err("one or more failover sites failed; inspect accepted revision and logs".into())}
         return Ok(())
     }
     for (host,email) in &enrolled{
         if protected_digest(&master,true)?!=hash{return Err("ACME master changed during renewal pass".into())}
-        println!("SAKER_ACME_RENEW_SITE host={host}");
+        println!("TENSEKAI_ACME_RENEW_SITE host={host}");
         // Each site validates accepted state and obtains its own issuance lock.
         // Explicitly use the native renewal path, never Certbot.
         let a=[args[0].clone(),host.clone(),email.clone(),if plan{"--plan".into()}else if status{"--status".into()}else{"--renew".into()}];
         if issue_tls(&a).is_err(){
             failures+=1;
             // Sanitized logs; no certificate contents or account credentials.
-            eprintln!("SAKER_ACME_RENEW_SITE_FAILED host={host}");
+            eprintln!("TENSEKAI_ACME_RENEW_SITE_FAILED host={host}");
             if !plan&&!status{crate::tls_notifications::emit(cfg.tls_notifications.as_ref(),host,"renewal-failed",None,None);}
         }
     }
-    println!("SAKER_ACME_RENEW_SUMMARY enrolled={} failed={failures} plan={plan} status={status}",enrolled.len());
+    println!("TENSEKAI_ACME_RENEW_SUMMARY enrolled={} failed={failures} plan={plan} status={status}",enrolled.len());
     if failures!=0||fallback_failures!=0{return Err("one or more ACME or standby preparation sites failed; inspect accepted revision and logs".into())}
     Ok(())
 }
@@ -1718,7 +1718,7 @@ pub fn issue_tls(args:&[String])->Result<()>{
     }
     if site.acme_fallback.is_some(){return Err("manual-primary site requires dedicated failover management; ordinary ACME issue would replace primary".into())}
     let policy=cfg.acme_renewal.effective(site.acme_renewal)?;
-    if mode=="--renew"&&!policy.enabled{println!("SAKER_ACME_RENEW_DISABLED host={host}");return Ok(())}
+    if mode=="--renew"&&!policy.enabled{println!("TENSEKAI_ACME_RENEW_DISABLED host={host}");return Ok(())}
     let webroot=site.acme_webroot.as_ref().ok_or("missing ACME webroot")?;
     let challenge_dir=crate::acme_http01::challenge_dir(webroot)?;
     let mut hosts=site.hosts.iter().map(|h|h.to_ascii_lowercase()).collect::<Vec<_>>();
@@ -1738,8 +1738,8 @@ pub fn issue_tls(args:&[String])->Result<()>{
     if observer::revision(&marker)?!=active{return Err("deployment pending; restore accepted marker before ACME".into())}
     // Stable across aliases; hash avoids filesystem name length problems.
     let lineage=format!("sakerphp-{}",stage_digest(&hosts.join(",")));
-    println!("SAKER_ACME_ISSUE_PLAN lineage={lineage} domains={}",hosts.join(","));
-    if mode=="--plan"{println!("SAKER_ACME_CLIENT native renewal_enabled={} strategy={:?} percent={}",policy.enabled,policy.strategy,policy.percent);return Ok(())}
+    println!("TENSEKAI_ACME_ISSUE_PLAN lineage={lineage} domains={}",hosts.join(","));
+    if mode=="--plan"{println!("TENSEKAI_ACME_CLIENT native renewal_enabled={} strategy={:?} percent={}",policy.enabled,policy.strategy,policy.percent);return Ok(())}
     // Offline status never locks, writes, contacts the CA or changes revisions.
     // It describes the accepted marker, not a guarantee of live socket state.
     if mode=="--status"{
@@ -1755,16 +1755,16 @@ pub fn issue_tls(args:&[String])->Result<()>{
             if policy.strategy==crate::acme_policy::Strategy::Ari{
                 if let Some(cached)=crate::acme_client::cached_ari(dir,&lineage,&leaf)?{target=cached;source="ari-cached";}
             }
-            println!("SAKER_ACME_STATUS host={host} enabled={} source={source} not_before={} expires={} remaining_seconds={} target={target}",policy.enabled,leaf.start,leaf.end,leaf.end.saturating_sub(now));
+            println!("TENSEKAI_ACME_STATUS host={host} enabled={} source={source} not_before={} expires={} remaining_seconds={} target={target}",policy.enabled,leaf.start,leaf.end,leaf.end.saturating_sub(now));
             leaf_key=leaf.digest;
         }else{
-            println!("SAKER_ACME_STATUS host={host} enabled={} certificate=pending",policy.enabled);
+            println!("TENSEKAI_ACME_STATUS host={host} enabled={} certificate=pending",policy.enabled);
         }
         if let Some(r)=crate::acme_client::renewal_status(dir,&lineage,&leaf_key)?{
-            println!("SAKER_ACME_RETRY_STATUS host={host} attempts={} outcome={:?} next_retry={}",r.attempts,r.outcome,r.next_retry);
+            println!("TENSEKAI_ACME_RETRY_STATUS host={host} attempts={} outcome={:?} next_retry={}",r.attempts,r.outcome,r.next_retry);
         }
         if let Some(until)=crate::acme_client::ca_retry_until(dir,&lineage,false)?{
-            println!("SAKER_ACME_CA_RETRY_STATUS host={host} until={until} deferred={}",until>now);
+            println!("TENSEKAI_ACME_CA_RETRY_STATUS host={host} until={until} deferred={}",until>now);
         }
         return Ok(())
     }
@@ -1787,7 +1787,7 @@ pub fn issue_tls(args:&[String])->Result<()>{
             let leaf=crate::acme_policy::leaf(&path)?;
             leaf_key=leaf.digest.clone();
             if let Some(level)=crate::acme_policy::expiry_alert(now,leaf.end){
-                eprintln!("SAKER_ACME_ALERT host={host} level={level} expires={} remaining_seconds={}",leaf.end,leaf.end.saturating_sub(now));
+                eprintln!("TENSEKAI_ACME_ALERT host={host} level={level} expires={} remaining_seconds={}",leaf.end,leaf.end.saturating_sub(now));
                 crate::tls_notifications::expiry(cfg.tls_notifications.as_ref(),&host,"active",level,&leaf);
             }
             let mut due=crate::acme_policy::fractional(leaf.start,leaf.end,policy.percent)?;
@@ -1797,16 +1797,16 @@ pub fn issue_tls(args:&[String])->Result<()>{
                     due=target;source="ari";replaces=leaf.id.clone();
                 }
             }
-            println!("SAKER_ACME_RENEW_POLICY host={host} source={source} target={due} expires={}",leaf.end);
-            if now<due{println!("SAKER_ACME_RENEWAL_NOT_DUE host={host}");return Ok(())}
+            println!("TENSEKAI_ACME_RENEW_POLICY host={host} source={source} target={due} expires={}",leaf.end);
+            if now<due{println!("TENSEKAI_ACME_RENEWAL_NOT_DUE host={host}");return Ok(())}
         }else{
             if !site.initial_tls{return Err("certificate-free revision is not an initial TLS site".into())}
-            eprintln!("SAKER_ACME_ALERT host={host} level=pending certificate=missing");
+            eprintln!("TENSEKAI_ACME_ALERT host={host} level=pending certificate=missing");
             crate::tls_notifications::emit(cfg.tls_notifications.as_ref(),&host,"certificate-pending",None,None);
         }
         if let Some(r)=crate::acme_client::renewal_status(dir,&lineage,&leaf_key)?{
             if now<r.next_retry{
-                eprintln!("SAKER_ACME_RETRY_DEFERRED host={host} attempts={} outcome={:?} next_retry={}",r.attempts,r.outcome,r.next_retry);
+                eprintln!("TENSEKAI_ACME_RETRY_DEFERRED host={host} attempts={} outcome={:?} next_retry={}",r.attempts,r.outcome,r.next_retry);
                 return Ok(())
             }
         }
@@ -1814,7 +1814,7 @@ pub fn issue_tls(args:&[String])->Result<()>{
         recovered=crate::acme_client::recover_issued(dir,&lineage,recovery.as_ref().ok_or("missing renewal recovery scope")?,now)?;
         if recovered.is_none(){
             if let Some(until)=crate::acme_client::ca_retry_until(dir,&lineage,false)?{
-                if until>now{eprintln!("SAKER_ACME_CA_RETRY_DEFERRED host={host} until={until}");return Ok(())}
+                if until>now{eprintln!("TENSEKAI_ACME_CA_RETRY_DEFERRED host={host} until={until}");return Ok(())}
             }
         }
         attempt=crate::acme_client::renewal_begin(dir,&lineage,&leaf_key,now)?;
@@ -1825,12 +1825,12 @@ pub fn issue_tls(args:&[String])->Result<()>{
             let staging=mode=="--dry-run";
             let source_hash=protected_digest(&active,false)?;
             let output=if let Some(material)=recovered{
-                println!("SAKER_ACME_RECOVER_ISSUED host={host}");
+                println!("TENSEKAI_ACME_RECOVER_ISSUED host={host}");
                 Some(material)
             }else{
                 crate::acme_client::issue(&challenge_dir,dir,&lineage,&hosts,email,staging,replaces,recovery.as_ref())?
             };
-            let Some((cert,key))=output else{println!("SAKER_ACME_DRY_RUN_OK no deployment");return Ok(())};
+            let Some((cert,key))=output else{println!("TENSEKAI_ACME_DRY_RUN_OK no deployment");return Ok(())};
             if protected_digest(&master,true)?!=stage_digest(&master_text)||
                 observer::revision(&state)?!=active||observer::revision(&marker)?!=active||protected_digest(&active,false)?!=source_hash{
                 return Err("ACME configuration changed; certificate retained for manual reconciliation".into())
@@ -1844,8 +1844,8 @@ pub fn issue_tls(args:&[String])->Result<()>{
             let successful=result.is_ok();
             let count=r.attempts;let next=r.next_retry;
             crate::acme_client::renewal_finish(dir,&lineage,r,successful)?;
-            if successful{println!("SAKER_ACME_PUBLICATION_REQUESTED host={host} attempts={count} next_retry={next}")}
-            else{eprintln!("SAKER_ACME_ALERT host={host} level=renewal-failed attempts={count} next_retry={next}")}
+            if successful{println!("TENSEKAI_ACME_PUBLICATION_REQUESTED host={host} attempts={count} next_retry={next}")}
+            else{eprintln!("TENSEKAI_ACME_ALERT host={host} level=renewal-failed attempts={count} next_retry={next}")}
         }
         return result
     }
@@ -1869,7 +1869,7 @@ pub fn issue_tls(args:&[String])->Result<()>{
     let status=cmd.env_clear().env("PATH","/usr/bin:/bin").env("HOME","/root")
         .env("LC_ALL","C").current_dir("/").stdin(Stdio::null()).status()?;
     if !status.success(){return Err("ACME Certbot issuance failed; no TLS revision requested".into())}
-    if mode=="--certbot-dry-run"{println!("SAKER_ACME_DRY_RUN_OK no deployment");return Ok(())}
+    if mode=="--certbot-dry-run"{println!("TENSEKAI_ACME_DRY_RUN_OK no deployment");return Ok(())}
     // Never deploy a staging certificate or publish after the master changed.
     if protected_digest(&master,true)?!=stage_digest(&master_text){
         return Err("ACME master changed; certificate retained for manual reconciliation".into())
@@ -1982,7 +1982,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
     if prepare_native{
         if explicit{return Err("native preparation requires omitted administrator standby paths".into())}
         let effective=cfg.acme_renewal.effective(site.acme_renewal)?;
-        if !effective.enabled{println!("SAKER_TLS_STANDBY_DISABLED host={host}");return Ok(())}
+        if !effective.enabled{println!("TENSEKAI_TLS_STANDBY_DISABLED host={host}");return Ok(())}
         let mut replaces=None;
         let retry_leaf=if let Some(leaf)=standby.as_ref(){
             if leaf.start>now{return Err("native standby not yet valid".into())}
@@ -1994,7 +1994,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
                 tls_check(cert,key,&standby_ca,&hosts)?;
             }
             if let Some(level)=crate::acme_policy::expiry_alert(now,leaf.end){
-                eprintln!("SAKER_TLS_STANDBY_ALERT host={host} level={level} expires={}",leaf.end);
+                eprintln!("TENSEKAI_TLS_STANDBY_ALERT host={host} level={level} expires={}",leaf.end);
                 crate::tls_notifications::expiry(cfg.tls_notifications.as_ref(),&host,"standby",level,leaf);
             }
             let mut due=crate::acme_policy::fractional(leaf.start,leaf.end,effective.percent)?;
@@ -2004,14 +2004,14 @@ pub fn failover_tls(args:&[String])->Result<()>{
                     due=target;schedule="ari";replaces=leaf.id.clone();
                 }
             }
-            println!("SAKER_TLS_STANDBY_RENEW_POLICY host={host} source={schedule} target={due} expires={}",leaf.end);
+            println!("TENSEKAI_TLS_STANDBY_RENEW_POLICY host={host} source={schedule} target={due} expires={}",leaf.end);
             if standby_usable&&now<due{
-                println!("SAKER_TLS_STANDBY_READY host={host} expires={}",leaf.end);
+                println!("TENSEKAI_TLS_STANDBY_READY host={host} expires={}",leaf.end);
                 return Ok(())
             }
             leaf.digest.clone()
         }else{
-            if !prepare{println!("SAKER_TLS_STANDBY_NOT_DUE host={host}");return Ok(())}
+            if !prepare{println!("TENSEKAI_TLS_STANDBY_NOT_DUE host={host}");return Ok(())}
             if !active_primary{return Err("first standby preparation requires accepted manual primary".into())}
             primary.digest.clone()
         };
@@ -2019,11 +2019,11 @@ pub fn failover_tls(args:&[String])->Result<()>{
         let recovered=crate::acme_client::recover_issued(dir,&lineage,&scope,now)?;
         if recovered.is_none(){
             if let Some(until)=crate::acme_client::ca_retry_until(dir,&lineage,false)?{
-                if until>now{eprintln!("SAKER_TLS_STANDBY_CA_DEFERRED host={host} until={until}");return Ok(())}
+                if until>now{eprintln!("TENSEKAI_TLS_STANDBY_CA_DEFERRED host={host} until={until}");return Ok(())}
             }
         }
         let Some(attempt)=crate::acme_client::renewal_begin(dir,&lineage,&retry_leaf,now)?else{
-            println!("SAKER_TLS_STANDBY_RETRY_DEFERRED host={host}");return Ok(())
+            println!("TENSEKAI_TLS_STANDBY_RETRY_DEFERRED host={host}");return Ok(())
         };
         let result=(||->Result<()>{
             let (cert,key)=if let Some(pair)=recovered{pair}else{
@@ -2041,13 +2041,13 @@ pub fn failover_tls(args:&[String])->Result<()>{
                 return Err("failover source changed before standby commit".into())
             }
             crate::acme_client::commit_standby(dir,&lineage,&cert,&key)?;
-            println!("SAKER_TLS_STANDBY_READY host={host} expires={}",crate::acme_policy::leaf(&cert)?.end);
+            println!("TENSEKAI_TLS_STANDBY_READY host={host} expires={}",crate::acme_policy::leaf(&cert)?.end);
             Ok(())
         })();
         crate::acme_client::renewal_finish(dir,&lineage,attempt,result.is_ok())?;
         return result
     }
-    println!("SAKER_TLS_FAILOVER_STATUS host={host} active={} primary_expires={} standby_expires={} prepare_due={prepare} action={} apply={apply}",
+    println!("TENSEKAI_TLS_FAILOVER_STATUS host={host} active={} primary_expires={} standby_expires={} prepare_due={prepare} action={} apply={apply}",
         if active_primary{"primary"}else if active_previous{"previous-standby"}else{"standby"},primary.end,standby.as_ref().map_or(0,|s|s.end),choice.name());
     // Preflight any currently usable candidate with the same strict
     // validator as rotation. Invalid standby never displaces a primary.
@@ -2059,7 +2059,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
     let (cert,key,selected_ca)=match choice{
         Choice::KeepPrimary|Choice::KeepStandby=>return Ok(()),
         Choice::Unavailable=>{
-            eprintln!("SAKER_TLS_FAILOVER_ALERT host={host} level=unavailable");
+            eprintln!("TENSEKAI_TLS_FAILOVER_ALERT host={host} level=unavailable");
             if apply{crate::tls_notifications::emit(cfg.tls_notifications.as_ref(),&host,"failover-unavailable",None,None);}
             return Err("no eligible failover certificate; existing accepted revision unchanged".into())
         },
@@ -2077,7 +2077,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
     // than the active leaf. All normal trust and publication checks apply.
     rotate_tls_checked(&[args[0].clone(),host.clone(),tls_strpath(cert)?.to_owned(),tls_strpath(key)?.to_owned(),tls_strpath(selected_ca)?.to_owned(),revision],
         false,Some((&active,&source_hash,&master_hash)))?;
-    println!("SAKER_TLS_FAILOVER_PUBLICATION_REQUESTED host={host} action={}",choice.name());
+    println!("TENSEKAI_TLS_FAILOVER_PUBLICATION_REQUESTED host={host} action={}",choice.name());
     crate::tls_notifications::emit(cfg.tls_notifications.as_ref(),&host,"failover-publication-requested",Some(choice.name()),None);
     Ok(())
 }
@@ -2215,7 +2215,7 @@ fn rotate_tls_checked(args:&[String],renewal:bool,expected:Option<(&Path,&str,&s
         // Validate the supplied key and trust even for an unchanged leaf.
         tls_check(&cert,&key,&ca,&hosts)?;
         if old_der==new_der{
-            println!("SAKER_TLS_RENEWAL_UNCHANGED host={host}");
+            println!("TENSEKAI_TLS_RENEWAL_UNCHANGED host={host}");
             return Ok(())
         }
         fn expiry(p:&Path)->Result<String>{
@@ -2263,8 +2263,8 @@ fn rotate_tls_checked(args:&[String],renewal:bool,expected:Option<(&Path,&str,&s
     let result=(||->Result<()>{writeln!(out,"{name}")?;out.sync_all()?;unchanged()?;fs::rename(&tmp,&marker)?;Ok(())})();
     drop(out);
     if result.is_err(){let _=fs::remove_file(&tmp);return result}
-    if let Err(e)=File::open(dir).and_then(|d|d.sync_all()){eprintln!("SAKER_TLS_ROTATION_DURABILITY_WARNING: {e}")}
-    println!("SAKER_TLS_ROTATION_REQUESTED revision={name}");
+    if let Err(e)=File::open(dir).and_then(|d|d.sync_all()){eprintln!("TENSEKAI_TLS_ROTATION_DURABILITY_WARNING: {e}")}
+    println!("TENSEKAI_TLS_ROTATION_REQUESTED revision={name}");
     Ok(())
 }
 
@@ -2387,7 +2387,7 @@ fn deploy(m:&mut Managed,next:PathBuf,catalog:&Catalog,stop:&AtomicBool,listen:S
     unsafe{libc::kill(old.id() as i32,libc::SIGTERM);}
     let drain_seconds=if d.require_k128{60}else{10};
     m.retired=Some(Retired{child:old,group:old_group,deadline:Instant::now()+Duration::from_secs(drain_seconds),_quic:old_quic});
-    println!("PHRUNNER_DEPLOY_ACTIVATED host={} pid={pid} generation={} php={}",m.site.hosts[0],m.sequence,version.as_deref().unwrap_or("unregistered"));
+    println!("TENSEKAI_DEPLOY_ACTIVATED host={} pid={pid} generation={} php={}",m.site.hosts[0],m.sequence,version.as_deref().unwrap_or("unregistered"));
     Ok(())
 }
 
@@ -2537,8 +2537,8 @@ fn import_extension_checked(args:&[String], expected_php:Option<&str>)->Result<(
     let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
     let result=(||->Result<()>{writeln!(file,"{revision_name}")?;file.sync_all()?;fs::rename(&tmp,&marker)?;Ok(())})();
     if result.is_err(){let _=fs::remove_file(&tmp);}result?;
-    if let Err(e)=File::open(dir).and_then(|f|f.sync_all()){eprintln!("PHRUNNER_CATALOG_IMPORT_DURABILITY_WARNING: {e}");}
-    println!("PHRUNNER_EXTENSION_IMPORT_PUBLISHED revision={revision_name} runtime={id} module={name} version={version}");
+    if let Err(e)=File::open(dir).and_then(|f|f.sync_all()){eprintln!("TENSEKAI_CATALOG_IMPORT_DURABILITY_WARNING: {e}");}
+    println!("TENSEKAI_EXTENSION_IMPORT_PUBLISHED revision={revision_name} runtime={id} module={name} version={version}");
     Ok(())
 }
 
@@ -2681,4 +2681,54 @@ mod pending_owner_input_tests {
         assert!(retains_catalog(&old,&old));
     }
 
+}
+
+// Namespaced operator settings only. Internal CI, snapshot, scheduler,
+// runtime, descriptor and handoff flags are never accepted via sites.env.
+// Indexed pool validation still runs in the worker and checks valid ranges,
+// contiguous indices, profile identity and total limits.
+fn approved_worker_env(key:&str)->bool{
+    if key.starts_with("TENSEKAI_APP_"){return true}
+    match key {
+        "TENSEKAI_DB_POOL_MAX_TOTAL"|"TENSEKAI_MYSQL_POOL_COUNT"|"TENSEKAI_PG_POOL_COUNT"|
+        "TENSEKAI_PG_POOL_DSN"|"TENSEKAI_PG_POOL_SIZE"|"TENSEKAI_NATIVE_MYSQL"|
+        "TENSEKAI_NATIVE_PHYSICAL"|"TENSEKAI_NATIVE_LEGACY_HANDSHAKE"|"TENSEKAI_NATIVE_BATCH_RESET"|
+        "TENSEKAI_NATIVE_MYSQL_SYNC_RESET"|"TENSEKAI_NATIVE_MYSQL_POLL_READ"|
+        "TENSEKAI_NATIVE_MYSQL_FIBER_WAIT"|"TENSEKAI_NATIVE_MYSQLI_SCOPED"|
+        "TENSEKAI_NATIVE_MYSQL_KEEPALIVE_SECONDS"|"TENSEKAI_NATIVE_MYSQL_KEEPALIVE_WARM"|
+        "TENSEKAI_NATIVE_MYSQL_KEEPALIVE_TIMEOUT_MS"|"TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS"|
+        "TENSEKAI_NATIVE_PG_KEEPALIVE_WARM"|"TENSEKAI_NATIVE_PG_KEEPALIVE_TIMEOUT_MS"|
+        "TENSEKAI_PROXY_DB"|"TENSEKAI_PROXY_LISTEN"|"TENSEKAI_PROXY_MAX"|
+        "TENSEKAI_PROXY_PASSWORD"|"TENSEKAI_PROXY_PROFILE"|"TENSEKAI_PROXY_UPSTREAM"|
+        "TENSEKAI_PROXY_UPSTREAM_PASSWORD"|"TENSEKAI_PROXY_USER"|
+        "TENSEKAI_LIBPQ_TRACE"|"TENSEKAI_SAPI_PROFILE"|"TENSEKAI_TEST_SITE"=>return true,
+        _=>{}
+    }
+    for (prefix,fields) in [
+        ("TENSEKAI_MYSQL_POOL_",&["NAME","MAX","IDLE_SECONDS","UPSTREAM","USER","DB","PASSWORD","RSA_PUBLIC_KEY","KEEPALIVE_SECONDS","KEEPALIVE_TIMEOUT_MS","KEEPALIVE_WARM"][..]),
+        ("TENSEKAI_PG_POOL_",&["NAME","MAX","IDLE_SECONDS","DSN","KEEPALIVE_SECONDS","KEEPALIVE_TIMEOUT_MS","KEEPALIVE_WARM"][..]),
+    ] {
+        if let Some((index,field))=key.strip_prefix(prefix).and_then(|s|s.split_once('_')){
+            if index.parse::<usize>().is_ok_and(|n|(1..=16).contains(&n)) &&
+               index.parse::<usize>().is_ok_and(|n|n.to_string()==index) && fields.contains(&field){return true}
+        }
+    }
+    false
+}
+#[cfg(test)]
+mod worker_env_namespace_tests{
+    use super::approved_worker_env;
+    #[test] fn operator_namespace_does_not_admit_privileged_selectors(){
+        for key in ["TENSEKAI_CI_PROBE_OWNER","TENSEKAI_PROBE_FIBER_SLOTS","TENSEKAI_CORE_PROFILE",
+            "TENSEKAI_NATIVE_RESOURCE_OVERRIDE","TENSEKAI_SNAPSHOT_RESTART","TENSEKAI_REQUIRE_K128_DEPLOY",
+            "TENSEKAI_MADOSHO_RULES_STATE_FD","TENSEKAI_HANDOFF_READY_ACK","TENSEKAI_EXPECTED_PHP_VERSION",
+            "TENSEKAI_EXPERIMENTAL_FIXED32","TENSEKAI_PG_POOL_01_MAX","TENSEKAI_PG_POOL_17_MAX",
+            "TENSEKAI_PG_POOL_1_UNKNOWN","PHRUNNER_PG_POOL_COUNT"]{
+            assert!(!approved_worker_env(key),"unexpected operator admission {key}");
+        }
+        for key in ["TENSEKAI_APP_NAME","TENSEKAI_TEST_SITE","TENSEKAI_PG_POOL_COUNT",
+            "TENSEKAI_DB_POOL_MAX_TOTAL","TENSEKAI_PG_POOL_1_DSN","TENSEKAI_MYSQL_POOL_16_RSA_PUBLIC_KEY"]{
+            assert!(approved_worker_env(key),"missing operator key {key}");
+        }
+    }
 }

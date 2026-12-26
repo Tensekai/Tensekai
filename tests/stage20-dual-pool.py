@@ -5,8 +5,8 @@ runtime,source,bootstrap,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:5
 framework=sys.argv[5]
 assert framework in ('laravel','symfony')
 out.mkdir(parents=True,exist_ok=True)
-env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_','PHRUNNER_','SAKER_EXPERIMENTAL_','SAKER_COMPARE_')) and k!='GITHUB_ACTIONS'}
-env.update(APP_ENV='testing',APP_DEBUG='false',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',SAKER_FIXTURE_DB='0',SAKER_FIXTURE_DB_ENGINE='none',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',SAKER_FIXTURE_LOCAL_APP='0')
+env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_','TENSEKAI_','TENSEKAI_EXPERIMENTAL_','TENSEKAI_COMPARE_')) and k!='GITHUB_ACTIONS'}
+env.update(APP_ENV='testing',APP_DEBUG='false',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',TENSEKAI_FIXTURE_DB='0',TENSEKAI_FIXTURE_DB_ENGINE='none',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_FIXTURE_LOCAL_APP='0')
 INI="max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nmemory_limit=128M\n"
 FRONT="<?php\ndeclare(strict_types=1);\nrequire_once dirname(__DIR__).'/vendor/autoload.php';\n$factory=static function(){\n    $app=require dirname(__DIR__).'/bootstrap/app.php';\n    $app->instance('fixture.boot',bin2hex(random_bytes(8)));\n    $app->instance('fixture.autoload',bin2hex(random_bytes(8)));\n    $app->scoped('fixture.scope',static fn()=>request()->header('X-Fixture-Identity'));\n    return $app;\n};\n$warmup=static function($app,$kernel){\n    for($i=0;$i<64;$i++){\n        [$status,$headers,$body]=\\Tensekai\\Adapters\\Laravel\\SnapshotDispatcher::dispatch($app,$kernel,'GET','/probe?bench=1','',[]);\n        if($status!==200||$body!=='{\"identity\":null,\"scope\":null,\"cookie\":null,\"header\":null,\"boot\":null,\"autoload\":null}')throw new RuntimeException('neutral prewarm mismatch');\n    }\n    [$status,$headers,$body]=\\Tensekai\\Adapters\\Laravel\\SnapshotDispatcher::dispatch($app,$kernel,'GET','/__sandbox/prewarm','',[]);\n    $row=json_decode($body,true,512,JSON_THROW_ON_ERROR);\n    if($status!==200||$row['previous_config']!==null||$row['previous_binding']!==null||$row['identity']!==null||!$row['request_binding']||!$row['application_binding'])throw new RuntimeException('neutral sandbox prewarm mismatch');\n    \\Tensekai\\Adapters\\Laravel\\SnapshotDispatcher::dispatch($app,$kernel,'GET','/__jit','',[]);\n    error_log(\"TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK\");\n};\nif (\\Tensekai\\Adapters\\Laravel\\Laravel::serve($factory, $warmup)) return;\n$factory()->handleRequest(\\Illuminate\\Http\\Request::capture());\n"
 def port():
@@ -40,13 +40,13 @@ if framework=='symfony':
 import re
 key=sp.check_output(['docker','exec','saker-fixture-mysql','cat','/var/lib/mysql/public_key.pem'],text=True,timeout=10).replace('\x00','').strip()
 assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s*-----END PUBLIC KEY-----',key)
-env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='frameworkpg',
-           PHRUNNER_PG_POOL_1_MAX='32',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
-           PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only',
-           PHRUNNER_MYSQL_POOL_COUNT='1',PHRUNNER_MYSQL_POOL_1_NAME='frameworkmysql',PHRUNNER_MYSQL_POOL_1_MAX='32',
-           PHRUNNER_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',
-           PHRUNNER_MYSQL_POOL_1_USER='phrunner_ci',PHRUNNER_MYSQL_POOL_1_DB='phrunner_ci',
-           PHRUNNER_MYSQL_POOL_1_PASSWORD='phrunner-ci-test-only',PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY=key)
+env.update(TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='frameworkpg',
+           TENSEKAI_PG_POOL_1_MAX='32',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
+           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only',
+           TENSEKAI_MYSQL_POOL_COUNT='1',TENSEKAI_MYSQL_POOL_1_NAME='frameworkmysql',TENSEKAI_MYSQL_POOL_1_MAX='32',
+           TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',
+           TENSEKAI_MYSQL_POOL_1_USER='phrunner_ci',TENSEKAI_MYSQL_POOL_1_DB='phrunner_ci',
+           TENSEKAI_MYSQL_POOL_1_PASSWORD='phrunner-ci-test-only',TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY=key)
 DUAL=r"""
     $opts=[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5];
     $pg=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',$opts);

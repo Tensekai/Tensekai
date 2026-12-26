@@ -173,4 +173,4 @@ with tempfile.TemporaryDirectory(prefix='saker-ws-') as td:
     denied=subprocess.run([str(BIN),'--check-config',str(cfg)],capture_output=True,timeout=10)
     assert denied.returncode!=0
     for server in (backend,tlsbackend):server.shutdown();server.server_close()
-print('SAKER_REVERSE_PROXY_WEBSOCKET_OK',flush=True)
+print('TENSEKAI_REVERSE_PROXY_WEBSOCKET_OK',flush=True)

@@ -92,7 +92,7 @@ def exercise(binary, cli, out, listen, replacement=False, wordpress_root=None):
                 receive, offer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
                 log_path = out / f"managed-pins-{case}.log"
                 with master, satellite, receive, offer, log_path.open("wb") as log, cli.open("rb") as parser:
-                    env = dict(os.environ, PHRUNNER_HANDOFF_READY_ACK="1", TENSEKAI_MANAGED_SCOPE_FD=str(fd),
+                    env = dict(os.environ, TENSEKAI_HANDOFF_READY_ACK="1", TENSEKAI_MANAGED_SCOPE_FD=str(fd),
                                TENSEKAI_MANAGED_CLI_FD=str(parser.fileno()),TENSEKAI_MANAGED_PLAN_OFFER_FD=str(offer.fileno()))
                     proc = subprocess.Popen(
                         [binary, "--handoff-fd", str(satellite.fileno()), "--config", cfg],

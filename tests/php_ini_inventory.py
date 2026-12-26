@@ -55,4 +55,4 @@ for binary,version in BINARIES:
                 try:proc.wait(timeout=20)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
                 assert proc.returncode==0,(p/'worker.log').read_text()
-print('SAKER_PHP_INI_INVENTORY_OK native defaults and directive inventory agree with empty-config embedded runtime',flush=True)
+print('TENSEKAI_PHP_INI_INVENTORY_OK native defaults and directive inventory agree with empty-config embedded runtime',flush=True)

@@ -18,7 +18,7 @@ env=dict(os.environ,TENSEKAI_CI_PROBE_OWNER='1',TENSEKAI_PROBE_FIBER_SLOTS=str(w
          TENSEI_RESET_MODE='tracked' if historic else 'tracked-verified',TENSEI_TRACKED_EPOCH='128',TENSEI_PHASE_TELEMETRY='0',
          TENSEI_NATIVE_PREFIX='all',TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',
          TENSEI_MM_SPLIT='0',TENSEI_MM_EXACT='0',TENSEI_MM_CENSUS='0',
-         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',PHRUNNER_DB_POOL_MAX_TOTAL=str(pool_limit),
+         PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_DB_POOL_MAX_TOTAL=str(pool_limit),
          )
 env.pop('TENSEKAI_CI_MULTI_OWNER_SCHEDULER',None)
 if owners in (4,6,8):env['TENSEKAI_CI_MULTI_OWNER_SCHEDULER']='1'
@@ -27,8 +27,8 @@ config_width=owners in (4,6,8) and width==32
 if config_width:
     env['TENSEKAI_CI_HTTP_ADMISSION_HEADROOM']='2'
 engine='MYSQL' if driver=='mysql' else 'PG'
-prefix=f'PHRUNNER_{engine}_POOL_1_'
-env.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
+prefix=f'TENSEKAI_{engine}_POOL_1_'
+env.update({f'TENSEKAI_{engine}_POOL_COUNT':'1',prefix+'NAME':'scheduler',
             prefix+'MAX':str(pool_limit),prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':
     key=subprocess.check_output(['docker','exec','tensekai-plain-db','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()

@@ -87,7 +87,7 @@ try:
         with logfile.open('wb') as log:
             proc=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
             try:
-                wait(lambda:logfile.read_text().count('PHRUNNER_HANDOFF_READY')==2)
+                wait(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 before=get(HOSTS[0])[1];other=get(OTHER)
                 assert before['https']=='off' and int(before['port'])==HTTP
                 assert get(HOSTS[1])[1]['pid']==before['pid']
@@ -112,7 +112,7 @@ try:
                 assert get(HOSTS[0])[1]['pid']==latest[1]['pid'] and get(OTHER)==other and proc.poll() is None
                 published=marker.read_bytes()
                 no_op=reconcile('second')
-                assert no_op.returncode==0 and 'SAKER_TLS_RENEWAL_UNCHANGED' in no_op.stdout,(no_op.stdout,no_op.stderr)
+                assert no_op.returncode==0 and 'TENSEKAI_TLS_RENEWAL_UNCHANGED' in no_op.stdout,(no_op.stdout,no_op.stderr)
                 older=reconcile('first')
                 assert older.returncode!=0 and 'extend active expiration' in older.stderr,(older.stdout,older.stderr)
                 assert marker.read_bytes()==published and get(HOSTS[0],True)==latest and get(OTHER)==other
@@ -124,7 +124,7 @@ try:
                 try:proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
             assert proc.returncode==0,logfile.read_text()
-    print('SAKER_PEBBLE_ACTIVATION_OK real issued chain, both aliases, initial TLS, renewal, no-op, rollback veto and unchanged other site',flush=True)
+    print('TENSEKAI_PEBBLE_ACTIVATION_OK real issued chain, both aliases, initial TLS, renewal, no-op, rollback veto and unchanged other site',flush=True)
 finally:
     for group in parent.glob('saker-site-*'):
         (group/'cgroup.kill').write_text('1')

@@ -42,4 +42,4 @@ for name in saker sakerphp saker-server; do
     PATH="$tmp/occupied:$tmp/clean" /bin/bash "$check"
     rm "$tmp/occupied/$name"
 done
-printf '%s\n' 'SAKER_CLI_CONFLICT_PREFLIGHT_OK'
+printf '%s\n' 'TENSEKAI_CLI_CONFLICT_PREFLIGHT_OK'

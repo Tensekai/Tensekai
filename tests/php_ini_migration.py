@@ -67,4 +67,4 @@ with tempfile.TemporaryDirectory(prefix='saker-ini-migration-') as td:
     explicit.write_text('precision=1\nprecision=2\n')
     assert plan('overrides',explicit,base/'duplicate.ini').returncode!=0
     assert all(p.read_bytes()==data for p,data in snapshot.items())
-print('PHRUNNER_PHP_INI_MIGRATION_OK exact embedded target inventory changed baseline explicit overrides rejection immutable source candidate startup',flush=True)
+print('TENSEKAI_PHP_INI_MIGRATION_OK exact embedded target inventory changed baseline explicit overrides rejection immutable source candidate startup',flush=True)

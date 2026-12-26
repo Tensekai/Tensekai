@@ -10,8 +10,8 @@ pub struct Client{socket:Mutex<Option<UnixStream>>}
 fn error(c:Code)->Error{match c{Code::Invalid=>Error::Invalid,Code::Unavailable=>Error::Unavailable,Code::Busy=>Error::Busy,Code::Capacity=>Error::Capacity,Code::Entropy=>Error::Entropy}}
 pub fn get()->Option<Arc<Client>>{CLIENT.get().cloned()}
 pub fn install_inherited(handoff:bool)->io::Result<()>{
-    let Some(raw)=std::env::var_os("PHRUNNER_DOWNLOAD_BROKER_FD")else{return Ok(())};
-    std::env::remove_var("PHRUNNER_DOWNLOAD_BROKER_FD");
+    let Some(raw)=std::env::var_os("TENSEKAI_DOWNLOAD_BROKER_FD")else{return Ok(())};
+    std::env::remove_var("TENSEKAI_DOWNLOAD_BROKER_FD");
     let fd:RawFd=raw.to_str().and_then(|s|s.parse().ok()).filter(|n|*n>=3).ok_or_else(||io::Error::other("invalid broker fd"))?;
     if !handoff{return Err(io::Error::other("download broker requires managed handoff"))}
     let mut kind=0i32;let mut len=std::mem::size_of::<i32>() as libc::socklen_t;

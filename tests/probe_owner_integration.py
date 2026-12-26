@@ -40,8 +40,8 @@ def expected_verifications(owner,requests,step):
 
 out.mkdir(parents=True,exist_ok=True)
 suite=json.loads(suite.read_text())
-framework='laravel' if 'SAKER_FIXTURE_LOCAL_APP' in suite['warm_env'] else 'symfony'
-assert framework=='laravel' or 'SAKER_SYMFONY_LOCAL' in suite['warm_env']
+framework='laravel' if 'TENSEKAI_FIXTURE_LOCAL_APP' in suite['warm_env'] else 'symfony'
+assert framework=='laravel' or 'TENSEKAI_SYMFONY_LOCAL' in suite['warm_env']
 cpus=sorted(os.sched_getaffinity(0))
 server=','.join(map(str,cpus[:4]));driver=','.join(map(str,cpus[4:8] or cpus[:4]))
 print('CPU_AFFINITY',server,driver,flush=True)

@@ -146,7 +146,7 @@ pub fn start(settings:Settings)->io::Result<(Arc<Log>,Option<thread::JoinHandle<
             if result.is_err(){
                 counts.write_errors.fetch_add(1,Relaxed);counts.dropped.fetch_add(1,Relaxed);
                 // Fail logging closed on persistent disk errors, not HTTP.
-                failed=true;eprintln!("SAKER_ACCESS_LOG_DISABLED write or rotation failed");
+                failed=true;eprintln!("TENSEKAI_ACCESS_LOG_DISABLED write or rotation failed");
             }
         }
     })?;

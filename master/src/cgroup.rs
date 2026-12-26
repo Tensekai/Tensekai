@@ -196,7 +196,7 @@ impl Group{
 impl Drop for Group{
     fn drop(&mut self){
         if let Err(e)=self.clear().and_then(|_|fs::remove_dir(&self.path)){
-            eprintln!("PHRUNNER_CGROUP_CLEANUP_FAILED: {e}");
+            eprintln!("TENSEKAI_CGROUP_CLEANUP_FAILED: {e}");
         }
     }
 }

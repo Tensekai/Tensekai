@@ -33,17 +33,17 @@ static int number(const char *s,unsigned int min,unsigned int max,unsigned int *
     if(n<min)return 0;*out=n;return 1;
 }
 int pr_mysql_handle_init(void){
-    const char *flag=getenv("SAKER_MYSQL_HANDLE_POOL");
+    const char *flag=getenv("TENSEKAI_MYSQL_HANDLE_POOL");
     if(!flag||eq(flag,"0"))return 0;
-    if(!eq(flag,"1")||eq(getenv("PHRUNNER_NATIVE_MYSQL"),"1")||getenv("PHRUNNER_MYSQL_POOL_COUNT")||getenv("PHRUNNER_DB_POOL_MAX_TOTAL"))return -1;
-    const char *h=getenv("SAKER_MYSQL_HANDLE_HOST"),*u=getenv("SAKER_MYSQL_HANDLE_USER");
-    const char *d=getenv("SAKER_MYSQL_HANDLE_DB"),*p=getenv("SAKER_MYSQL_HANDLE_PASSWORD");
+    if(!eq(flag,"1")||eq(getenv("TENSEKAI_NATIVE_MYSQL"),"1")||getenv("TENSEKAI_MYSQL_POOL_COUNT")||getenv("TENSEKAI_DB_POOL_MAX_TOTAL"))return -1;
+    const char *h=getenv("TENSEKAI_MYSQL_HANDLE_HOST"),*u=getenv("TENSEKAI_MYSQL_HANDLE_USER");
+    const char *d=getenv("TENSEKAI_MYSQL_HANDLE_DB"),*p=getenv("TENSEKAI_MYSQL_HANDLE_PASSWORD");
     if(!eq(h,"127.0.0.1")||!u||!*u||strlen(u)>64||!d||!*d||strlen(d)>64||
        !p||!*p||strlen(p)>1024||
-       !number(getenv("SAKER_MYSQL_HANDLE_PORT"),1,65535,&port)||
-       !number(getenv("SAKER_MYSQL_HANDLE_MAX"),1,64,&limit))return -1;
+       !number(getenv("TENSEKAI_MYSQL_HANDLE_PORT"),1,65535,&port)||
+       !number(getenv("TENSEKAI_MYSQL_HANDLE_MAX"),1,64,&limit))return -1;
     /* PHP putenv() may change or free environment storage during requests. */
-    const char *reset=getenv("SAKER_MYSQL_HANDLE_RESET"),*health=getenv("SAKER_MYSQL_HANDLE_HEALTH");
+    const char *reset=getenv("TENSEKAI_MYSQL_HANDLE_RESET"),*health=getenv("TENSEKAI_MYSQL_HANDLE_HEALTH");
     if(reset&&!eq(reset,"change-user")&&!eq(reset,"command"))return -1;
     if(health&&!eq(health,"ping")&&!eq(health,"local"))return -1;
     reset_command=eq(reset,"command");local_health=eq(health,"local");

@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
         cli('start','--site',HOST,'--name','php-probe','--cwd',str(app),'--restart','never','--','php','-r','echo PHP_VERSION,"|",PHP_SAPI,"|",PHP_ZTS,"|",php_ini_loaded_file();')
         wait(lambda:status('php-probe')['state']['phase']=='completed')
         assert (state/f'site-{UID}-php-probe/stdout.log').read_text()==f'8.5.13|cli|1|{ini}'
-        print('SAKER_MANAGED_PHP_CLI_OK',flush=True)
+        print('TENSEKAI_MANAGED_PHP_CLI_OK',flush=True)
         register('keep');register('stop')
         wait(lambda:status('keep')['state']['phase']=='running' and status('stop')['state']['phase']=='running')
         cli('stop','--site',HOST,'--name','stop')
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
         assert status('php-probe')['state']['phase']=='completed'
         assert not old.intersection(groups()), 'old cgroup ownership not cleaned'
         assert len([x for x in groups() if x.startswith(f'saker-process-{UID}-keep-')])==1
-        print('SAKER_MASTER_CRASH_RESTORE_OK',flush=True)
+        print('TENSEKAI_MASTER_CRASH_RESTORE_OK',flush=True)
         proc.send_signal(signal.SIGTERM);proc.wait(timeout=35);proc=None
         wait(lambda:not groups())
     except Exception:

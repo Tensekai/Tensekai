@@ -119,13 +119,13 @@ fn greeting(id:u32,nonce:&[u8;20])->Vec<u8>{
 struct Settings{listen:SocketAddr,upstream:SocketAddr,user:Vec<u8>,db:Vec<u8>,password:Vec<u8>,upstream_password:Vec<u8>,max:usize,rsa_key:Option<RsaPublicKey>}
 impl Settings{
     fn from_env(native:bool)->Result<Self>{
-        if !native && std::env::var("PHRUNNER_EXPERIMENTAL_MYSQL_PROXY").as_deref()!=Ok("1"){return Err(config_error())}
+        if !native && std::env::var("TENSEKAI_EXPERIMENTAL_MYSQL_PROXY").as_deref()!=Ok("1"){return Err(config_error())}
         fn var(k:&str)->Result<String>{std::env::var(k).map_err(|_|config_error())}
-        let listen:SocketAddr=var(if native {"PHRUNNER_PROXY_UPSTREAM"} else {"PHRUNNER_PROXY_LISTEN"})?.parse().map_err(|_|config_error())?;
-        let upstream:SocketAddr=var("PHRUNNER_PROXY_UPSTREAM")?.parse().map_err(|_|config_error())?;
-        let user=var("PHRUNNER_PROXY_USER")?.into_bytes();let db=var("PHRUNNER_PROXY_DB")?.into_bytes();
-        let password=var("PHRUNNER_PROXY_PASSWORD")?.into_bytes();let upstream_password=var("PHRUNNER_PROXY_UPSTREAM_PASSWORD")?.into_bytes();
-        let max:usize=var("PHRUNNER_PROXY_MAX")?.parse().map_err(|_|config_error())?;
+        let listen:SocketAddr=var(if native {"TENSEKAI_PROXY_UPSTREAM"} else {"TENSEKAI_PROXY_LISTEN"})?.parse().map_err(|_|config_error())?;
+        let upstream:SocketAddr=var("TENSEKAI_PROXY_UPSTREAM")?.parse().map_err(|_|config_error())?;
+        let user=var("TENSEKAI_PROXY_USER")?.into_bytes();let db=var("TENSEKAI_PROXY_DB")?.into_bytes();
+        let password=var("TENSEKAI_PROXY_PASSWORD")?.into_bytes();let upstream_password=var("TENSEKAI_PROXY_UPSTREAM_PASSWORD")?.into_bytes();
+        let max:usize=var("TENSEKAI_PROXY_MAX")?.parse().map_err(|_|config_error())?;
         if !listen.ip().is_loopback()||!upstream.ip().is_loopback()||listen.port()==0||upstream.port()==0||(!native&&listen==upstream)||
             !(1..=64).contains(&max)||user.is_empty()||user.len()>64||db.is_empty()||db.len()>64||
             user.contains(&0)||db.contains(&0)||password.is_empty()||password.len()>1024||upstream_password.is_empty()||upstream_password.len()>1024{return Err(config_error())}
@@ -249,7 +249,7 @@ impl Meter{
 }
 struct Profile{enabled:bool,phases:[Meter;11],commands:[Meter;32],ffi:[Meter;4],ffi_bytes:[AtomicU64;2]}
 impl Profile{
-    fn new()->Self{Self{enabled:std::env::var("PHRUNNER_PROXY_PROFILE").as_deref()==Ok("1")||std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"),phases:std::array::from_fn(|_|Meter::new()),commands:std::array::from_fn(|_|Meter::new()),ffi:std::array::from_fn(|_|Meter::new()),ffi_bytes:std::array::from_fn(|_|0.into())}}
+    fn new()->Self{Self{enabled:std::env::var("TENSEKAI_PROXY_PROFILE").as_deref()==Ok("1")||std::env::var("TENSEKAI_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"),phases:std::array::from_fn(|_|Meter::new()),commands:std::array::from_fn(|_|Meter::new()),ffi:std::array::from_fn(|_|Meter::new()),ffi_bytes:std::array::from_fn(|_|0.into())}}
     fn report(&self){if self.enabled{for (i,n) in PHASES.iter().enumerate(){self.phases[i].report(n)}for (i,m) in self.commands.iter().enumerate(){m.report(&format!("cmd_{i:02x}"));}
         for (i,n) in ["ffi_read_ready","ffi_read_wait","ffi_write_ready","ffi_write_wait"].iter().enumerate(){self.ffi[i].report(n)}
         println!("MYSQL_NATIVE_PROFILE_BYTES read={} written={}",self.ffi_bytes[0].load(Ordering::Relaxed),self.ffi_bytes[1].load(Ordering::Relaxed));
@@ -538,14 +538,14 @@ struct NativeStream {
 pub fn start_native_from_env()->Result<()> {
     use crate::db_profiles as cfg;
     let multi=cfg::multi();
-    let mysqli_scoped=match std::env::var("PHRUNNER_NATIVE_MYSQLI_SCOPED"){
+    let mysqli_scoped=match std::env::var("TENSEKAI_NATIVE_MYSQLI_SCOPED"){
         Ok(v) if v=="1"=>true,Ok(v) if v=="0"=>false,
         Err(std::env::VarError::NotPresent)=>false,_=>return Err(config_error()),
     };
     // Explicit single-profile scope only: null-schema mysqli must never
     // select an ambiguous database or implicitly enable a pool.
-    if mysqli_scoped&&(multi||std::env::var("PHRUNNER_NATIVE_MYSQL").as_deref()!=Ok("1")){return Err(config_error())}
-    if !multi&&std::env::var("PHRUNNER_NATIVE_MYSQL").as_deref()!=Ok("1"){return Ok(())}
+    if mysqli_scoped&&(multi||std::env::var("TENSEKAI_NATIVE_MYSQL").as_deref()!=Ok("1")){return Err(config_error())}
+    if !multi&&std::env::var("TENSEKAI_NATIVE_MYSQL").as_deref()!=Ok("1"){return Ok(())}
     let mut configs=Vec::new();
     if multi{
         cfg::validate()?;
@@ -566,21 +566,21 @@ pub fn start_native_from_env()->Result<()> {
     if configs.is_empty(){return Ok(())}
     for (settings,_,_) in &configs{if !bool::from(settings.password.as_slice().ct_eq(settings.upstream_password.as_slice())){return Err(config_error())}}
     let runtime=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    let batch=std::env::var("PHRUNNER_NATIVE_BATCH_RESET").as_deref()==Ok("1");
-    let direct_handshake=std::env::var("PHRUNNER_NATIVE_LEGACY_HANDSHAKE").as_deref()!=Ok("1");
-    let physical=match std::env::var("PHRUNNER_NATIVE_PHYSICAL"){
+    let batch=std::env::var("TENSEKAI_NATIVE_BATCH_RESET").as_deref()==Ok("1");
+    let direct_handshake=std::env::var("TENSEKAI_NATIVE_LEGACY_HANDSHAKE").as_deref()!=Ok("1");
+    let physical=match std::env::var("TENSEKAI_NATIVE_PHYSICAL"){
         Ok(v) if v=="1"=>true,
         Ok(v) if v=="0"=>false,
         Err(std::env::VarError::NotPresent)=>direct_handshake,
         _=>return Err(config_error()),
     };
-    let poll_read=cfg::number("PHRUNNER_NATIVE_MYSQL_POLL_READ",0,1,Some(0))?==1;
-    let sync_reset=cfg::number("PHRUNNER_NATIVE_MYSQL_SYNC_RESET",0,1,Some(0))?==1;
+    let poll_read=cfg::number("TENSEKAI_NATIVE_MYSQL_POLL_READ",0,1,Some(0))?==1;
+    let sync_reset=cfg::number("TENSEKAI_NATIVE_MYSQL_SYNC_RESET",0,1,Some(0))?==1;
     // Use the owner-local confirmed reset for the qualified physical Isekai
     // profile. Keep Classic and other transports unchanged until separately
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
-    let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
+    let owner_reset=cfg::number("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
     let async_reset=PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"));
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}

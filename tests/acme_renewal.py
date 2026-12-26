@@ -32,15 +32,15 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     bad=base/'a.test/deploy.marker';bad.write_text('missing.toml\n')
     result=run()
     assert result.returncode!=0,(result.stdout,result.stderr)
-    assert 'SAKER_ACME_RENEW_SITE_FAILED host=a.test' in result.stderr
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in result.stdout
+    assert 'TENSEKAI_ACME_RENEW_SITE_FAILED host=a.test' in result.stderr
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in result.stdout
     assert 'enrolled=2 failed=1 plan=false' in result.stdout
     assert 'host=c.test' not in result.stdout
     assert (base/'b.test/deploy.marker').read_bytes()==before[base/'b.test/deploy.marker']
     bad.write_bytes(before[bad])
     result=run()
     assert result.returncode==0,(result.stdout,result.stderr)
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=a.test' in result.stdout and 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in result.stdout
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=a.test' in result.stdout and 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in result.stdout
     assert 'enrolled=2 failed=0 plan=false' in result.stdout
     assert not (base/'c.test/acme/.well-known/acme-challenge/.saker-acme.lock').exists()
     assert not list(base.rglob('*.acme'))
@@ -49,15 +49,15 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     disabled=base/'disabled.toml';disabled.write_text('acme_renewal={enabled=false}\n'+text.replace('acme_email="admin@example.com"','acme_email="admin@example.com"\nacme_renewal={enabled=true}'));disabled.chmod(0o600)
     off=run(config=disabled);assert off.returncode==0 and 'enrolled=0 failed=0 plan=false' in off.stdout,(off.stdout,off.stderr)
     per=base/'per-site.toml';per.write_text('acme_renewal={strategy="percent",percent=75}\n'+text.replace('acme_email="admin@example.com"','acme_email="admin@example.com"\nacme_renewal={enabled=false,percent=70}',1));per.chmod(0o600)
-    selected=run(config=per);assert selected.returncode==0 and 'enrolled=1 failed=0 plan=false' in selected.stdout and 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in selected.stdout,(selected.stdout,selected.stderr)
+    selected=run(config=per);assert selected.returncode==0 and 'enrolled=1 failed=0 plan=false' in selected.stdout and 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in selected.stdout,(selected.stdout,selected.stderr)
     assert 'source=percent' in selected.stdout
     for i,invalid in enumerate(['acme_renewal={percent=99}\n'+text,text.replace('admin@example.com','--bad',1),text.replace('hosts=["b.test"]','hosts=["a.test"]'),text.replace('transport="https"','transport="http"',1)]):
         other=base/f'invalid{i}.toml';other.write_text(invalid);other.chmod(0o600)
         rejected=run('--plan',config=other);assert rejected.returncode!=0,(rejected.stdout,rejected.stderr)
-        assert 'SAKER_ACME_RENEW_SITE host=' not in rejected.stdout
+        assert 'TENSEKAI_ACME_RENEW_SITE host=' not in rejected.stdout
     # Offline status reports the accepted leaf without creating private ACME state.
     status=run('--status')
-    assert status.returncode==0 and 'SAKER_ACME_STATUS host=a.test' in status.stdout and 'remaining_seconds=' in status.stdout,(status.stdout,status.stderr)
+    assert status.returncode==0 and 'TENSEKAI_ACME_STATUS host=a.test' in status.stdout and 'remaining_seconds=' in status.stdout,(status.stdout,status.stderr)
     assert not list(base.rglob('*.acme'))
     # A persisted interrupted order on an initially pending site must not
     # contact the CA on a new process invocation. Seed exactly the private
@@ -74,18 +74,18 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     previous=retry.read_bytes()
     for _ in range(2):
         deferred=run(config=pending_cfg)
-        assert deferred.returncode==0 and 'SAKER_ACME_RETRY_DEFERRED host=a.test' in deferred.stderr,(deferred.stdout,deferred.stderr)
-        assert 'SAKER_ACME_ALERT host=a.test level=pending' in deferred.stderr
+        assert deferred.returncode==0 and 'TENSEKAI_ACME_RETRY_DEFERRED host=a.test' in deferred.stderr,(deferred.stdout,deferred.stderr)
+        assert 'TENSEKAI_ACME_ALERT host=a.test level=pending' in deferred.stderr
         assert retry.read_bytes()==previous
-        assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in deferred.stdout
+        assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in deferred.stdout
     status=run('--status',config=pending_cfg)
-    assert status.returncode==0 and 'SAKER_ACME_RETRY_STATUS host=a.test attempts=2 outcome=Attempting' in status.stdout,(status.stdout,status.stderr)
+    assert status.returncode==0 and 'TENSEKAI_ACME_RETRY_STATUS host=a.test attempts=2 outcome=Attempting' in status.stdout,(status.stdout,status.stderr)
     assert retry.read_bytes()==previous
     assert all(p.read_bytes()==v for p,v in before.items())
     retry.chmod(0o644)
     rejected=run(config=pending_cfg)
-    assert rejected.returncode!=0 and 'SAKER_ACME_RENEW_SITE_FAILED host=a.test' in rejected.stderr
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
+    assert rejected.returncode!=0 and 'TENSEKAI_ACME_RENEW_SITE_FAILED host=a.test' in rejected.stderr
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
     # A completed native issuance can be recovered after a publication error.
     # Use a local self-signed certificate, which MUST fail public trust checks.
     # No CA network call is needed even when retry is due.
@@ -103,20 +103,20 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     record=dict(scope=dict(leaf='pending',master_sha256=digest(pending_cfg),source_sha256=digest(pending)),directory=issued.name,cert_sha256=digest(issued_cert),key_sha256=digest(issued_key))
     receipt=state/'issued-recovery.json';receipt.write_text(json.dumps(record));receipt.chmod(0o600)
     recovered=run(config=pending_cfg)
-    assert recovered.returncode!=0 and 'SAKER_ACME_RECOVER_ISSUED host=a.test' in recovered.stdout,(recovered.stdout,recovered.stderr)
-    assert 'SAKER_ACME_ALERT host=a.test level=renewal-failed' in recovered.stderr
+    assert recovered.returncode!=0 and 'TENSEKAI_ACME_RECOVER_ISSUED host=a.test' in recovered.stdout,(recovered.stdout,recovered.stderr)
+    assert 'TENSEKAI_ACME_ALERT host=a.test level=renewal-failed' in recovered.stderr
     assert json.loads(retry.read_text())['attempts']==3
     assert all(p.read_bytes()==v for p,v in before.items())
     assert len(list(state.glob('issued-*')))==2 # directory plus recovery receipt
     assert not list(base.rglob('tls-renew-*.toml'))
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in recovered.stdout
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in recovered.stdout
     # Reset only the root-controlled test fixture's clock to exercise
     # a tampered receipt without making a live CA request.
     retry.write_text(json.dumps(dict(leaf='pending',attempts=3,started=now-7200,next_retry=now-1,outcome='failed')))
     record['key_sha256']='0'*64;receipt.write_text(json.dumps(record))
     rejected=run(config=pending_cfg)
-    assert rejected.returncode!=0 and 'SAKER_ACME_RECOVER_ISSUED host=a.test' not in rejected.stdout,(rejected.stdout,rejected.stderr)
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
+    assert rejected.returncode!=0 and 'TENSEKAI_ACME_RECOVER_ISSUED host=a.test' not in rejected.stdout,(rejected.stdout,rejected.stderr)
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
     assert all(p.read_bytes()==v for p,v in before.items())
     # A CA deadline outlives the local 24h backoff and process restart.
     # Remove the deliberately tampered recovery fixture so no local material
@@ -128,22 +128,22 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     previous=retry.read_bytes()
     for _ in range(2):
         deferred=run(config=pending_cfg)
-        assert deferred.returncode==0 and 'SAKER_ACME_CA_RETRY_DEFERRED host=a.test' in deferred.stderr,(deferred.stdout,deferred.stderr)
-        assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in deferred.stdout
+        assert deferred.returncode==0 and 'TENSEKAI_ACME_CA_RETRY_DEFERRED host=a.test' in deferred.stderr,(deferred.stdout,deferred.stderr)
+        assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in deferred.stdout
         assert retry.read_bytes()==previous
     status=run('--status',config=pending_cfg)
-    assert status.returncode==0 and 'SAKER_ACME_CA_RETRY_STATUS host=a.test' in status.stdout and 'deferred=true' in status.stdout
+    assert status.returncode==0 and 'TENSEKAI_ACME_CA_RETRY_STATUS host=a.test' in status.stdout and 'deferred=true' in status.stdout
     manual=subprocess.run([str(MASTER),'tls-issue',str(pending_cfg),'a.test','admin@example.com'],capture_output=True,text=True,timeout=20)
-    assert manual.returncode!=0 and 'SAKER_ACME_CA_RETRY_DEFERRED' in manual.stderr,(manual.stdout,manual.stderr)
+    assert manual.returncode!=0 and 'TENSEKAI_ACME_CA_RETRY_DEFERRED' in manual.stderr,(manual.stdout,manual.stderr)
     stage_hold=state/'staging-ca-retry.json'
     stage_hold.write_text(json.dumps(dict(until=now+86400)));stage_hold.chmod(0o600)
     stage=subprocess.run([str(MASTER),'tls-issue',str(pending_cfg),'a.test','admin@example.com','--dry-run'],capture_output=True,text=True,timeout=20)
     assert stage.returncode!=0 and 'staging=true' in stage.stderr,(stage.stdout,stage.stderr)
     ca_hold.chmod(0o644)
     rejected=run(config=pending_cfg)
-    assert rejected.returncode!=0 and 'SAKER_ACME_RENEW_SITE_FAILED host=a.test' in rejected.stderr
-    assert 'SAKER_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
+    assert rejected.returncode!=0 and 'TENSEKAI_ACME_RENEW_SITE_FAILED host=a.test' in rejected.stderr
+    assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in rejected.stdout
     assert all(p.read_bytes()==v for p,v in before.items())
     assert run('--unknown').returncode!=0
     cfg.chmod(0o644);assert run('--plan').returncode!=0
-print('SAKER_ACME_RENEWAL_OK opt-in, offline plan, due check, failure isolation, unchanged revisions')
+print('TENSEKAI_ACME_RENEWAL_OK opt-in, offline plan, due check, failure isolation, unchanged revisions')
