@@ -1,0 +1,60 @@
+name: Publish authorized unified checkpoint release
+on:
+  workflow_run:
+    workflows: ["Unified production package and lifecycle qualification"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  checkpoint:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      TAG: v0.3.0-rc.1
+    steps:
+      - name: Verify explicitly authorized checkpoint and main commit
+        id: authorize
+        run: |
+          set -euo pipefail
+          message=$(gh api "repos/$GH_REPO/commits/$SHA" --jq .commit.message)
+          if ! grep -Fq '[checkpoint-release-20261226]' <<<"$message"; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; not replacing it.'
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.authorize.outputs.publish == 'true'
+        with:
+          name: packaged-unified-release
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify archive and package manifest point to exact main SHA
+        if: steps.authorize.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          tar -xOf release/phrunner-linux-x86_64.tar.gz phrunner-linux-x86_64/release-manifest.json | jq -e --arg sha "$SHA" '.release == $sha'
+      - name: Publish checkpoint as pre-release, never overwrite a tag
+        if: steps.authorize.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          printf '%s\n'             '# Tensekai unified runtime checkpoint'             'Release candidate for the January launch; not a final stable release.'             "Exact source commit: `$SHA`."             "Exact package/lifecycle CI: https://github.com/$GH_REPO/actions/runs/$RUN_ID"             'Classic and Isekai share the same packaged PHP runtime with Reactor/FIFO, mandatory request restoration and configurable supplementary verification. Isekai supports registered Laravel/Symfony adapters, native file sessions, shutdown callbacks, application-level restart, markerless hot reload and explicitly declared streaming routes; Classic streaming does not require declarations.'             'Matched checkpoint comparisons: https://github.com/Tensekai/Tensekai/actions/runs/51958136241'             'Expanded SQL latency matrix: https://github.com/Tensekai/Tensekai/actions/runs/51955530998'             'Dual native pool reset/isolation: https://github.com/Tensekai/Tensekai/actions/runs/51958598026'             'The historical NoSQL probe is retained for future optimization. Some sub-millisecond Laravel SQL and PDO-only cases are slower than FrankenPHP; benchmark results are workload-specific. PHP-pure adapter, compatibility matrix and final deployment qualification remain separate release work.'             > release-notes.md
+          gh release create "$TAG" --target "$SHA" --prerelease --latest=false \
+            --title 'Tensekai v0.3.0-rc.1 — unified checkpoint' --notes-file release-notes.md \
+            release/phrunner-linux-x86_64.tar.gz release/phrunner-linux-x86_64.tar.gz.sha256
+          gh release view "$TAG" --json tagName,url,targetCommitish,isPrerelease
