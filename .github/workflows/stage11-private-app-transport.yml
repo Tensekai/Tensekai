@@ -1,0 +1,16 @@
+name: Stage 11 - private intra-satellite app handoff transport
+on:
+  push:
+    branches: [integration/957c3e1-private-app-transport]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path master/Cargo.toml --target-dir target/master handoff::tests:: -- --nocapture
