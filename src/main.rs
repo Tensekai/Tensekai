@@ -1149,9 +1149,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Madosho and a real official Composer front controller are both required.
     // First production qualification is confined to one unprivileged app
     // process; mixed mounts are left on Classic until separately qualified.
+    let selected_snapshot_script=if scripts.len()==1{scripts.values().next().cloned()}else{default_script.clone()};
     let mut snapshot_input=None;
     if cfg!(feature="probe-owner-integration")&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none() {
-        if let Some(script)=default_script.as_ref(){
+        if let Some(script)=selected_snapshot_script.as_ref(){
             let root_fd=std::fs::File::open(&root)?;
             if let Some(requested)=admission_watch::snapshot_mode_requested(&root_fd,&script.mode_path){
                 inline_persistent=false;persistent_auto=false;
@@ -1186,9 +1187,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("php.persistent cannot be combined with a legacy separate bootstrap".into())
     }
     let persistent=if inline_persistent || legacy_path.is_some() {
-        if scripts.len()!=1 || default_script.is_none(){return Err("persistent mode requires exactly one /index.php entrypoint".into())}
+        if scripts.len()!=1 || (snapshot_input.is_none()&&default_script.is_none()){return Err("persistent mode requires one admitted snapshot entrypoint or legacy /index.php".into())}
         let path=if inline_persistent {
-            PathBuf::from(&default_script.as_ref().unwrap().filename)
+            let script=if snapshot_input.is_some(){selected_snapshot_script.as_ref()}else{default_script.as_ref()};
+            PathBuf::from(&script.ok_or("missing persistent script")?.filename)
         } else {
             let path=std::fs::canonicalize(root.join(legacy_path.unwrap()))?;
             if !path.is_file() || !path.starts_with(&root) || path.starts_with(&public) || path.extension().and_then(|x|x.to_str())!=Some("php"){return Err("legacy persistent bootstrap must be a private PHP file".into())}
@@ -1629,7 +1631,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             let p=persistent.as_ref().ok_or("missing snapshot entrypoint")?;
             std::env::set_var("TENSEKAI_RUNTIME_MODE","isekai");
             phrunner::mysql_wire::start_native_from_env()?;
-            probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step)?;
+            probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step,decl.kage)?;
         }else{
             let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
             if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){

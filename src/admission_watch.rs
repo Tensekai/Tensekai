@@ -92,6 +92,7 @@ fn requested(bytes: &[u8]) -> bool {
 /// application code and never authorizes replay after a handler starts.
 pub(crate) struct SnapshotDeclaration {
     pub adapter:&'static str,
+    pub kage:bool,
     pub digest:[u8;32],
     mode:Identity,
     script:Identity,
@@ -113,18 +114,21 @@ pub(crate) fn snapshot_mode_requested(root:&File,mode_path:&Path)->Option<bool>{
 pub(crate) fn discover_snapshot(root:&File,mode_path:&Path,script_path:&Path,php:&Path)->Option<SnapshotDeclaration>{
     if mode_path.file_name().and_then(|n|n.to_str())!=Some("Madosho"){return None}
     let mode=stamp(root,mode_path)?;
-    if !requested(&read_current(root,mode_path,mode,MODE_MAX)?){return None}
+    let mode_bytes=read_current(root,mode_path,mode,MODE_MAX)?;
+    if !requested(&mode_bytes){return None}
+    let settings=crate::observer_scope::parse(std::str::from_utf8(&mode_bytes).ok()?).ok()?;
+    let kage=settings.kage.unwrap_or(true);
     let script=stamp(root,script_path)?;
     let source=read_current(root,script_path,script,SOURCE_MAX)?;
     let adapter=crate::admission_shadow::inspect_snapshot_adapter(php,&source).ok()??;
-    let manifest_path=PathBuf::from("vendor/composer/installed.json");
+    let manifest_path=mode_path.parent()?.join("vendor/composer/installed.json");
     let manifest=stamp(root,&manifest_path)?;
     let installed:serde_json::Value=serde_json::from_slice(&read_current(root,&manifest_path,manifest,8*1024*1024)?).ok()?;
     let packages=installed.get("packages").and_then(|v|v.as_array()).or_else(||installed.as_array())?;
     let name=format!("tensekai/adapter-{adapter}");
     if !packages.iter().any(|v|v.get("name").and_then(|v|v.as_str())==Some(name.as_str())
         &&v.pointer("/extra/tensekai/snapshot-abi").and_then(|v|v.as_u64())==Some(1)){return None}
-    let declaration=SnapshotDeclaration{adapter,digest:Sha256::digest(&source).into(),mode,script,manifest,
+    let declaration=SnapshotDeclaration{adapter,kage,digest:Sha256::digest(&source).into(),mode,script,manifest,
         mode_path:mode_path.to_owned(),script_path:script_path.to_owned(),manifest_path};
     declaration.still_current(root).then_some(declaration)
 }

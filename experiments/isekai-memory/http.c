@@ -6,7 +6,10 @@
 #include "main/php_memory_streams.h"
 #include "main/php_streams.h"
 #include "ext/standard/file.h"
+#include "main/rfc1867.h"
+#include "ext/session/php_session.h"
 #include <limits.h>
+#include <strings.h>
 #include <openssl/sha.h>
 #include <sys/stat.h>
 #ifdef TENSEKAI_PRODUCT_PROBE
@@ -218,8 +221,9 @@ extern void pr_isekai_enable_product_fifo(void);
 extern int pr_pg_enable_product_async_reset(void);
 /* Called only by admitted Rust startup before owner creation. Not an env
  * override, and the path is the exact validated application entrypoint. */
-int tensei_global_init_product(const char *ini,const char *bootstrap){
-    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/')return 0;
+static size_t tensei_logical_read_post(char *dst,size_t max);
+int tensei_global_init_product(const char *ini,const char *bootstrap,int kage){
+    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage!=0&&kage!=1))return 0;
     size_t n=strlen(bootstrap);if(!n||n>4096)return 0;
     product_bootstrap_eval=malloc(2*n+16);
     if(!product_bootstrap_eval)return 0;
@@ -233,7 +237,9 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
     }
     *out++='\'';*out++=';';*out=0;
     if(!pr_pg_enable_product_async_reset()){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
+    shared_image_enabled=kage!=0;
     product_snapshot_profile=true;
+    php_embed_module.read_post=tensei_logical_read_post;
     pr_isekai_enable_product_fifo();
     return tensei_global_init_impl(ini);
 }
@@ -241,6 +247,7 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
     pr_mysqlnd_uninstall();
+    shared_image_shutdown();
 #endif
     php_embed_shutdown();
 #ifdef TENSEKAI_PRODUCT_PROBE
@@ -467,14 +474,43 @@ static void tensei_server_metadata(zval *out,const http_header *server,size_t n)
  * Never retain the Rust span beyond admission. A Fiber keeps SAPI state in
  * its detached TSRM world. The logical request must close the SAPI backing
  * stream and may not escape any new native resource into the next world. */
-static void tensei_logical_input_begin(zval *body){
+static size_t tensei_logical_read_post(char *dst,size_t max){
+    if(!product_snapshot_profile||!SG(server_context))return 0;
+    arena *a=NULL;
+    for(unsigned id=0;id<PROBE_WORLDS;id++)if(SG(server_context)==&worlds[id].marker){a=&worlds[id];break;}
+    if(!a)return 0;
+    if(!a->logical_post_body)return 0;
+    size_t n=ZSTR_LEN(a->logical_post_body);
+    CHECK(a->logical_post_offset<=n,"multipart body offset");
+    size_t take=n-a->logical_post_offset;if(take>max)take=max;
+    if(take)memcpy(dst,ZSTR_VAL(a->logical_post_body)+a->logical_post_offset,take);
+    a->logical_post_offset+=take;
+    return take;
+}
+static void tensei_logical_input_begin(arena *a,zval *body,const http_header *server,size_t server_n){
     if(!product_snapshot_profile)return;
-    CHECK(!SG(request_info).request_body,"logical input starts neutral");
+    CHECK(!SG(request_info).request_body&&!a->logical_post_body&&!a->logical_content_type,"logical input starts neutral");
     if(!Z_STRLEN_P(body))return;
-    SG(post_read)=1;
-    SG(read_post_bytes)=Z_STRLEN_P(body);
+    const span *type=NULL;
+    for(size_t i=0;i<server_n;i++)if(server[i].name.len==12&&!memcmp(server[i].name.ptr,"CONTENT_TYPE",12)){type=&server[i].value;break;}
     SG(request_info).content_length=(zend_long)Z_STRLEN_P(body);
-    if(Z_STRLEN_P(body)){
+    if(type&&type->len){
+        a->logical_content_type=zend_string_init((const char *)type->ptr,type->len,0);
+        SG(request_info).content_type=ZSTR_VAL(a->logical_content_type);
+    }
+    /* Native RFC1867 pulls bytes through SAPI read_post, not php://input.
+     * Only this declared media type uses the callback. Neutral/raw
+     * requests keep the existing read-only memory stream fast lane. */
+    const char *prefix="multipart/form-data";
+    const size_t prefix_len=sizeof("multipart/form-data")-1;
+    if(type&&type->len>=prefix_len&&!strncasecmp((const char*)type->ptr,prefix,prefix_len)
+       &&(type->len==prefix_len||type->ptr[prefix_len]==';'||type->ptr[prefix_len]==' ')){
+        a->logical_post_body=zend_string_copy(Z_STR_P(body));
+        a->logical_post_offset=0;
+        SG(post_read)=0;SG(read_post_bytes)=0;
+        PS(rfc1867_enabled)=false;
+    }else{
+        SG(post_read)=1;SG(read_post_bytes)=Z_STRLEN_P(body);
         php_stream *buffer=php_stream_memory_open(TEMP_STREAM_READONLY,Z_STR_P(body));
         CHECK(buffer,"logical input backing");
         SG(request_info).request_body=buffer;
@@ -500,6 +536,10 @@ static void tensei_logical_input_finish(arena *a){
         }ZEND_HASH_FOREACH_END();
     }
     if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
+    if(SG(rfc1867_uploaded_files))destroy_uploaded_files_hash();
+    if(SG(request_info).content_type_dup){efree(SG(request_info).content_type_dup);SG(request_info).content_type_dup=NULL;}
+    if(a->logical_post_body){zend_string_release(a->logical_post_body);a->logical_post_body=NULL;a->logical_post_offset=0;}
+    if(a->logical_content_type){SG(request_info).content_type=NULL;zend_string_release(a->logical_content_type);a->logical_content_type=NULL;}
 }
 #endif
 static int tensei_http_request_impl(span method,span uri,span body,const http_header *headers,size_t n,
@@ -536,7 +576,7 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
     unsigned params_n=server?5:4;
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
 #ifdef TENSEKAI_PRODUCT_PROBE
-    tensei_logical_input_begin(&params[2]);
+    tensei_logical_input_begin(a,&params[2],server,server_n);
 #endif
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){

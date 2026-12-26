@@ -144,7 +144,7 @@ static int tensei_scheduler_begin_impl(unsigned id,span method,span uri,span bod
     unsigned params_n=server?5:4;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
-    tensei_logical_input_begin(&params[2]);
+    tensei_logical_input_begin(&worlds[id],&params[2],server,server_n);
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
         zval pair,name,value;array_init_size(&pair,2);

@@ -39,6 +39,7 @@ fn extra_path(s: &str) -> io::Result<PathBuf> {
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct Settings {
     pub isekai: Option<bool>,
+    pub kage: Option<bool>,
     pub extra: Vec<PathBuf>,
 }
 
@@ -48,7 +49,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
         Err(_) => {
             let declared = source.lines().map(str::trim).any(|line| {
                 line.split_once('=').is_some_and(|(k, _)| {
-                    matches!(k.trim(), "isekai" | "\"isekai\"" | "'isekai'")
+                    matches!(k.trim(), "isekai" | "\"isekai\"" | "'isekai'" | "kage" | "\"kage\"" | "'kage'")
                 }) || line.starts_with("[observer")
             });
             return if declared { Err(invalid("invalid observer Madosho")) }
@@ -56,6 +57,8 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
         }
     };
     let isekai = value.get("isekai").map(|v| v.as_bool().ok_or_else(|| invalid("isekai must be boolean"))).transpose()?;
+    let kage=value.get("kage").map(|v|v.as_bool().ok_or_else(||invalid("kage must be boolean"))).transpose()?;
+    if kage.is_some()&&isekai!=Some(true){return Err(invalid("kage requires isekai=true"));}
     let observer = value.get("observer").cloned().map(|v| {
         v.try_into::<Observer>().map_err(|_| invalid("invalid observer section"))
     }).transpose()?;
@@ -69,6 +72,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     }
     Ok(Settings {
         isekai,
+        kage,
         extra: extra.iter().map(|s| extra_path(s)).collect::<io::Result<_>>()?,
     })
 }
@@ -77,8 +81,8 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
 // authority, and unrelated/unknown declarations remain unqualified.
 pub(crate) fn observer_opt_in(source: &str) -> bool {
     source.parse::<toml::Table>().ok().is_some_and(|table| {
-        table.contains_key("observer")
-            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer"))
+        (table.contains_key("observer")||table.contains_key("kage"))
+            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer" | "kage"))
             && parse(source).is_ok_and(|settings| settings.isekai == Some(true))
     })
 }
@@ -181,6 +185,9 @@ mod tests {
     #[test]
     fn watch_list_validates_paths_and_does_not_change_admission_authority() {
         assert!(observer_opt_in("isekai=true\n[observer]\nextra_files=[\"www/api/index.php\"]"));
+        assert!(observer_opt_in("isekai=true\nkage=false"));
+        assert_eq!(parse("isekai=true\nkage=false").unwrap().kage,Some(false));
+        assert!(parse("isekai=false\nkage=true").is_err());
         assert!(!observer_opt_in("isekai=true\n[observer]\nextra_files=[\"../outside.php\"]"));
         assert!(!observer_opt_in("isekai=true\nunknown=true\n[observer]"));
         assert!(!observer_opt_in("isekai=false\n[observer]"));
