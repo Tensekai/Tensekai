@@ -49,7 +49,7 @@ PYTRAIN
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
 cp "$root/training-vendor/composer.lock" "$results/training-composer.lock"
 python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture"
-python3 benchmarks/competitive_suite.py symfony "$root/training-suite.json"
+python3 benchmarks/training-suite.py symfony "$root/training-suite.json"
 train_owner(){
   local label="$1"
   python3 -u tests/probe_owner_integration.py "$CARGO_TARGET_DIR/release/tensekai-runtime" "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/bin/php" "$root/training-app" "$root/training-suite.json" "$results/$label"

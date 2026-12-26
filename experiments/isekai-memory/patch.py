@@ -53,7 +53,7 @@ p.write_text(s)
 
 p=root/'TSRM/TSRM.c';s=p.read_text()
 marker='/* fetches the requested resource for the current thread */'
-assert s.count(marker)==1 and 'probe_slots[SAKER_TSRM_CAPACITY]' in s
+assert s.count(marker)==1 and 'probe_slots[TENSEKAI_TSRM_CAPACITY]' in s
 s=s.replace(marker,r'''
 /* This snapshot owns copies of the registered TSRM resource bytes only.
  * It is NOT a recursive snapshot of arbitrary native allocations or OS
@@ -67,7 +67,7 @@ typedef struct {
 } isekai_tsrm_image;
 TSRM_API void *isekai_tsrm_capture(int slot)
 {
-    if(slot<0||slot>=SAKER_TSRM_CAPACITY||!probe_slots[slot]||
+    if(slot<0||slot>=TENSEKAI_TSRM_CAPACITY||!probe_slots[slot]||
         tsrm_tls_get()!=probe_slots[slot]||id_count!=probe_resource_count)return NULL;
     tsrm_tls_entry *entry=probe_slots[slot];
     size_t total=0;
@@ -93,7 +93,7 @@ TSRM_API size_t isekai_tsrm_image_size(void *image)
 TSRM_API int isekai_tsrm_restore(int slot,void *image)
 {
     isekai_tsrm_image *im=image;
-    if(!im||slot<0||slot>=SAKER_TSRM_CAPACITY||!probe_slots[slot]||
+    if(!im||slot<0||slot>=TENSEKAI_TSRM_CAPACITY||!probe_slots[slot]||
        im->entry!=probe_slots[slot]||tsrm_tls_get()!=im->entry||
        im->count!=id_count||id_count!=probe_resource_count)return 0;
     size_t pos=0;
@@ -107,7 +107,7 @@ TSRM_API int isekai_tsrm_restore(int slot,void *image)
 TSRM_API int isekai_tsrm_verify(int slot,void *image)
 {
     isekai_tsrm_image *im=image;
-    if(!im||slot<0||slot>=SAKER_TSRM_CAPACITY||im->entry!=probe_slots[slot]||
+    if(!im||slot<0||slot>=TENSEKAI_TSRM_CAPACITY||im->entry!=probe_slots[slot]||
        tsrm_tls_get()!=im->entry||im->count!=id_count)return 0;
     size_t pos=0;
     for(int i=0;i<id_count;i++)if(!resource_types_table[i].done){

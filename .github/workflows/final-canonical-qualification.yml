@@ -7,6 +7,10 @@ on:
       - 'build.rs'
       - 'Cargo.toml'
       - 'master/Cargo.toml'
+      - 'scripts/probe-product-pgo.sh'
+      - 'benchmarks/training-suite.py'
+      - 'experiments/isekai-tsrm/patch.py'
+      - 'experiments/isekai-memory/patch.py'
   workflow_dispatch:
 concurrency:
   group: final-canonical-qualification

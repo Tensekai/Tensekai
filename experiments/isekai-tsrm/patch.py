@@ -6,7 +6,7 @@ p=root/'TSRM/TSRM.c';s=p.read_text()
 marker='/* fetches the requested resource for the current thread */'
 assert s.count(marker)==1
 code=r'''
-/* Experimental standalone harness only. Not part of Saker's installed SDK.
+/* Experimental standalone harness only. Not part of Tensekai's installed SDK.
  * Up to 32 additional TSRM resource sets, pinned to one OS thread. No PHP call may
  * be active on the C driver stack while selecting another set. No arbitrary
  * pointer input, no migration, no dynamic extension/TSRM registration.
@@ -14,13 +14,13 @@ code=r'''
  * not memcpy'd from an already live request. External library TLS and
  * process-global side effects are NOT virtualized by this experiment. */
 static TSRM_TLS tsrm_tls_entry *probe_root;
-enum { SAKER_TSRM_CAPACITY = 32 };
-static TSRM_TLS tsrm_tls_entry *probe_slots[SAKER_TSRM_CAPACITY];
+enum { TENSEKAI_TSRM_CAPACITY = 32 };
+static TSRM_TLS tsrm_tls_entry *probe_slots[TENSEKAI_TSRM_CAPACITY];
 static TSRM_TLS int probe_resource_count;
 
-TSRM_API int saker_tsrm_probe_create(int slot)
+TSRM_API int tensekai_tsrm_probe_create(int slot)
 {
-    if (slot < 0 || slot >= SAKER_TSRM_CAPACITY || probe_slots[slot] ||
+    if (slot < 0 || slot >= TENSEKAI_TSRM_CAPACITY || probe_slots[slot] ||
         !tsrm_tls_get()) return 0;
     if (!probe_root) {
         probe_root = tsrm_tls_get();
@@ -35,26 +35,26 @@ TSRM_API int saker_tsrm_probe_create(int slot)
     return 1;
 }
 
-TSRM_API int saker_tsrm_probe_select(int slot)
+TSRM_API int tensekai_tsrm_probe_select(int slot)
 {
     tsrm_tls_entry *current = tsrm_tls_get();
     if (!probe_root || !current || id_count != probe_resource_count) return 0;
     int known = current == probe_root;
-    for (int i = 0; i < SAKER_TSRM_CAPACITY && !known; i++)
+    for (int i = 0; i < TENSEKAI_TSRM_CAPACITY && !known; i++)
         known = current == probe_slots[i];
     if (!known) return 0;
     if (slot == -1) {
         set_thread_local_storage_resource_to(probe_root);
         return 1;
     }
-    if (slot < 0 || slot >= SAKER_TSRM_CAPACITY || !probe_slots[slot]) return 0;
+    if (slot < 0 || slot >= TENSEKAI_TSRM_CAPACITY || !probe_slots[slot]) return 0;
     set_thread_local_storage_resource_to(probe_slots[slot]);
     return 1;
 }
 
-TSRM_API int saker_tsrm_probe_destroy(int slot)
+TSRM_API int tensekai_tsrm_probe_destroy(int slot)
 {
-    if (slot < 0 || slot >= SAKER_TSRM_CAPACITY || !probe_slots[slot] ||
+    if (slot < 0 || slot >= TENSEKAI_TSRM_CAPACITY || !probe_slots[slot] ||
         tsrm_tls_get() != probe_root || id_count != probe_resource_count)
         return 0;
     tsrm_mutex_lock(tsmm_mutex);
@@ -66,7 +66,7 @@ TSRM_API int saker_tsrm_probe_destroy(int slot)
     probe_slots[slot] = NULL;
     tsrm_mutex_unlock(tsmm_mutex);
     int live = 0;
-    for (int i = 0; i < SAKER_TSRM_CAPACITY; i++) live += probe_slots[i] != NULL;
+    for (int i = 0; i < TENSEKAI_TSRM_CAPACITY; i++) live += probe_slots[i] != NULL;
     if (!live) {
         probe_root = NULL;
         probe_resource_count = 0;
@@ -75,7 +75,7 @@ TSRM_API int saker_tsrm_probe_destroy(int slot)
 }
 '''
 p.write_text(s.replace(marker,code+'\n'+marker))
-print('SAKER_TSRM_EXPERIMENT_PATCH_OK')
+print('TENSEKAI_TSRM_EXPERIMENT_PATCH_OK')
 
 
 # PHP 8.5.13 URI/WHATWG has three raw OS-thread TLS structs whose
@@ -92,26 +92,26 @@ typedef struct {
     lexbor_mraw_t mraw;
     lxb_url_parser_t parser;
     lxb_unicode_idna_t idna;
-} saker_whatwg_globals;
-static ts_rsrc_id saker_whatwg_globals_id;
+} tensekai_whatwg_globals;
+static ts_rsrc_id tensekai_whatwg_globals_id;
 
-static void saker_whatwg_globals_ctor(void *storage)
+static void tensekai_whatwg_globals_ctor(void *storage)
 {
-    memset(storage, 0, sizeof(saker_whatwg_globals));
+    memset(storage, 0, sizeof(tensekai_whatwg_globals));
 }
 
-void saker_whatwg_register_globals(void)
+void tensekai_whatwg_register_globals(void)
 {
-    ts_allocate_id(&saker_whatwg_globals_id, sizeof(saker_whatwg_globals),
-        saker_whatwg_globals_ctor, NULL);
+    ts_allocate_id(&tensekai_whatwg_globals_id, sizeof(tensekai_whatwg_globals),
+        tensekai_whatwg_globals_ctor, NULL);
 }
 
 /* Stable storage address for the lifetime of this TSRM slot; parser
  * internals may reference its arena. No memcpy or raw TLS swapping. */
-#define SAKER_WHATWG_G() TSRMG_BULK_STATIC(saker_whatwg_globals_id, saker_whatwg_globals *)
-#define lexbor_mraw   (SAKER_WHATWG_G()->mraw)
-#define lexbor_parser (SAKER_WHATWG_G()->parser)
-#define lexbor_idna   (SAKER_WHATWG_G()->idna)
+#define TENSEKAI_WHATWG_G() TSRMG_BULK_STATIC(tensekai_whatwg_globals_id, tensekai_whatwg_globals *)
+#define lexbor_mraw   (TENSEKAI_WHATWG_G()->mraw)
+#define lexbor_parser (TENSEKAI_WHATWG_G()->parser)
+#define lexbor_idna   (TENSEKAI_WHATWG_G()->idna)
 #else
 ''' + old + '\n#endif'
 assert s.count(old)==1, 'pinned WHATWG TLS declaration changed'
@@ -120,13 +120,13 @@ p=root/'ext/uri/uri_parser_whatwg.h'
 s=p.read_text()
 marker='PHP_RINIT_FUNCTION(uri_parser_whatwg);'
 assert s.count(marker)==1
-p.write_text(s.replace(marker,'#ifdef ZTS\nvoid saker_whatwg_register_globals(void);\n#endif\n\n'+marker))
+p.write_text(s.replace(marker,'#ifdef ZTS\nvoid tensekai_whatwg_register_globals(void);\n#endif\n\n'+marker))
 p=root/'ext/uri/php_uri.c'
 s=p.read_text()
 marker='static PHP_MINIT_FUNCTION(uri)\n{'
 assert s.count(marker)==1
-p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\tsaker_whatwg_register_globals();\n#endif'))
-print('SAKER_TSRM_WHATWG_GLOBALS_PATCH_OK')
+p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\ttensekai_whatwg_register_globals();\n#endif'))
+print('TENSEKAI_TSRM_WHATWG_GLOBALS_PATCH_OK')
 
 
 # A completed request calls zend_fiber_shutdown(), which blocks Fiber switching.
@@ -137,18 +137,18 @@ p=root/'Zend/zend_globals.h'
 s=p.read_text()
 old='\tzend_fiber *active_fiber;'
 assert s.count(old)==1, 'pinned executor globals changed'
-p.write_text(s.replace(old,old+'\n\n#ifdef ZTS\n\tuint32_t saker_fiber_switch_blocking;\n#endif'))
+p.write_text(s.replace(old,old+'\n\n#ifdef ZTS\n\tuint32_t tensekai_fiber_switch_blocking;\n#endif'))
 p=root/'Zend/zend.c'
 s=p.read_text()
 old='\texecutor_globals->active_fiber = NULL;'
 assert s.count(old)==1, 'pinned executor globals constructor changed'
-p.write_text(s.replace(old,old+'\n#ifdef ZTS\n\texecutor_globals->saker_fiber_switch_blocking = 0;\n#endif'))
+p.write_text(s.replace(old,old+'\n#ifdef ZTS\n\texecutor_globals->tensekai_fiber_switch_blocking = 0;\n#endif'))
 p=root/'Zend/zend_fibers.c'
 s=p.read_text()
 old='ZEND_TLS uint32_t zend_fiber_switch_blocking = 0;'
 assert s.count(old)==1, 'pinned Fiber guard changed'
 new='''#ifdef ZTS
-#define zend_fiber_switch_blocking EG(saker_fiber_switch_blocking)
+#define zend_fiber_switch_blocking EG(tensekai_fiber_switch_blocking)
 #else
 ''' + old + '\n#endif'
 p.write_text(s.replace(old,new))
@@ -165,7 +165,7 @@ s=p.read_text()
 old='static inline bool accel_is_inactive(void)\n{'
 new=old+'''
 #ifdef ZTS
-	const char *fixed32 = getenv("SAKER_EXPERIMENTAL_FIXED32_ACCELERATOR");
+	const char *fixed32 = getenv("TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR");
 	if (fixed32 && fixed32[0] == '1' && fixed32[1] == '\\0') {
 		return false;
 	}
@@ -184,7 +184,7 @@ s=p.read_text()
 marker='/* {{{ Constructor. Throws an Exception in case the given property does not exist */'
 assert s.count(marker)==1, 'pinned ReflectionProperty constructor changed'
 code=r'''
-PHPAPI bool saker_reflection_property_metadata(zend_object *obj,
+PHPAPI bool tensekai_reflection_property_metadata(zend_object *obj,
     const void **scope, const void **property)
 {
     if (obj->ce != reflection_property_ptr ||
@@ -228,15 +228,15 @@ new=r'''#ifdef ZTS
 typedef struct {
     zend_string *extensions;
     HashTable *functions;
-} saker_spl_globals;
-static ts_rsrc_id saker_spl_globals_id;
-static void saker_spl_globals_ctor(void *storage)
+} tensekai_spl_globals;
+static ts_rsrc_id tensekai_spl_globals_id;
+static void tensekai_spl_globals_ctor(void *storage)
 {
-    memset(storage, 0, sizeof(saker_spl_globals));
+    memset(storage, 0, sizeof(tensekai_spl_globals));
 }
-#define SAKER_SPL_G() TSRMG_BULK(saker_spl_globals_id, saker_spl_globals *)
-#define spl_autoload_extensions (SAKER_SPL_G()->extensions)
-#define spl_autoload_functions (SAKER_SPL_G()->functions)
+#define TENSEKAI_SPL_G() TSRMG_BULK(tensekai_spl_globals_id, tensekai_spl_globals *)
+#define spl_autoload_extensions (TENSEKAI_SPL_G()->extensions)
+#define spl_autoload_functions (TENSEKAI_SPL_G()->functions)
 #else
 ''' + old + '\n#endif'
 assert s.count(old)==1, 'pinned SPL TLS declarations changed'
@@ -245,8 +245,8 @@ marker='PHP_MINIT_FUNCTION(spl)\n{'
 assert s.count(marker)==1, 'pinned SPL MINIT changed'
 p.write_text(s.replace(marker,marker+'''
 #ifdef ZTS
-    ts_allocate_id(&saker_spl_globals_id, sizeof(saker_spl_globals),
-        saker_spl_globals_ctor, NULL);
+    ts_allocate_id(&tensekai_spl_globals_id, sizeof(tensekai_spl_globals),
+        tensekai_spl_globals_ctor, NULL);
 #endif
 '''))
 print('ISEKAI_TSRM_SPL_AUTOLOAD_GLOBALS_PATCH_OK')
