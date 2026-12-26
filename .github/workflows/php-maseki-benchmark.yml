@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: [nosql, pg5]
+        workload: [pg5] # retry only failed PG workload; NoSQL run 51967768195 unchanged
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

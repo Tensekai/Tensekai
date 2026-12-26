@@ -13,7 +13,7 @@ assert workers>=1
 env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEKAI_','TENSEI_','PHRUNNER_','SAKER_'))}
 env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
 if sql:
-    env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_MYSQL_POOL_COUNT='0',PHRUNNER_PG_POOL_COUNT='1',
+    env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',
        PHRUNNER_PG_POOL_1_NAME='plainpg',PHRUNNER_PG_POOL_1_MAX='64',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
        PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
     sp.run(['docker','update','--cpuset-cpus='+dbcpu,'tensekai-plain-bench-db'],check=True)
