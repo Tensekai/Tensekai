@@ -221,6 +221,18 @@ INNER
 fi
 "$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"
 fi
+# Append one neutral registration step to the shared official-adapter bootstrap.
+# PHP CLI and original owner do not expose these functions; no behavior changes.
+cat >> "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PHP_REGISTER'
+
+if (function_exists('tensekai_snapshot_registration') && tensekai_snapshot_registration()) {
+    if (!tensekai_snapshot_register(\Closure::fromCallable('tensei_http_dispatch'))) {
+        throw new \RuntimeException('Native snapshot registration failed');
+    }
+}
+PHP_REGISTER
+"$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"
+
 case "$driver" in
  none) exit 0;;
  mysql)
@@ -244,14 +256,3 @@ docker image inspect "$(docker inspect --format '{{.Image}}' saker-fixture-db)" 
 export PHRUNNER_BENCH_USER=phrunner_ci PHRUNNER_BENCH_PASSWORD=phrunner-ci-test-only PHRUNNER_BENCH_SEED=disposable-only PHRUNNER_BENCH_PERSISTENT=0
 "$php" -n applications/mysql-benchmark/seed.php
 
-# Append one neutral registration step to the shared official-adapter bootstrap.
-# PHP CLI and original owner do not expose these functions; no behavior changes.
-cat >> "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PHP_REGISTER'
-
-if (function_exists('tensekai_snapshot_registration') && tensekai_snapshot_registration()) {
-    if (!tensekai_snapshot_register(\Closure::fromCallable('tensei_http_dispatch'))) {
-        throw new \RuntimeException('Native snapshot registration failed');
-    }
-}
-PHP_REGISTER
-"$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"

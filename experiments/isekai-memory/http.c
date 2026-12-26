@@ -243,6 +243,20 @@ static const zend_function_entry stage1_registration_functions[]={
     PHP_FE(tensekai_snapshot_register,arginfo_stage1_register)
     PHP_FE_END
 };
+/* The optimizer inspects internal_function->module for function_exists and
+ * is_callable. Give request-local functions a durable TEMPORARY module
+ * descriptor, not a persistent module (which would allow unsafe folding
+ * across worlds or into Classic). Do not register process-global functions. */
+static zend_module_entry stage1_registration_module={
+    .size=sizeof(zend_module_entry),
+    .zend_api=ZEND_MODULE_API_NO,
+    .zend_debug=ZEND_DEBUG,
+    .zts=USING_ZTS,
+    .name="tensekai_snapshot_qualification",
+    .type=MODULE_TEMPORARY,
+    .module_started=1,
+    .build_id=ZEND_MODULE_BUILD_ID,
+};
 static void stage1_registration_seed(void){
     CHECK(stage1_registration_enabled&&!stage1_registration_target,"registration outside bootstrap");
     int *marker=SG(server_context);
@@ -250,7 +264,15 @@ static void stage1_registration_seed(void){
     arena *a=&worlds[*marker];
     CHECK(marker==&a->marker&&zend_mm_get_heap()==a->heap&&Z_ISUNDEF(a->callable),"registration owner");
     stage1_registration_target=a;
-    CHECK(zend_register_functions(NULL,stage1_registration_functions,CG(function_table),MODULE_TEMPORARY)==SUCCESS,"native registration functions");
+    zend_module_entry *prior=EG(current_module);
+    EG(current_module)=&stage1_registration_module;
+    zend_result registered=zend_register_functions(NULL,stage1_registration_functions,CG(function_table),MODULE_TEMPORARY);
+    EG(current_module)=prior;
+    CHECK(registered==SUCCESS,"native registration functions");
+    for(const zend_function_entry *entry=stage1_registration_functions;entry->fname;entry++){
+        zend_function *f=zend_hash_str_find_ptr(CG(function_table),entry->fname,strlen(entry->fname));
+        CHECK(f&&f->type==ZEND_INTERNAL_FUNCTION&&f->internal_function.module==&stage1_registration_module,"registration module ownership");
+    }
 }
 static void stage1_create_http_world(int id){
     if(stage1_registration_enabled){
