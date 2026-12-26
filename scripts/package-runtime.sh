@@ -6,11 +6,19 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 [[ $# -eq 1 && "$(id -u)" != 0 && "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]
 version="$1"
+if [[ -n "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then
+    artifact="$(realpath "$TENSEKAI_CORE_ARTIFACT")"
+    (cd "$artifact" && sha256sum -c SHA256SUMS)
+    test "$(cat "$artifact/core-sha.txt")" = "$(git rev-parse HEAD)"
+    test "$(cat "$artifact/php-version.txt")" = "$version"
+    runtime="$artifact/tensekai-runtime"; cli="$artifact/php"
+else
 case "$version" in
     8.5.13) runtime="$root/target/release/tensekai-runtime"; cli="$root/.build/php/bin/php" ;;
     8.4.28) runtime="$root/target/php84/release/tensekai-runtime"; cli="$root/.build/sdk-8.4.28/bin/php" ;;
     *) echo "Unsupported packaged PHP version: $version" >&2; exit 2 ;;
 esac
+fi
 [[ "$("$runtime" --php-version)" == "$version" ]]
 "$cli" -n -r 'exit(PHP_SAPI === "cli" && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);' -- "$version"
 mkdir -p "$root/dist"

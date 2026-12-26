@@ -1,0 +1,98 @@
+name: PHP runtime matched framework patch qualification
+on:
+  push:
+    branches: [integration/php-upstream-automation]
+    paths:
+      - '.github/workflows/php-upstream-framework-performance.yml'
+      - 'tests/php-runtime-framework-patch-matched.py'
+  workflow_call:
+    inputs:
+      baseline_tag:
+        type: string
+        required: true
+      candidate_sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  framework-pair:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.baseline_tag != '' && '[{"framework":"laravel","mode":"classic","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"},{"framework":"laravel","mode":"isekai","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"},{"framework":"symfony","mode":"classic","adapter":"cd224ecd3b0ef20dbfd625c4b37e335d88efbfef","fixture":"scripts/stage3-symfony-fixture.sh"},{"framework":"symfony","mode":"isekai","adapter":"cd224ecd3b0ef20dbfd625c4b37e335d88efbfef","fixture":"scripts/stage3-symfony-fixture.sh"}]' || '[{"framework":"laravel","mode":"isekai","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"}]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.baseline_tag == ''
+        with:
+          name: packaged-unified-release
+          run-id: 51976636037
+          github-token: ${{ github.token }}
+          path: baseline-release
+      - uses: actions/download-artifact@v4
+        if: inputs.baseline_tag == ''
+        with:
+          name: packaged-unified-release
+          run-id: 51976529597
+          github-token: ${{ github.token }}
+          path: candidate-release
+      - uses: actions/download-artifact@v4
+        if: inputs.baseline_tag != ''
+        with:
+          name: packaged-unified-release
+          path: candidate-release
+      - name: Check exact archive manifests, same-minor version and dependencies
+        env:
+          BASELINE_TAG: ${{ inputs.baseline_tag }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASELINE_TAG" ]]; then
+            gh release download "$BASELINE_TAG" --dir baseline-release --pattern 'tensekai-linux-x86_64.tar.gz' --pattern 'tensekai-linux-x86_64.tar.gz.sha256'
+            test -n "$CANDIDATE_SHA"
+          else
+            test "$GITHUB_REF" != 'refs/heads/main'
+            CANDIDATE_SHA=be94234e60c66da48997d0a2628519325b95b3bf
+          fi
+          for arm in baseline candidate; do
+            (cd "$arm-release"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+            mkdir -p "$arm"; tar -xzf "$arm-release/tensekai-linux-x86_64.tar.gz" -C "$arm" --strip-components=1
+            (cd "$arm"; sha256sum -c release-manifest.sha256)
+          done
+          if [[ -z "$BASELINE_TAG" ]]; then jq -e '.release=="059755076e9b7fba1634aec2c493f2f41beefe47"' baseline/release-manifest.json; fi
+          jq -e --arg sha "$CANDIDATE_SHA" '.release==$sha' candidate/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          mkdir -p results
+      - name: Prepare the pinned actual framework and PostgreSQL fixture once
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" postgres "$PWD/candidate" "$PWD/results"
+      - name: Matched four repeats for no-SQL and indexed ORM, identical 1ms DB delay
+        run: |
+          set -euo pipefail
+          trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+          bash scripts/probe-db-delay.sh apply postgres 1000
+          python3 -u tests/php-runtime-framework-patch-matched.py "$PWD/baseline" "$PWD/candidate" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results" "${{ matrix.framework }}" "${{ matrix.mode }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-framework-patch-${{ matrix.framework }}-${{ matrix.mode }}
+          path: results

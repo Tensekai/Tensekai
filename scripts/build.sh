@@ -10,7 +10,7 @@ if [[ "${TENSEKAI_LEGACY_BUILD:-0}" == 1 ]]; then
   cargo build --release
   binary="$PWD/target/release/tensekai-runtime"
   cli="$PWD/.build/php/bin/php"
-  license="$PWD/.build/php-8.5.13/LICENSE"
+  license="$PWD/.build/php-${TENSEKAI_PHP_VERSION:-8.5.13}/LICENSE"
 else
   if [[ -z "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then
     rustup component add llvm-tools-preview
@@ -36,6 +36,7 @@ else
   cli="$artifact/php"
   license="$artifact/PHP-LICENSE"
   chmod +x "$binary" "$cli"
+  if [[ -n "${TENSEKAI_PHP_VERSION:-}" ]]; then test "$("$cli" -n -r 'echo PHP_VERSION;')" = "$TENSEKAI_PHP_VERSION"; fi
 fi
 ldd "$binary"
 mkdir -p dist/tensekai-linux-x86_64
