@@ -94,7 +94,7 @@ for mixed in (False,True):
     if mixed:
         admin=app/'public/admin';admin.mkdir()
         (admin/'Madosho').write_text('isekai=false\n')
-        (admin/'index.php').write_text('<?php echo "classic-admin";')
+        (admin/'index.php').write_text('<?php if(isset($_GET["stream"])) {header("Content-Type: text/event-stream");echo "data: first\\n\\n";flush();usleep(1200000);echo "data: last\\n\\n";flush();}else echo "classic-admin";')
     ini=work/'php.ini';ini.write_text(INI)
     if framework=='laravel':
         neutral_boot=r"""require 'vendor/autoload.php';
@@ -111,7 +111,17 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             expected=(b'{"identity":null,"scope":null,"cookie":null,"header":null,"boot":null,"autoload":null}' if framework=='laravel'
                       else b'{"identity":null,"header":null,"cookie":null,"boot":null,"autoload":null}')
             wait(p,'/probe?bench=1',expected,proc,120)
-            if mixed:read(p,'/admin/index.php',b'classic-admin')
+            if mixed:
+                read(p,'/admin/index.php',b'classic-admin')
+                classic_start=time.monotonic();cc,cr=call(p,'/admin/index.php?stream=1')
+                try:
+                    assert cr.status==200 and cr.getheader('content-type').startswith('text/event-stream')
+                    assert cr.read(len(b'data: first\n\n'))==b'data: first\n\n'
+                    assert time.monotonic()-classic_start<1.0,'Classic SSE unexpectedly buffered'
+                    assert cr.read()==b'data: last\n\n'
+                    assert time.monotonic()-classic_start>=1.0
+                    print('TENSEKAI_CLASSIC_STREAM_WITHOUT_DECLARATION_OK '+framework,flush=True)
+                finally:cc.close()
             # Both stream headers and first bytes must precede completion;
             # another API progresses on the same single-owner scheduler.
             for path,prefix,suffix in [('/__stream',b'first\n',b'last\n'),('/__sse',b'data: first\n\n',b'data: last\n\n')]:

@@ -380,7 +380,7 @@ printf("ROUTE_CACHE_COMPILED %s\n",$hash);"""
                 for k in list(e):
                     if k.startswith(('TENSEI_','TENSEKAI_CI_','TENSEKAI_PROBE_')) or k=='GITHUB_ACTIONS':
                         e.pop(k)
-                (app/'Madosho').write_text('isekai=true\n'+('kage=false\n' if arm.endswith('-frontoff') else '')+('streaming_routes=["/__stream_not_measured"]\n' if not arm.endswith('-frontold') else ''))
+                (app/'Madosho').write_text('isekai=true\n'+('kage=false\n' if arm.endswith('-frontoff') else '')+'streaming_routes=["/__stream_not_measured"]\n')
                 (app/'.phrunner-generation').unlink(missing_ok=True)
         if promoted:
             e.pop('GITHUB_ACTIONS',None)
