@@ -1,7 +1,5 @@
 name: Stage 19 - packaged unified production candidate
 on:
-  push:
-    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read

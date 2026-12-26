@@ -1,5 +1,7 @@
 name: Stage 16 - retry incomplete Classic comparison
 on:
+  push:
+    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read
@@ -144,7 +146,7 @@ jobs:
           fi
           docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
           docker image inspect saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' >> results/comparator-images.txt
-          cp "$RUNNER_TEMP/framework-app/composer.lock" results/composer.lock
+          test -s results/composer.lock
       - name: Matched C64 four-repeat qualification screen
         env:
           SQL_RELEASE_MATRIX: "1"
@@ -316,7 +318,7 @@ jobs:
           fi
           docker run --rm --entrypoint php saker-competitive-franken -v | tee results/franken-php.txt
           docker image inspect saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' >> results/comparator-images.txt
-          cp "$RUNNER_TEMP/framework-app/composer.lock" results/composer.lock
+          test -s results/composer.lock
       - name: Matched C64 four-repeat qualification screen
         env:
           SQL_RELEASE_MATRIX: "1"
