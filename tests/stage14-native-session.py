@@ -45,8 +45,10 @@ SESSION_CODE=r"""
     if(!$readOnly)$_SESSION['counter']=$counter;
     if(($_GET['slow']??'')==='1'){
         $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
-        $pdo->query('SELECT pg_sleep(0.04)')->fetchColumn();
-        unset($pdo);
+        $disconnect=($_GET['cancel']??'')==='1';
+        try { $pdo->query($disconnect?'SELECT pg_sleep(4) /* tensekai_session_disconnect */':'SELECT pg_sleep(0.04)')->fetchColumn(); }
+        catch(\PDOException $e) { if(!$disconnect) throw $e; }
+        finally { unset($pdo); }
     }
     if(($_GET['regenerate']??'')==='1'&&!session_regenerate_id(true))throw new \RuntimeException('Regenerate failed');
 """
@@ -135,6 +137,24 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             data,hh=session_call(p,'/__native_session?regenerate=1',one);assert data=={'count':12},data
             three=cookie_of(hh);assert three not in (one,two)
             data,hh=session_call(p,'/__native_session',three);assert data=={'count':13},data
+            # Exercise cancellation while the actual session is open and a
+            # real native PDO wait is suspended. Verify the DB observes the
+            # statement before closing TCP, not merely a refused HTTP call.
+            with socket.create_connection(('127.0.0.1',p),timeout=3) as peer:
+                peer.sendall(('GET /__native_session?slow=1&cancel=1 HTTP/1.1\r\nHost: localhost\r\nCookie: '+three+'\r\nConnection: close\r\n\r\n').encode())
+                deadline=time.monotonic()+3
+                active=False
+                while time.monotonic()<deadline:
+                    rows=sp.check_output(['docker','exec','-e','PGPASSWORD=phrunner-ci-test-only','saker-fixture-db','psql','-w','-h','127.0.0.1','-p','15432','-U','phrunner_ci','-d','phrunner_ci','-Atc',"SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND query LIKE '%tensekai_session_disconnect%'"],text=True,timeout=3)
+                    if int(rows.strip())>0:active=True;break
+                    time.sleep(.03)
+                assert active,'disconnect canary must have entered its suspended native query'
+                peer.shutdown(socket.SHUT_RDWR)
+            # A subsequent same-cookie read must not observe changes from
+            # the abandoned request. Reopening and committing proves lock release.
+            data,hh=session_call(p,'/__native_session?read=1',three);assert data=={'count':13},data
+            data,hh=session_call(p,'/__native_session',three);assert data=={'count':14},data
+            print('TENSEKAI_NATIVE_SESSION_DISCONNECT_OK framework='+framework,flush=True)
             data,hh=session_call(p,'/__native_session',one);assert data=={'count':1},data
             assert cookie_of(hh)!=one,'destroyed identifier must be replaced in strict mode'
             data,hh=neutral();assert data=={'active':False,'present':False,'id':''}
@@ -151,4 +171,5 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
     rows=re.findall(r'TENSEKAI_NATIVE_SESSION_LOCKS owner=(\d+) acquisitions=(\d+) contended=(\d+) waits=(\d+) failures=(\d+)',logpath.read_text())
     assert len(rows)==1 and int(rows[0][1])>=16 and int(rows[0][2])>0 and int(rows[0][3])>0 and int(rows[0][4])==0,rows
     assert re.search(r'POSTGRES_LIBPQ_POOL_STATS created=[1-9]\d* reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',logpath.read_text()),'native indexed pool was not used'
+    assert re.search(r'TENSEKAI_PROBE_SCHEDULER_DRAINED .*?cancelled=[1-9]\d*',logpath.read_text()),'native scheduler cancellation was not observed'
     print('TENSEKAI_NATIVE_SESSION_COOPERATIVE_LOCK_OK framework='+framework+' '+json.dumps(rows),flush=True)
