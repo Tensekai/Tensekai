@@ -24,8 +24,8 @@ groups=collections.defaultdict(list)
 for t in old:groups[target(t)].append(t)
 rows=[{'target':dest,'old':sorted(src),'already_present':sorted(present.get(dest,[])),'paths':sorted(set().union(*(old[x] for x in src)))} for dest,src in sorted(groups.items())]
 collisions=[r for r in rows if len(r['old'])>1 or r['already_present']]
-(output/'semantic-token-plan.json').write_text(json.dumps(rows,indent=2)+'\n')
-(output/'collision-review.json').write_text(json.dumps(collisions,indent=2)+'\n')
+(out/'semantic-token-plan.json').write_text(json.dumps(rows,indent=2)+'\n')
+(out/'collision-review.json').write_text(json.dumps(collisions,indent=2)+'\n')
 print('LIVE_SCOPE_TOKEN_COUNT',len(old),'TARGET_COLLISIONS',len(collisions))
 for r in collisions:print('COLLISION',r['target'],', '.join(r['old']),'existing:',','.join(r['already_present']))
 print('PUBLIC ENVIRONMENT CANDIDATES')
