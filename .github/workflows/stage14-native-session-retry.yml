@@ -1,0 +1,66 @@
+name: Stage 14 - repeat only native session qualification on exact binary
+on:
+  push:
+    branches: [integration/957c3e1-stage14-session-retry]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-session:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            sha: 9c9b59a9ea7b43c7f9b156aa35f5fe7dd555e1dc
+            fixture: scripts/stage2-metadata-fixture.sh
+          - framework: symfony
+            sha: ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+            fixture: scripts/stage3-symfony-fixture.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.sha }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51938882332
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify runtime and install dependencies
+        run: |
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "62fbc6e627621ce42123967479648f6fd3afbd1d"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          mkdir -p results
+      - name: Prepare identical official framework fixture
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" none "$PWD/runtime" "$PWD/results"
+      - name: Start separate indexed PostgreSQL for real scheduler wait
+        run: |
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+      - name: Native session cookies, same-owner cooperative lock and reset
+        run: python3 -u tests/stage14-native-session.py "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" "$PWD/results" "${{ matrix.framework }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage14-native-session-${{ matrix.framework }}
+          path: results
+

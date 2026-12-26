@@ -44,7 +44,7 @@ SESSION_CODE=r"""
     $counter=($_SESSION['counter']??0)+($readOnly?0:1);
     if(!$readOnly)$_SESSION['counter']=$counter;
     if(($_GET['slow']??'')==='1'){
-        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
         $pdo->query('SELECT pg_sleep(0.04)')->fetchColumn();
         unset($pdo);
     }
@@ -91,6 +91,18 @@ with tempfile.TemporaryDirectory(prefix='stage14-sessions-',dir=os.environ['RUNN
     env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='framework',
                PHRUNNER_PG_POOL_1_MAX='64',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
                PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
+    if framework=='laravel':
+        # Materialize only package/service deployment metadata before Observer
+        # starts. No request replay, route compilation or generation suppression.
+        neutral_boot=r"""require 'vendor/autoload.php';
+$app=require 'bootstrap/app.php';
+$app->instance('request',\Illuminate\Http\Request::create('/'));
+$app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
+        with (out/'laravel-manifests.log').open('w') as bootlog:
+            sp.run([str(runtime/'php'),'-c',str(ini),'-r',neutral_boot],cwd=app,env=env,stdout=bootlog,stderr=sp.STDOUT,check=True,timeout=90)
+        for manifest in ('packages.php','services.php'):
+            assert (app/'bootstrap/cache'/manifest).is_file(),manifest
+        assert not list((app/'bootstrap/cache').glob('routes*.php'))
     p=port();logpath=out/'native-session.log'
     with logpath.open('wb') as log:
         proc=start(app,p,ini,log,'session',1)
@@ -138,4 +150,5 @@ with tempfile.TemporaryDirectory(prefix='stage14-sessions-',dir=os.environ['RUNN
         assert proc.returncode==0,proc.returncode
     rows=re.findall(r'TENSEKAI_NATIVE_SESSION_LOCKS owner=(\d+) acquisitions=(\d+) contended=(\d+) waits=(\d+) failures=(\d+)',logpath.read_text())
     assert len(rows)==1 and int(rows[0][1])>=16 and int(rows[0][2])>0 and int(rows[0][3])>0 and int(rows[0][4])==0,rows
+    assert re.search(r'POSTGRES_LIBPQ_POOL_STATS created=[1-9]\d* reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',logpath.read_text()),'native indexed pool was not used'
     print('TENSEKAI_NATIVE_SESSION_COOPERATIVE_LOCK_OK framework='+framework+' '+json.dumps(rows),flush=True)
