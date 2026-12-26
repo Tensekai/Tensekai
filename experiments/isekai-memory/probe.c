@@ -102,6 +102,8 @@ typedef struct {
     unsigned epoch_pos;
     uint64_t epoch_generation,restore_seq,verify_seed;
     bool verify_this;
+    bool kage_shadow;
+    uint64_t kage_reclaims,kage_reclaimed_pages;
     unsigned char *mm_touched,*mm_sealed;
     uint64_t mm_alloc[32],mm_free[32],mm_bytes[32],mm_slow[32],mm_realloc,mm_outside;
     void *tsrm_image;
@@ -490,7 +492,7 @@ static void tracked_setup(arena *a){
     CHECK(a->tracked_len<=CAPACITY+a->prefix,"tracked length");
     CHECK(madvise(a->track_base,a->tracked_len,MADV_NOHUGEPAGE)==0,"tracked no hugepage");
     for(size_t off=0;off<a->tracked_len;off+=4096){
-        volatile unsigned char *p=a->track_base+off;unsigned char v=*p;*p=v;
+        volatile unsigned char *p=a->track_base+off;unsigned char v=*p;if(!a->kage_shadow)*p=v;
     }
     a->uffd=(int)syscall(SYS_userfaultfd,O_CLOEXEC|O_NONBLOCK|UFFD_USER_MODE_ONLY);
     CHECK(a->uffd>=0,"tracked userfaultfd unavailable");
@@ -547,6 +549,16 @@ static void tracked_setup(arena *a){
         a->epoch_now=calloc(a->epoch_words,sizeof(uint64_t));
         CHECK(a->epoch_seen&&a->epoch_now,"epoch bitmap allocation");
         epoch_selftest(a);
+    }
+    if(a->kage_shadow){
+        // All directed tracker tests have passed. Drop only the known private
+        // file mappings back to the immutable image and re-arm without
+        // changing the epoch counters or verification policy.
+        CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage selftest exact bytes");
+        CHECK(madvise(a->track_base,a->tracked_len,MADV_DONTNEED)==0,"Kage discard directed selftest shadows");
+        CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage selftest source bytes");
+        tracked_arm(a);CHECK(tracked_scan(a)==0,"Kage selftest rearm clean");
+        fprintf(stderr,"TENSEKAI_KAGE_READY owner=%u world=%d pages=%zu\n",owner_rank,a->marker,a->dirty_capacity);
     }
     fprintf(stderr,"TENSEI_TRACKED_READY pages=%zu verify=%d\n",a->dirty_capacity,(int)tracked_verify);
 }
@@ -709,11 +721,26 @@ static void epoch_restore(arena *a,size_t len){
     }
     tracked_copy_ns+=ns()-t;
     if(++a->epoch_pos==epoch_k){
-        t=ns();epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
+        t=ns();
+        if(a->kage_shadow){
+            // The cumulative bitmap has already been checked and every dirty
+            // byte restored. Verify BEFORE discard so no missing dirty page
+            // can be concealed by returning to the file-backed image.
+            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage pre-reclaim exact verification");
+            for(size_t i=0;i<n;i++){
+                const struct page_region *r=&a->dirty_regions[i];
+                CHECK(madvise((void *)(uintptr_t)r->start,r->end-r->start,MADV_DONTNEED)==0,"Kage discard private dirty range");
+                a->kage_reclaimed_pages+=(r->end-r->start)/4096;
+            }
+            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage post-reclaim exact verification");
+            ++a->kage_reclaims;
+        }
+        epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
     }
 }
 static void tracked_release(arena *a){
     if(a->uffd<0)return;
+    if(a->kage_shadow)fprintf(stderr,"TENSEKAI_KAGE_DRAINED owner=%u world=%d reclaims=%llu pages=%llu\n",owner_rank,a->marker,(unsigned long long)a->kage_reclaims,(unsigned long long)a->kage_reclaimed_pages);
     struct uffdio_range range={.start=(uintptr_t)a->track_base,.len=a->tracked_len};
     CHECK(ioctl(a->uffd,UFFDIO_UNREGISTER,&range)==0,"tracked unregister");
     close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);
@@ -725,6 +752,98 @@ extern unsigned pr_pg_probe_active_leases(void);
 static void require_no_native_leases(void){
     CHECK(pr_mysqlnd_active_leases()==0,"no MySQL lease at checkpoint");
     CHECK(pr_pg_probe_active_leases()==0,"no PostgreSQL lease at checkpoint");
+}
+#endif
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* Kage qualification: deduplicate only immutable restoration source pages.
+ * The working arena, TSRM/GC/native tables, pointers and every mutable byte
+ * retain their original per-world ownership and virtual addresses. A sealed
+ * first image is the process/app/generation reference. Compare complete bytes,
+ * never hashes alone. Kage optionally maps the same sealed physical pages as\n * MAP_PRIVATE working shadows; virtual addresses and all external state remain private. */
+static bool shared_image_enabled;
+static pthread_mutex_t shared_image_lock=PTHREAD_MUTEX_INITIALIZER;
+static int shared_image_fd=-1;
+static const unsigned char *shared_image_ref;
+static size_t shared_image_len;
+static void shared_image_shutdown(void){
+    if(shared_image_fd<0)return;
+    CHECK(munmap((void *)shared_image_ref,shared_image_len)==0,"shared reference unmap");
+    CHECK(close(shared_image_fd)==0,"shared reference close");
+    shared_image_fd=-1;shared_image_ref=NULL;shared_image_len=0;
+}
+static void write_baseline_range(arena *a,size_t off,size_t end){
+    while(off<end){
+        ssize_t n=pwrite(a->fd,a->track_base+off,end-off,(off_t)off);
+        if(n<0&&errno==EINTR)continue;
+        CHECK(n>0,"write baseline");off+=(size_t)n;
+    }
+}
+static void seal_shared_image(arena *a,int id){
+    enum { PAGE=4096, MAX_RUNS=128 };
+    const size_t pages=a->image_len/PAGE;
+    unsigned char *same=calloc(pages?pages:1,1);CHECK(same,"shared baseline bitmap");
+    size_t identical=0,mapped=0,runs=0;
+    CHECK(!pthread_mutex_lock(&shared_image_lock),"shared reference lock");
+    if(shared_image_ref){
+        for(size_t i=0;i<pages&&i<shared_image_len/PAGE;i++){
+            if(memcmp(a->track_base+i*PAGE,shared_image_ref+i*PAGE,PAGE))continue;
+            ++identical;
+            if(i==0||!same[i-1]){
+                if(runs==MAX_RUNS)continue;
+                ++runs;
+            }
+            same[i]=1;++mapped;
+        }
+    }
+    for(size_t i=0;i<pages;){
+        size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+        if(!same[i])write_baseline_range(a,i*PAGE,end*PAGE);
+        i=end;
+    }
+    write_baseline_range(a,pages*PAGE,a->image_len);
+    CHECK(fcntl(a->fd,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL)==0,"seal baseline");
+    if(shared_image_fd<0){
+        shared_image_fd=dup(a->fd);CHECK(shared_image_fd>=0,"shared reference descriptor");
+        CHECK(!fcntl(shared_image_fd,F_SETFD,FD_CLOEXEC),"shared reference cloexec");
+        shared_image_len=a->image_len;
+        void *reference=mmap(NULL,shared_image_len,PROT_READ,MAP_SHARED,shared_image_fd,0);
+        CHECK(reference!=MAP_FAILED,"shared reference readonly");shared_image_ref=reference;
+    }
+    CHECK(!pthread_mutex_unlock(&shared_image_lock),"shared reference unlock");
+    unsigned char *image=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
+    CHECK(image!=MAP_FAILED,"private baseline source");
+    for(size_t i=0;i<pages;){
+        size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+        if(same[i]){
+            void *p=mmap(image+i*PAGE,(end-i)*PAGE,PROT_READ,MAP_SHARED|MAP_FIXED,shared_image_fd,(off_t)(i*PAGE));
+            CHECK(p==image+i*PAGE,"sealed shared baseline mapping");
+        }
+        i=end;
+    }
+    CHECK(!memcmp(image,a->track_base,a->image_len),"deduplicated baseline byte equality");
+    a->resident_image=image;
+    if(epoch_k==128){
+        const size_t len=(a->image_len+PAGE-1)&~(size_t)(PAGE-1);
+        CHECK(len<=CAPACITY+a->prefix,"Kage arena bounds");
+        // The sealed image includes a zero-filled tail. Confirm the entire
+        // rounded range, then replace only the already reserved owned arena.
+        CHECK(!memcmp(image,a->track_base,len),"Kage pre-map exact bytes");
+        void *shadow=mmap(a->track_base,len,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,a->fd,0);
+        CHECK(shadow==a->track_base,"Kage private world source map");
+        for(size_t i=0;i<pages;){
+            size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+            if(same[i]){
+                void *p=mmap(a->track_base+i*PAGE,(end-i)*PAGE,PROT_READ|PROT_WRITE,
+                             MAP_PRIVATE|MAP_FIXED,shared_image_fd,(off_t)(i*PAGE));
+                CHECK(p==a->track_base+i*PAGE,"Kage private shared source map");
+            }
+            i=end;
+        }
+        CHECK(!memcmp(image,a->track_base,len),"Kage post-map exact bytes");
+        a->kage_shadow=true;
+    }
+    fprintf(stderr,"TENSEKAI_SHARED_BASELINE owner=%u slot=%d pages=%zu identical=%zu shared=%zu runs=%zu\n",owner_rank,id,pages,identical,mapped,runs);
+    free(same);
 }
 #endif
 static void seal(arena *a,int id){
@@ -746,12 +865,18 @@ static void seal(arena *a,int id){
     a->image_len=a->prefix+a->baseline;
     a->fd=memfd_create("isekai-zend-image",MFD_CLOEXEC|MFD_ALLOW_SEALING);
     CHECK(a->fd>=0&&ftruncate(a->fd,CAPACITY+a->prefix)==0,"memfd");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(shared_image_enabled&&resident_reset&&tracked_reset)seal_shared_image(a,id);
+    else
+#endif
+    {
     for(size_t off=0;off<a->image_len;){
         ssize_t n=pwrite(a->fd,a->track_base+off,a->image_len-off,(off_t)off);
         if(n<0&&errno==EINTR)continue;
         CHECK(n>0,"write baseline");off+=(size_t)n;
     }
     CHECK(fcntl(a->fd,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL)==0,"seal baseline");
+    }
     a->tsrm_image=isekai_tsrm_capture(id);CHECK(a->tsrm_image,"TSRM image");
     // precision's per-world zend_ini_entry is persistently allocated.
     // Capture only the fixture-supported setting; other INI callbacks
@@ -777,9 +902,11 @@ static void seal(arena *a,int id){
     if(resident_reset){
         // Same virtual addresses as bootstrap; retain writable anonymous
         // pages. Sealed read-only image is a separate source for comparisons.
-        void *p=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
-        CHECK(p!=MAP_FAILED,"resident baseline map");
-        a->resident_image=p;
+        if(!a->resident_image){
+            void *p=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
+            CHECK(p!=MAP_FAILED,"resident baseline map");
+            a->resident_image=p;
+        }
     }else{
         void *p=mmap(a->base,CAPACITY,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,a->fd,0);
         CHECK(p==a->base,"same-address private image");

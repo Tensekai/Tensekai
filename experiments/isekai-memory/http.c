@@ -182,6 +182,13 @@ int tensei_configure_restore_verification(uint64_t interval,uint64_t step){
 #endif
 int tensei_global_init(const char *ini){
     CHECK(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true"),"CI only");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *kage=getenv("TENSEI_KAGE_SHADOW");
+    shared_image_enabled=kage!=NULL;
+    CHECK(!kage||(!strcmp(kage,"1")&&getenv("TENSEI_REGISTERED_ADAPTER")&&!strcmp(getenv("TENSEI_REGISTERED_ADAPTER"),"1")&&
+        getenv("TENSEI_TRACKED_EPOCH")&&!strcmp(getenv("TENSEI_TRACKED_EPOCH"),"128")&&
+        getenv("TENSEI_RESET_MODE")&&!strcmp(getenv("TENSEI_RESET_MODE"),"tracked")),"Kage requires qualified K128 tracked registered owner");
+#endif
     read_literal_plan();
     CHECK(!literal_plan_len||!getenv("TENSEI_Z2_PRIME"),"literal plan forbids root priming");
     php_embed_module.php_ini_ignore_cwd=1;
@@ -201,6 +208,7 @@ int tensei_global_init(const char *ini){
 }
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
+    shared_image_shutdown();
     pr_mysqlnd_uninstall();
 #endif
     php_embed_shutdown();
