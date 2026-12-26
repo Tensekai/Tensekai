@@ -15,3 +15,4 @@ jobs:
           persist-credentials: false
       - run: |
           cargo test --manifest-path master/Cargo.toml --target-dir target/master 'handoff::tests::' -- --nocapture
+          cargo test --manifest-path master/Cargo.toml --target-dir target/master 'app_ipc::tests::' -- --nocapture

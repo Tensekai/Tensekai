@@ -2,6 +2,9 @@
 #[allow(dead_code)]
 #[path = "../../src/handoff.rs"]
 mod handoff;
+#[cfg(test)]
+#[path = "../../src/app_ipc.rs"]
+mod app_ipc;
 mod supervisor;
 #[path="../../src/deployment_scope.rs"]
 mod admission_scope;

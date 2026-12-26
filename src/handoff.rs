@@ -22,7 +22,7 @@ pub fn inherited(raw:RawFd)->io::Result<UnixDatagram>{
     if unsafe{libc::fcntl(raw,libc::F_SETFD,libc::FD_CLOEXEC)}<0{return Err(io::Error::last_os_error())}
     Ok(sock)
 }
-fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
+pub(crate) fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
     let mut tag=[1u8];
     let mut iov=libc::iovec{iov_base:tag.as_mut_ptr().cast(),iov_len:1};
     let mut control=[0usize;8];
@@ -67,7 +67,7 @@ pub(crate) async fn connect_private_pair(sock:&UnixDatagram)->io::Result<TcpStre
     drop(accepted);
     Ok(client)
 }
-fn recv_fd(sock:&UnixDatagram)->io::Result<OwnedFd>{
+pub(crate) fn recv_fd(sock:&UnixDatagram)->io::Result<OwnedFd>{
     let mut tag=[0u8];let mut iov=libc::iovec{iov_base:tag.as_mut_ptr().cast(),iov_len:1};
     let mut control=[0usize;16];let mut msg:libc::msghdr=unsafe{std::mem::zeroed()};
     msg.msg_iov=&mut iov;msg.msg_iovlen=1;msg.msg_control=control.as_mut_ptr().cast();msg.msg_controllen=std::mem::size_of_val(&control);
