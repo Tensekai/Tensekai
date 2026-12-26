@@ -123,4 +123,4 @@ Original fixed PHP baseline `4f446dc7006d7b8d6c10e1817e3bbeecc186c3db`:
 | /ping C100 | +0.370% | -2.262% | -2.717% |
 | /route/172/999999 C25 | -0.294% | -0.323% | -0.896% |
 
-All passed. Dedicated static/compression throughput, enabled-feature costs and stable release audit remain separate release work. Historical batch notes are retained in [STATUS](../STATUS.md) and [HTTP roadmap](../HTTP-FEATURE-ROADMAP.md).
+All passed. Dedicated static/compression throughput, enabled-feature costs and stable release audit remain separate release work. Historical batch notes are retained in [STATUS](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/STATUS.md) and [HTTP roadmap](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/HTTP-FEATURE-ROADMAP.md).

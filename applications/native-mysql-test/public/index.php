@@ -2,7 +2,7 @@
 declare(strict_types=1);
 header('Content-Type: application/json');
 function db(?string $password=null, array $options=[]):PDO {
-    return new PDO(getenv('PHRUNNER_BENCH_DSN'),getenv('PHRUNNER_BENCH_USER'),$password??getenv('PHRUNNER_BENCH_PASSWORD'),
+    return new PDO(getenv('TENSEKAI_BENCH_DSN'),getenv('TENSEKAI_BENCH_USER'),$password??getenv('TENSEKAI_BENCH_PASSWORD'),
         $options+[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_PERSISTENT=>false]);
 }
 function check(bool $ok,string $message):void {if(!$ok)throw new RuntimeException($message);}
@@ -14,13 +14,13 @@ try {
         echo '{"ok":true}';return;
     }
     if($path==='/bad-user'){
-        try{new PDO(getenv('PHRUNNER_BENCH_DSN'),'incorrect-user',getenv('PHRUNNER_BENCH_PASSWORD'));throw new RuntimeException('wrong user accepted');}
+        try{new PDO(getenv('TENSEKAI_BENCH_DSN'),'incorrect-user',getenv('TENSEKAI_BENCH_PASSWORD'));throw new RuntimeException('wrong user accepted');}
         catch(PDOException $e){check((int)($e->errorInfo[1]??0)===1045,'expected access denied');}
         echo '{"ok":true}';return;
     }
     if($path==='/bad-schema'){
-        $dsn=preg_replace('/dbname=[^;]*/','dbname=incorrect_schema',getenv('PHRUNNER_BENCH_DSN'));
-        try{new PDO($dsn,getenv('PHRUNNER_BENCH_USER'),getenv('PHRUNNER_BENCH_PASSWORD'));throw new RuntimeException('wrong schema accepted');}
+        $dsn=preg_replace('/dbname=[^;]*/','dbname=incorrect_schema',getenv('TENSEKAI_BENCH_DSN'));
+        try{new PDO($dsn,getenv('TENSEKAI_BENCH_USER'),getenv('TENSEKAI_BENCH_PASSWORD'));throw new RuntimeException('wrong schema accepted');}
         catch(PDOException $e){check((int)($e->errorInfo[1]??0)===1045,'expected access denied');}
         echo '{"ok":true}';return;
     }

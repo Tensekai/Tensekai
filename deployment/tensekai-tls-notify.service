@@ -1,5 +1,5 @@
 [Unit]
-Description=SakerPHP TLS notification outbox delivery
+Description=Tensekai TLS notification outbox delivery
 Wants=network-online.target
 After=network-online.target
 

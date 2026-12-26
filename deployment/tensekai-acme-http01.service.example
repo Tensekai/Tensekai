@@ -1,5 +1,5 @@
 [Unit]
-Description=SakerPHP isolated ACME HTTP-01 responder
+Description=Tensekai isolated ACME HTTP-01 responder
 After=network.target
 
 [Service]

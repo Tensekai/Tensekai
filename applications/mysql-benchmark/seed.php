@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/connection.php';
 
 // Destructive operations limited to explicitly named disposable tables.
-if (getenv('PHRUNNER_BENCH_SEED') !== 'disposable-only') {
+if (getenv('TENSEKAI_BENCH_SEED') !== 'disposable-only') {
     throw new RuntimeException('Explicit disposable-only seed opt-in required');
 }
 $db = bench_db();

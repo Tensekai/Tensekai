@@ -133,9 +133,9 @@ fi
 case "$driver" in
  mysql)
   docker run -d --name tensekai-fixture-db --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
-  for i in {1..90}; do docker exec tensekai-fixture-db mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -pphrunner-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
-  docker exec tensekai-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e 'SELECT VERSION(),@@GLOBAL.innodb_flush_log_at_trx_commit,@@GLOBAL.sync_binlog,@@GLOBAL.log_bin;' | tee "$out/db-durability.tsv"
-  test "$(docker exec tensekai-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e "SELECT CONCAT(@@GLOBAL.innodb_flush_log_at_trx_commit,'/',@@GLOBAL.sync_binlog);")" = 1/1
+  for i in {1..90}; do docker exec tensekai-fixture-db mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+  docker exec tensekai-fixture-db mysql -N -B -uroot -ptensekai-runtime-ci-root-only -e 'SELECT VERSION(),@@GLOBAL.innodb_flush_log_at_trx_commit,@@GLOBAL.sync_binlog,@@GLOBAL.log_bin;' | tee "$out/db-durability.tsv"
+  test "$(docker exec tensekai-fixture-db mysql -N -B -uroot -ptensekai-runtime-ci-root-only -e "SELECT CONCAT(@@GLOBAL.innodb_flush_log_at_trx_commit,'/',@@GLOBAL.sync_binlog);")" = 1/1
   export TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4'
  ;;
  postgres)

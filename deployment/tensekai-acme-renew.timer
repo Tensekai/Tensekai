@@ -1,5 +1,5 @@
 [Unit]
-Description=Check SakerPHP certificates hourly
+Description=Check Tensekai certificates hourly
 
 [Timer]
 OnCalendar=hourly

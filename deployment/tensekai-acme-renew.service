@@ -1,5 +1,5 @@
 [Unit]
-Description=SakerPHP native ACME renewal and standby preparation
+Description=Tensekai native ACME renewal and standby preparation
 Wants=network-online.target
 After=network-online.target
 

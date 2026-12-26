@@ -1,6 +1,6 @@
 # TLS, native ACME and certificate lifecycle
 
-[Manual index](README.md) · [Historical implementation checkpoints](../TLS-ROTATION.md)
+[Manual index](README.md) · [Historical implementation checkpoints](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/TLS-ROTATION.md)
 
 The automated HTTPS/TLS/ACME macroarea passed full CI and the closing benchmark on 2026-12-10, including controlled Pebble real HTTP-01/ARI issuance and live supervisor activation. Public Let's Encrypt staging on an operator-controlled domain, deployed systemd timers, actual external provider delivery and final security audit remain open. Later sections retain implementation-phase descriptions for historical context; the closing verification supersedes their candidate/CI-pending status. This is not a production-ready release.
 
@@ -57,11 +57,11 @@ Global off vetoes site on; default on for enrolled sites. percent is elapsed val
 
 ## Planned — not valid configuration yet
 
-Automatic Certificate Failover: explicit manual-primary + native ACME standby; prepare before expiry (proposed 14 days configurable), keep manual priority until needed, separate renewal and validation, restore valid manual replacement automatically by default. No plaintext downgrade, fail closed if neither valid. Future SakerPanel can manage global/site renewal and delegate scoped settings to authorized customers; no existing panel API/controls. No DNS-01/wildcards or full end-to-end CA tests yet. These items must be documented here with exact implemented parameters and CI before being called complete.
+Automatic Certificate Failover: explicit manual-primary + native ACME standby; prepare before expiry (proposed 14 days configurable), keep manual priority until needed, separate renewal and validation, restore valid manual replacement automatically by default. No plaintext downgrade, fail closed if neither valid. Future Kantei can manage global/site renewal and delegate scoped settings to authorized customers; no existing panel API/controls. No DNS-01/wildcards or full end-to-end CA tests yet. These items must be documented here with exact implemented parameters and CI before being called complete.
 
 ## Automatic retry and status (candidate)
 
-When an automatic order is due, SakerPHP persists attempt state before the CA call, in root-only 0600 `renewal-attempt.json` inside the private lineage directory. The state is keyed by accepted leaf SHA-256 or `pending`. A crash or failure cannot reset the delay; successive attempts use 1, 2, 4, 8, 16, then 24 hours, with up to 15 minutes jitter capped at 24 hours. The hourly timer may observe the retry later. A different accepted leaf resets the sequence. Do not remove state to bypass CA limits. Explicit administrator issuance is separate. Issuance success records PublicationRequested, not verified deployment. Existing marker/readiness guards still apply. Corrupt or unsafe state fails closed. CA order-specific Retry-After is implemented in the following candidate; ARI refresh Retry-After remains separate. Automatic reuse is implemented by the following candidate; some failure cases still require manual reconciliation.
+When an automatic order is due, Tensekai persists attempt state before the CA call, in root-only 0600 `renewal-attempt.json` inside the private lineage directory. The state is keyed by accepted leaf SHA-256 or `pending`. A crash or failure cannot reset the delay; successive attempts use 1, 2, 4, 8, 16, then 24 hours, with up to 15 minutes jitter capped at 24 hours. The hourly timer may observe the retry later. A different accepted leaf resets the sequence. Do not remove state to bypass CA limits. Explicit administrator issuance is separate. Issuance success records PublicationRequested, not verified deployment. Existing marker/readiness guards still apply. Corrupt or unsafe state fails closed. CA order-specific Retry-After is implemented in the following candidate; ARI refresh Retry-After remains separate. Automatic reuse is implemented by the following candidate; some failure cases still require manual reconciliation.
 
 ```sh
 sudo tensekai tls renew-all /etc/tensekai/master.toml --status

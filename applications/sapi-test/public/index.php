@@ -49,7 +49,7 @@ switch($path){
         result(['post'=>$post,'files'=>$files]);break;
     case '/session':
         session_save_path(dirname(__DIR__).'/sessions');
-        session_name('PHRUNNERTEST');
+        session_name('TENSEKAITEST');
         if(!session_start()){throw new RuntimeException('session start failed');}
         $_SESSION['counter']=($_SESSION['counter']??0)+1;
         $counter=$_SESSION['counter'];

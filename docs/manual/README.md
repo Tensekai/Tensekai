@@ -30,4 +30,4 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 | [Process Manager](process-manager.md) | Managed foreground services, PHP CLI, health and logs |
 | [Installer and updates](installer.md) | Packaging, installation, upgrade and rollback |
 
-Historical macroarea evidence is retained in the Git history and individual feature chapters. A capability verified in a separate fixture is not automatically qualified with every other capability in a registered Isekai application. See [roadmap](../../ROADMAP.md), [documentation audit](../PRODUCTION-NOMENCLATURE-CLEANUP.md) and [release candidates](https://github.com/Tensekai/Tensekai/releases).
+Historical macroarea evidence is retained in the Git history and individual feature chapters. A capability verified in a separate fixture is not automatically qualified with every other capability in a registered Isekai application. See [roadmap](../../ROADMAP.md), [documentation audit](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/PRODUCTION-NOMENCLATURE-CLEANUP.md) and [release candidates](https://github.com/Tensekai/Tensekai/releases).

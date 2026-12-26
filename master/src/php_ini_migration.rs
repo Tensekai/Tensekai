@@ -111,7 +111,7 @@ fn write_candidate(path:&Path,ini:&Ini)->Result<()>{
     }
     let (name,mut f)=temp.ok_or("cannot allocate private INI staging file")?;
     let result=(||->Result<()>{
-        writeln!(f,"; SakerPHP private INI. Review before activation.\n[PHP]")?;
+        writeln!(f,"; Tensekai private INI. Review before activation.\n[PHP]")?;
         for (k,v) in ini{writeln!(f,"{k}={v}")?;}
         f.sync_all()?;
         fs::hard_link(&name,path)?;
@@ -141,7 +141,7 @@ pub(crate) fn compose_revision(old:&Path,overrides:&Path,target:&Path,inventory:
     if report.entries.iter().any(|e|e.status=="removed-reviewed"){
         return Err("removed override requires explicit administrator review".into())
     }
-    let mut text=String::from("; SakerPHP staged effective configuration\n[PHP]\n");
+    let mut text=String::from("; Tensekai staged effective configuration\n[PHP]\n");
     for (k,v) in ini{text.push_str(&format!("{k}={v}\n"));}
     Ok((text,policy.into_keys().collect()))
 }

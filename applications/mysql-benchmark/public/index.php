@@ -62,7 +62,7 @@ try {
         if (is_int($code) && $code>=0 && $code<=99999) $vendor=$code;
     }
     // Only allowlisted diagnostics. Never dump exception message or stack trace.
-    error_log("PHRUNNER_DB_ERROR stage=$stage state=$state vendor=$vendor class=".($e instanceof PDOException?'PDOException':'other'));
+    error_log("TENSEKAI_DB_ERROR stage=$stage state=$state vendor=$vendor class=".($e instanceof PDOException?'PDOException':'other'));
     http_response_code(500);
     echo '{"ok":false}';
 }

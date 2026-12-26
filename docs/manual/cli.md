@@ -25,7 +25,7 @@ tensekai config stage MASTER_TOML HOST TARGET_RUNTIME auto|OLD_DEFAULTS OVERRIDE
 tensekai config approve MASTER_TOML HOST REVISION.toml
 ```
 
-run positional defaults applications/demo, port 8080, available CPU threads capped 128, max(128, threads*4) in-flight; use TOML for production-style config. config check checks worker schema and paths, not full site readiness. version shows embedded PHP version; versions lists local registry/committed identities, not remote releases. install/check require root protected package and independently trusted manifest SHA-256; installation publishes new local catalog revision, no network download implied. inventory/defaults output native INI registry and defaults. config validate reads restricted portable INI on stdin as non-root using the exact runtime version. capture derives stable overrides, plan writes a new candidate (no live activation), stage root-only writes protected site revision and receipt, approve validates and requests marker publication. The auto placeholders use verified registered defaults/inventory where available. Use the original defaults for legacy override capture. See [PHP configuration migration](../PHP-CONFIG-MIGRATION.md).
+run positional defaults applications/demo, port 8080, available CPU threads capped 128, max(128, threads*4) in-flight; use TOML for production-style config. config check checks worker schema and paths, not full site readiness. version shows embedded PHP version; versions lists local registry/committed identities, not remote releases. install/check require root protected package and independently trusted manifest SHA-256; installation publishes new local catalog revision, no network download implied. inventory/defaults output native INI registry and defaults. config validate reads restricted portable INI on stdin as non-root using the exact runtime version. capture derives stable overrides, plan writes a new candidate (no live activation), stage root-only writes protected site revision and receipt, approve validates and requests marker publication. The auto placeholders use verified registered defaults/inventory where available. Use the original defaults for legacy override capture. See [PHP configuration migration](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/PHP-CONFIG-MIGRATION.md).
 
 Example:
 
@@ -46,7 +46,7 @@ tensekai extension import MASTER_TOML RUNTIME_ID MODULE VERSION SOURCE_SO STORE_
 tensekai extension inventory PHP_VERSION [NAME VERSION PATH ...]
 ```
 
-Administrative import/install use approved root-owned inputs and live catalog, exact runtime ABI and checksum. Inventory runs embedded startup probe; do not run untrusted extension code. Module identity/version/dependencies checked. Change per-site selection in protected revision and deploy, not global PHP. See [EXTENSIONS](../EXTENSIONS.md).
+Administrative import/install use approved root-owned inputs and live catalog, exact runtime ABI and checksum. Inventory runs embedded startup probe; do not run untrusted extension code. Module identity/version/dependencies checked. Change per-site selection in protected revision and deploy, not global PHP. See [EXTENSIONS](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/EXTENSIONS.md).
 
 ## TLS
 

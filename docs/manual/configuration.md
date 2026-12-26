@@ -122,7 +122,7 @@ Each runtime requires binary and exact php_version. Optional package table: mani
 | extensions | map, {} | Up to 128 approved shared modules, dependency validation |
 | isekai_owner | optional table | Historical separate owner pin, not normal registered Isekai admission; isolated catalog, binary/sha256/protocol=wordpress-frontend-v1 required. Do not infer WordPress Isekai support. |
 
- Each [runtimes.ID.extensions.NAME] requires path, version, sha256; requires defaults to [] module dependencies. Extension paths are protected approved .so files, dependency closure checked, no arbitrary tenant loading. Live catalog revisions retain previous identities and use root-private marker, structure [runtimes.ID] as above. See [CLI](cli.md), [extensions](../EXTENSIONS.md), [runtime architecture](../MULTI-PHP.md).
+ Each [runtimes.ID.extensions.NAME] requires path, version, sha256; requires defaults to [] module dependencies. Extension paths are protected approved .so files, dependency closure checked, no arbitrary tenant loading. Live catalog revisions retain previous identities and use root-private marker, structure [runtimes.ID] as above. See [CLI](cli.md), [extensions](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/EXTENSIONS.md), [runtime architecture](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/MULTI-PHP.md).
 
 ### ACME renewal policy (candidate under CI)
 
@@ -200,7 +200,7 @@ Used by tensekai serve, not host. `listen` required loopback socket; `max_inflig
 
 ## Standalone ACME challenge responder
 
-tensekai tls challenge-serve uses separate TOML: required listen socket, [hosts] hostname-to-protected-webroot map, optional public_http=false and redirect_https=false. Dedicated reserved HTTP-01 path only; prefer unified ingress for ordinary hosting. See [TLS reference](../TLS-ROTATION.md).
+tensekai tls challenge-serve uses separate TOML: required listen socket, [hosts] hostname-to-protected-webroot map, optional public_http=false and redirect_https=false. Dedicated reserved HTTP-01 path only; prefer unified ingress for ordinary hosting. See [TLS reference](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/TLS-ROTATION.md).
 
 Database environment settings are listed in [PHP and databases](php-databases.md); internal TENSEKAI_HANDOFF*, PUBLIC_*_HANDOFF, DUAL_* and other reserved startup flags are not operator parameters. Never set them to bypass security. The sections below list the implemented schema. Experimental or reserved values are not supported production controls.
 

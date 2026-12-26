@@ -1,5 +1,5 @@
 [Unit]
-Description=SakerPHP local TLS failover selection and publication
+Description=Tensekai local TLS failover selection and publication
 After=network.target
 
 [Service]

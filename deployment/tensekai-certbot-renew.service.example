@@ -1,6 +1,6 @@
 # Example only: adapt paths, host and lineage; install as a root-owned unit.
 [Unit]
-Description=Renew existing ACME lineage and reconcile SakerPHP certificate
+Description=Renew existing ACME lineage and reconcile Tensekai certificate
 After=network-online.target
 Wants=network-online.target
 

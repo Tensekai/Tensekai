@@ -49,7 +49,10 @@ install -m 0555 target/master/release/tensekai-kami dist/tensekai-linux-x86_64/t
 install -m 0755 scripts/tensekai dist/tensekai-linux-x86_64/tensekai
 
 
-cp -r applications extensions docs deployment compat examples branding dist/tensekai-linux-x86_64/
+cp -r applications extensions deployment compat examples branding dist/tensekai-linux-x86_64/
+mkdir -p dist/tensekai-linux-x86_64/docs
+cp -r docs/manual dist/tensekai-linux-x86_64/docs/
+cp docs/TENSEKAI-NATIVE-ROADMAP.md dist/tensekai-linux-x86_64/docs/
 mkdir -p dist/tensekai-linux-x86_64/licenses
 cp "$license" dist/tensekai-linux-x86_64/licenses/PHP-LICENSE
 cp LICENSE dist/tensekai-linux-x86_64/licenses/TENSEKAI-LICENSE

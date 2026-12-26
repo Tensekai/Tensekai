@@ -41,7 +41,7 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | PHP lifecycle | Fresh request lifecycle | Prewarmed worlds; mandatory restoration |
 | Application changes | Normally none | Compatible Maseki and Madosho |
 | Concurrency | PHP owner threads | Owner threads + worlds, cooperative eligible SQL waits |
-| Good starting point | Shared hosting, legacy PHP, WordPress | Qualified Laravel and Symfony applications |
+| Good starting point | Shared hosting, legacy PHP, WordPress | Qualified Laravel, Symfony and framework-free PHP applications on the matching runtime |
 
 A single site can serve ordinary PHP, static assets and separate Isekai applications; admission is checked per eligible entrypoint. A streaming route has to be explicitly declared in Madosho for Isekai; ordinary Classic streaming and static file delivery do not require this declaration. See the manual for qualified configuration limits.
 
@@ -58,7 +58,7 @@ isekai = true
 
 - [Laravel Maseki](https://github.com/Tensekai/adapter-laravel) — `tensekai/adapter-laravel`
 - [Symfony Maseki](https://github.com/Tensekai/adapter-symfony) — `tensekai/adapter-symfony`
-- [Framework-free PHP Maseki](https://github.com/Tensekai/adapter-php) — under qualification; not part of this checkpoint
+- [Framework-free PHP Maseki](https://github.com/Tensekai/adapter-php) — official package qualified; matching unified core candidate still requires release qualification
 
 The actual eligible Composer package and entrypoint are required; the file alone does not make arbitrary PHP applications safe to run in Isekai.
 

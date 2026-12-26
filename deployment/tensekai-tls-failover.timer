@@ -1,5 +1,5 @@
 [Unit]
-Description=Check SakerPHP local TLS failover every five minutes
+Description=Check Tensekai local TLS failover every five minutes
 
 [Timer]
 OnCalendar=*:0/5

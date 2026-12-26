@@ -34,6 +34,6 @@ Use a clean geometric sans-serif for display text, and an accessible sans-serif 
 - Product: **Tensekai**.
 - Display wordmark: **TENSEKAI** (one word), without a SERVER suffix. Use “high-performance web server and PHP runtime” as a technical descriptor, not as part of the product name.
 - Japanese brand spelling: **転世界**, a coined name, not an established dictionary word.
-- Runtime vocabulary: Tensei, Sekai, Isekai, Kami, Madosho.
+- Runtime vocabulary: Tensei, Isekai, Kami, Madosho, Maseki and Kage.
 
-Repository names, binaries, API identifiers and configuration paths may remain transitional until the technical migration. Historical assets remain available for older documentation and reproducibility.
+The public product, command and configuration namespace is Tensekai. Historical assets remain available at the frozen release checkpoint for reproducibility.
