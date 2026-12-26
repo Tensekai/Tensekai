@@ -119,10 +119,18 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool,optimized:bool,metadata:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool,optimized:bool,metadata:bool,canonical_only:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
         let mut fields=Vec::new();let mut hs=Vec::new();
-        if optimized{
+        // The canonical-aware adapter consumes the same ingress map directly.
+        // Preserve the legacy vector for CGI/auth aliases requiring its overlay.
+        // No client-controlled header can enable this negotiated fixture ABI.
+        let omit_headers=canonical_only && !job.vars.iter().any(|(k,_)|matches!(k.as_ref(),
+            "HTTP_CONTENT_LENGTH"|"HTTP_CONTENT_TYPE"|"HTTP_PHP_AUTH_USER"|"HTTP_PHP_AUTH_PW"|
+            "HTTP_PHP_AUTH_DIGEST"|"PHP_AUTH_USER"|"PHP_AUTH_PW"|"PHP_AUTH_DIGEST"|"REDIRECT_HTTP_AUTHORIZATION"));
+        if omit_headers{
+            // Both header vectors and span scratch are empty at frame entry.
+        }else if optimized{
             self.names.reserve(job.vars.iter().map(|(k,_)|k.len().max(14)).sum());
             for (k,v) in &job.vars{
                 if v.is_empty(){continue}
@@ -248,6 +256,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     });
     let metadata=std::env::var_os("TENSEI_REGISTERED_METADATA").is_some();
     if metadata{assert!(std::env::var("TENSEI_REGISTERED_METADATA").as_deref()==Ok("1")&&std::env::var("TENSEI_REGISTERED_ADAPTER").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"),"registered metadata qualification only");}
+    let canonical_only=std::env::var_os("TENSEI_REGISTERED_CANONICAL_ONLY").is_some();
+    if canonical_only {assert!(metadata&&std::env::var("TENSEI_REGISTERED_CANONICAL_ONLY").as_deref()==Ok("1"),"canonical-aware adapter required");}
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
@@ -321,7 +331,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
-            let(start,wait_ns)=f.start(id,direct,optimized,metadata);
+            let(start,wait_ns)=f.start(id,direct,optimized,metadata,canonical_only);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;
