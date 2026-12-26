@@ -210,6 +210,9 @@ def launch(arm,folder,profile=False,syscalls=False):
         arm_bootstrap.write_text(src.replace(needle,'$method,$uri,$body,$headers,$serverMetadata,false,true,'+'false'+')'))
     real_front=arm.endswith(('-front','-frontwarm'))
     if real_front:
+        # Test the exact pinned package, not the earlier Composer installation
+        # with only SnapshotDispatcher replaced. Serve() itself changed.
+        shutil.copytree(pathlib.Path(os.environ['SQL_OPTIMIZED_ADAPTER'])/'src',app/'vendor/tensekai/adapter-laravel/src',dirs_exist_ok=True)
         # An ordinary Composer front controller, no external dispatch function
         # or registration wrapper. The app explicitly owns its optional neutral hook.
         front=r"""<?php
@@ -235,6 +238,7 @@ $factory()->handleRequest(\Illuminate\Http\Request::capture());
     $row=json_decode($body,true,512,JSON_THROW_ON_ERROR);
     if($status!==200||$row['previous_config']!==null||$row['previous_binding']!==null||$row['identity']!==null||!$row['request_binding']||!$row['application_binding'])throw new RuntimeException('neutral sandbox prewarm mismatch');
     \Tensekai\Adapters\Laravel\SnapshotDispatcher::dispatch($app,$kernel,'GET','/__jit','',[]);
+    error_log("TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK");
 };"""
         (app/'public/index.php').write_text(front.replace('WARMUP',warm if arm.endswith('-frontwarm') else '$warmup=null;'))
     ini=folder/'php.ini';ini.write_text(ini_text)
@@ -515,6 +519,13 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 assert len(measured)==workers and sum(int(n) for n,_ in measured)>0,(arm,measured)
                 if latency_us==5000:assert sum(int(n) for _,n in measured)>0,(arm,measured)
             if wide_sweep:assert f'TENSEKAI_PROBE_HTTP_ADMISSION configured={workers*32} effective={512 if worker_sweep else workers*64}' in output,(arm,'missing bounded HTTP admission proof')
+            if arm.endswith('-frontwarm'):
+                assert output.count('TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK')==workers*width,(arm,'explicit initializer did not run in every world')
+            if arm.endswith('-front'):
+                assert 'TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK' not in output,arm
+            for line in output.splitlines():
+                if line.startswith(('TENSEI_HTTP_OWNER_DRAINED','TENSEI_HTTP_PROFILE','TENSEI_TRACKED_PROFILE','TENSEI_EPOCH_PROFILE','TENSEI_MAP_PROFILE','TENSEI_RESTORE_PHASE')):
+                    print('STAGE3_PHASE',arm,line,flush=True)
             assert output.count('TENSEI_HTTP_OWNER_DRAINED')==workers,(arm,output[-8000:])
             assert output.count('TENSEI_TRACKED_PROFILE mode='+('tracked ' if historic else 'tracked-verified '))==workers,(arm,output[-8000:])
             marker='MYSQL_NATIVE_STATS' if driver=='mysql' else 'POSTGRES_LIBPQ_POOL_STATS'
