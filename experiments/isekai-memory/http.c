@@ -557,6 +557,22 @@ static void tensei_logical_input_finish(arena *a){
     a->logical_active=false;a->shutdown_finalized=false;
     php_stream *body=SG(request_info).request_body;
     if(EG(regular_list).nNextFreeElement!=a->regular_resource_floor){
+        // file_put_contents/fopen can lazily allocate the default PHP stream
+        // context even when they immediately close their stream. Only retire
+        // an empty, uniquely owned, newly registered context. A live stream,
+        // user-held context, configured options or notifier remain a
+        // fail-closed resource until their lifecycle is separately qualified.
+        php_stream_context *ctx=FG(default_context);
+        if(ctx&&ctx->res&&ctx->res->handle>=a->regular_resource_floor&&
+           ctx->res->type==php_le_stream_context()&&ctx->res->ptr==ctx&&
+           GC_REFCOUNT(ctx->res)==1&&!ctx->notifier&&
+           Z_TYPE(ctx->options)==IS_ARRAY&&zend_hash_num_elements(Z_ARRVAL(ctx->options))==0){
+            zend_resource *resource=ctx->res;
+            zval *registered=zend_hash_index_find(&EG(regular_list),resource->handle);
+            CHECK(registered&&Z_TYPE_P(registered)==IS_RESOURCE&&Z_RES_P(registered)==resource,"default context registration");
+            FG(default_context)=NULL;
+            CHECK(zend_list_delete(resource)==SUCCESS,"logical default context retire");
+        }
         zend_ulong index;zval *z;
         ZEND_HASH_FOREACH_NUM_KEY_VAL(&EG(regular_list),index,z){
             if(index<(zend_ulong)a->regular_resource_floor||Z_TYPE_P(z)!=IS_RESOURCE)continue;
@@ -568,7 +584,7 @@ static void tensei_logical_input_finish(arena *a){
             }
             /* Unknown native resources must never be silently lost by
              * byte rollback. Fail this isolated app, not a second dispatch. */
-            fprintf(stderr,"TENSEKAI_NATIVE_RESOURCE_RETAINED type=%d\n",r->type);
+            fprintf(stderr,"TENSEKAI_NATIVE_RESOURCE_RETAINED type=%d name=%s\n",r->type,zend_rsrc_list_get_rsrc_type(r)?zend_rsrc_list_get_rsrc_type(r):"unknown");
             CHECK(false,"logical request retained native resource");
         }ZEND_HASH_FOREACH_END();
     }
