@@ -40,6 +40,7 @@ fn extra_path(s: &str) -> io::Result<PathBuf> {
 pub(crate) struct Settings {
     pub isekai: Option<bool>,
     pub kage: Option<bool>,
+    pub streaming_routes: Vec<String>,
     pub extra: Vec<PathBuf>,
 }
 
@@ -50,7 +51,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
             let declared = source.lines().map(str::trim).any(|line| {
                 line.split_once('=').is_some_and(|(k, _)| {
                     matches!(k.trim(), "isekai" | "\"isekai\"" | "'isekai'" | "kage" | "\"kage\"" | "'kage'")
-                }) || line.starts_with("[observer")
+                }) || line.starts_with("[observer") || line.split_once('=').is_some_and(|(k,_)|matches!(k.trim(),"streaming_routes"|"\"streaming_routes\""|"'streaming_routes'"))
             });
             return if declared { Err(invalid("invalid observer Madosho")) }
                 else { Ok(Settings::default()) };
@@ -59,6 +60,23 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     let isekai = value.get("isekai").map(|v| v.as_bool().ok_or_else(|| invalid("isekai must be boolean"))).transpose()?;
     let kage=value.get("kage").map(|v|v.as_bool().ok_or_else(||invalid("kage must be boolean"))).transpose()?;
     if kage.is_some()&&isekai!=Some(true){return Err(invalid("kage requires isekai=true"));}
+    let mut streaming_routes=value.get("streaming_routes").map(|v|{
+        let routes=v.as_array().ok_or_else(||invalid("streaming_routes must be an array"))?;
+        if routes.len()>64{return Err(invalid("too many streaming routes"))}
+        routes.iter().map(|x|{
+            let path=x.as_str().ok_or_else(||invalid("streaming route must be a string"))?;
+            if path.len()>1024||!path.starts_with('/')||path.contains("//")||
+                (path!="/"&&path.ends_with('/'))||
+                path.split('/').any(|part|matches!(part,"."|".."))||
+                !path.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'/'|b'_'|b'-'|b'.'|b'~')){
+                return Err(invalid("streaming route requires exact canonical path"))
+            }
+            Ok(path.to_owned())
+        }).collect::<io::Result<Vec<_>>>()
+    }).transpose()?.unwrap_or_default();
+    if !streaming_routes.is_empty()&&isekai!=Some(true){return Err(invalid("streaming routes require isekai=true"));}
+    streaming_routes.sort_unstable();
+    if streaming_routes.windows(2).any(|p|p[0]==p[1]){return Err(invalid("duplicate streaming route"));}
     let observer = value.get("observer").cloned().map(|v| {
         v.try_into::<Observer>().map_err(|_| invalid("invalid observer section"))
     }).transpose()?;
@@ -73,6 +91,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     Ok(Settings {
         isekai,
         kage,
+        streaming_routes,
         extra: extra.iter().map(|s| extra_path(s)).collect::<io::Result<_>>()?,
     })
 }
@@ -182,6 +201,16 @@ pub(crate) fn extras<'a>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn streaming_routes_are_exact_and_explicit(){
+        assert!(parse("isekai=true").unwrap().streaming_routes.is_empty());
+        assert_eq!(parse("isekai=true\nstreaming_routes=['/events','/downloads/report']").unwrap().streaming_routes,vec!["/downloads/report","/events"]);
+        for invalid in ["/a/*","/a?b=1","//a","/a/../b","/a/%2f","/a/","abc"]{
+            assert!(parse(&format!("isekai=true\nstreaming_routes=['{invalid}']")).is_err(),"{invalid}");
+        }
+        assert!(parse("isekai=false\nstreaming_routes=['/a']").is_err());
+        assert!(parse("isekai=true\nstreaming_routes=['/a','/a']").is_err());
+    }
     #[test]
     fn watch_list_validates_paths_and_does_not_change_admission_authority() {
         assert!(observer_opt_in("isekai=true\n[observer]\nextra_files=[\"www/api/index.php\"]"));

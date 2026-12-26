@@ -1,0 +1,35 @@
+name: Stage 15 - bounded stream transport and exact Madosho paths
+on:
+  push:
+    branches: [integration/957c3e1-stage15-declared-streaming]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the exact runtime source without rebuilding PHP
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/stream-transport"
+          mkdir -p "$root/src"
+          cp src/isekai_stream.rs src/observer_scope.rs "$root/src/"
+          printf 'mod isekai_stream;\nmod observer_scope;\n' > "$root/src/lib.rs"
+          cat > "$root/Cargo.toml" <<'TOML'
+          [package]
+          name="tensekai-stream-transport-qualification"
+          version="0.0.0"
+          edition="2021"
+          [dependencies]
+          bytes="1"
+          tokio={version="1",features=["rt-multi-thread","macros","sync"]}
+          libc="0.2"
+          serde={version="1",features=["derive"]}
+          toml="0.8"
+          TOML
+          cargo test --manifest-path "$root/Cargo.toml" -- --nocapture
