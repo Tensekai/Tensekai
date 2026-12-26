@@ -186,6 +186,9 @@ static bool protected_managed_init;
 static bool production_scheduler;
 static int global_init(const char *ini,bool managed,bool product){
     production_scheduler=product;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    shared_image_enabled=product;
+#endif
     protected_managed_init=managed;
     CHECK(product||managed||(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true")),"CI only");
     if(managed){CHECK(!getenv("TENSEI_CI_NEUTRAL_PLAN_FD")&&!getenv("TENSEI_Z2_PRIME"),"protected release cannot use fixture plans");}
@@ -227,6 +230,7 @@ int tensei_global_init_product(const char *ini){return global_init(ini,false,tru
 #endif
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
+    shared_image_shutdown();
     pr_mysqlnd_uninstall();
 #endif
     php_embed_shutdown();

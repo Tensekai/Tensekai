@@ -30,6 +30,7 @@ optimization_sweep=os.environ.get('SQL_OPTIMIZATION_SWEEP')=='1'
 candidate_sweep=os.environ.get('SQL_CANDIDATE_SWEEP')=='1'
 profile_only=os.environ.get('SQL_PROFILE_ONLY')=='1'
 release_sweep=os.environ.get('SQL_RELEASE_MATRIX')=='1'
+shared_comparison=os.environ.get('SQL_SHARED_BASELINE_COMPARISON')=='1'
 compare_owners=os.environ.get('SQL_COMPARE_OWNERS')=='1'
 historic_runtime=pathlib.Path(os.environ['SQL_HISTORIC_RUNTIME']).resolve() if 'SQL_HISTORIC_RUNTIME' in os.environ else None
 repetitions=3
@@ -372,13 +373,15 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
         else:raise AssertionError(arm)
         if not docker:
             stream=log.open('w');proc=sp.Popen(['taskset','-c',service,*args],cwd=app,env=e,stdout=stream,stderr=sp.STDOUT);started=True
-        until=time.monotonic()+(240 if width==32 else 120)
+        startup=time.monotonic()
+        until=startup+(240 if width==32 else 120)
         while time.monotonic()<until:
             if proc:assert proc.poll() is None,(arm,log.read_text()[-6000:])
             else:assert cmd('docker','inspect','-f','{{.State.Running}}',name).strip()=='true',arm
             try:call('GET','/__jit');break
             except OSError:time.sleep(.2)
         else:raise RuntimeError('readiness timeout')
+        (folder/'startup-seconds.txt').write_text(str(time.monotonic()-startup))
         if syscalls:
             pid=cmd('docker','inspect','-f','{{.State.Pid}}',name).strip() if docker else str(proc.pid)
             tracer=sp.Popen(['sudo','-n','timeout','-k','3s','-s','INT','8s','strace','-f','-c',
@@ -402,7 +405,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             assert tracer.wait(timeout=12) in (0,124) and (folder/'syscalls.txt').stat().st_size>0,arm
         if promoted and not classic and started:
             output=log.read_text()
-            if arm=='tensekai-release-candidate':
+            if arm=='tensekai-release-candidate' or shared_comparison:
                 # The tested production binary must select the Composer
                 # registered buffered owner without an experimental selector.
                 assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=buffered-adapter' in output,(arm,output[-6500:])
@@ -411,6 +414,10 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 drains=re.findall(r'TENSEKAI_PROBE_SCHEDULER_DRAINED owner=(\d+) width=(\d+) admitted=(\d+) completed=(\d+) abandoned=(\d+) waits=(\d+) cancelled=(\d+)',output)
                 assert len(drains)==workers and all(int(w)==32 and int(a)==int(c) and int(ab)==int(ca)==0 for _,w,a,c,ab,_,ca in drains),(arm,drains)
                 assert sum(int(waits) for _,_,_,_,_,waits,_ in drains)==0 if no_db else (latency_us==0 or sum(int(waits) for _,_,_,_,_,waits,_ in drains)>0),(arm,drains)
+                if shared_comparison and arm=='tensekai-release-candidate':
+                    maps=re.findall(r'TENSEKAI_SHARED_BASELINE owner=(\d+) slot=(\d+) pages=(\d+) identical=(\d+) shared=(\d+) runs=(\d+)',output)
+                    assert len(maps)==workers*32 and all(int(shared)<=int(identical)<=int(pages) for _,_,pages,identical,shared,_ in maps),maps
+                    (folder/'shared-baseline.json').write_text(json.dumps(maps))
                 verification=re.findall(r'TENSEI_RESTORE_VERIFY owner=(\d+) interval=(\d+) step=(\d+) full_mode=(\d+) requests=(\d+) complete=(\d+) rearms=(\d+)',output)
                 assert len(verification)==workers and all(int(i)==1024 and int(s)==1 and int(f)==0 and 0<int(k)<=int(n) for _,i,s,f,n,k,_ in verification),(arm,verification)
                 worlds=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)
@@ -578,7 +585,9 @@ if optimization_sweep and not classic_sweep:
     if framework=='laravel':arms.append('cairo-world')
 
 if release_sweep:
-    if classic_sweep:
+    if shared_comparison:
+        arms=['tensekai-release-baseline','tensekai-release-candidate']
+    elif classic_sweep:
         arms=['tensekai-release-baseline','tensekai-release-candidate','franken-classic','nginx-fpm']
     else:
         historic_control='tensekai-worker-serial4-historic-archive' if no_db else 'tensekai-worker-local4x32-historic-reactor-archive'
@@ -691,7 +700,7 @@ if release_sweep:
     report['http_admission_budget_per_arm'].update({arm:512 if classic_sweep else arm_workers(arm)*32 for arm in arms[:2]})
     report['profile']={'php':'8.5.13-zts','opcache_jit':'tracing','realpath_cache_bytes':4194304,'k128':not classic_sweep,'fixed32':not classic_sweep}
     report['runtime_shas']={arm:(baseline_runtime if arm=='tensekai-release-baseline' or arm.endswith('-archive') else runtime).joinpath('core-sha.txt').read_text().strip() for arm in arms if arm.startswith('tensekai-')}
-    report['limitations']=['Archived historic and candidate use sampled K128 verification, with mandatory per-request restore. Declared dynamic streaming is qualified separately and receives full verification. The additional full-verified checkpoint arm is diagnostic.']
+    report['limitations']=['A and C use identical private working worlds and sampled K128; only sealed read-only baseline pages can be shared.'] if shared_comparison else ['Archived historic and candidate use sampled K128 verification, with mandatory per-request restore. Declared dynamic streaming is qualified separately and receives full verification. The additional full-verified checkpoint arm is diagnostic.']
     pairs={(r['arm'],r['route'],r['c'],r['repeat']):r for r in rows}
     report['paired_candidate_over_baseline']={}
     for _,route,_ in cases:
