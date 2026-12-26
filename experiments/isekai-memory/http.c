@@ -251,32 +251,44 @@ void tensei_global_end(void){
 #include "zend_API.h"
 static _Thread_local arena *stage1_registration_target;
 static _Thread_local bool stage1_registration_enabled;
+static _Thread_local bool stage1_canonical_available;
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_stage1_registration,0,0,_IS_BOOL,0)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_stage1_register,0,1,_IS_BOOL,0)
     ZEND_ARG_OBJ_INFO(0, callback, Closure, 0)
+    ZEND_ARG_TYPE_INFO(0, canonicalHeaders, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 PHP_FUNCTION(tensekai_snapshot_registration){
     ZEND_PARSE_PARAMETERS_NONE();
     arena *a=stage1_registration_target;
     RETURN_BOOL(a&&zend_mm_get_heap()==a->heap&&Z_ISUNDEF(a->callable));
 }
+PHP_FUNCTION(tensekai_snapshot_canonical_metadata){
+    ZEND_PARSE_PARAMETERS_NONE();
+    arena *a=stage1_registration_target;
+    RETURN_BOOL(stage1_canonical_available&&a&&zend_mm_get_heap()==a->heap&&Z_ISUNDEF(a->callable));
+}
 PHP_FUNCTION(tensekai_snapshot_register){
-    zval *callback;
-    ZEND_PARSE_PARAMETERS_START(1,1)
+    zval *callback;bool canonical=false;
+    ZEND_PARSE_PARAMETERS_START(1,2)
         Z_PARAM_OBJECT_OF_CLASS(callback,zend_ce_closure)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_BOOL(canonical)
     ZEND_PARSE_PARAMETERS_END();
     arena *a=stage1_registration_target;
     if(!a||zend_mm_get_heap()!=a->heap||SG(server_context)!=&a->marker||!Z_ISUNDEF(a->callable)){
         zend_throw_error(NULL,"Snapshot registration is closed");
         RETURN_THROWS();
     }
+    if(canonical&&!stage1_canonical_available){zend_throw_error(NULL,"Canonical metadata ABI unavailable");RETURN_THROWS();}
+    a->canonical_headers=canonical;
     ZVAL_COPY(&a->callable,callback);
     stage1_registration_target=NULL;
     RETURN_TRUE;
 }
 static const zend_function_entry stage1_registration_functions[]={
     PHP_FE(tensekai_snapshot_registration,arginfo_stage1_registration)
+    PHP_FE(tensekai_snapshot_canonical_metadata,arginfo_stage1_registration)
     PHP_FE(tensekai_snapshot_register,arginfo_stage1_register)
     PHP_FE_END
 };
@@ -371,6 +383,8 @@ int tensei_owner_init(uint32_t owner){
 #ifdef TENSEKAI_PRODUCT_PROBE
     const char *stage1=product_snapshot_profile?NULL:getenv("TENSEI_REGISTERED_ADAPTER");
     stage1_registration_enabled=product_snapshot_profile||stage1!=NULL;
+    const char *canonical=getenv("TENSEI_REGISTERED_METADATA");
+    stage1_canonical_available=product_snapshot_profile||(stage1_registration_enabled&&canonical&&!strcmp(canonical,"1"));
     CHECK(!stage1||(strcmp(stage1,"1")==0&&getenv("GITHUB_ACTIONS")&&strcmp(getenv("GITHUB_ACTIONS"),"true")==0&&tracked_reset&&epoch_k==128&&!disposable&&!warm_diagnostic&&!literal_plan_len),"native registration qualification only");
 #endif
     if(disposable){

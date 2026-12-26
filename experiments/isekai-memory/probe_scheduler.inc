@@ -60,6 +60,11 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     return 1;
 }
 
+int tensei_scheduler_canonical_negotiated(void){
+    if(!stage1_canonical_available||!sched_width)return 0;
+    for(unsigned i=0;i<sched_width;i++)if(!worlds[i].canonical_headers)return 0;
+    return 1;
+}
 static void sched_select(unsigned id){
     CHECK(id<sched_width&&saker_tsrm_probe_select(id),"scheduler select");
     sched_db_scope(id+1);

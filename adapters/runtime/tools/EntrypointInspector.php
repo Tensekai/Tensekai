@@ -238,7 +238,10 @@ final class EntrypointInspector
             };
             if ($kind==='classic'||!$this->take(T_DOUBLE_COLON)||!$this->take(T_STRING,'serve')||!$this->take('(')) return 'classic';
             if (!$this->snapshotArgument($values,false)) return 'classic';
-            if ($this->take(',')&&!$this->snapshotArgument($values,true)) return 'classic';
+            if ($this->take(',')) {
+                if (!$this->snapshotArgument($values,true)) return 'classic';
+                if ($kind==='symfony'&&$this->take(',')&&!$this->snapshotArgument($values,true)) return 'classic';
+            }
             if (!$this->take(')')||!$this->take(')')) return 'classic';
             $block=$this->take('{');
             if (!$this->take(T_RETURN)||!$this->take(';')||($block&&!$this->take('}'))) return 'classic';

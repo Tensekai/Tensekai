@@ -114,6 +114,7 @@ typedef struct {
     zend_mm_heap *heap;
     zval callable;
 #ifdef TENSEKAI_PRODUCT_PROBE
+    bool canonical_headers;
     zval standby_fiber;
 #endif
     int marker;

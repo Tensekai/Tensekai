@@ -57,6 +57,7 @@ $officialCases=[
     'documented Laravel'=>[$official,'laravel'],
     'explicit neutral closure'=>[$withVariables,'laravel'],
     'Symfony import'=>['<?php use Tensekai\Adapters\Symfony\Symfony as Adapter; require __DIR__.\'/../vendor/autoload.php\'; if(Adapter::serve(static fn()=>new Kernel())){return;}','symfony'],
+    'Symfony explicit third callback'=>[$snapshotPrefix.'$warmup=static function($kernel){}; if(\Tensekai\Adapters\Symfony\Symfony::serve(static fn()=>new Kernel(),null,$warmup))return;','symfony'],
     'root variable'=>['<?php $appRoot=dirname(__DIR__); require $appRoot.\'/vendor/autoload.php\'; if(\Tensekai\Adapters\Laravel\Laravel::serve(fn()=>require $appRoot.\'/bootstrap/app.php\'))return;','laravel'],
     'adapter not invoked'=>[$snapshotPrefix.'echo "classic";','classic'],
     'global side effect'=>[$snapshotPrefix.'file_put_contents('.$file.', "unwanted");'.substr($official,strlen($snapshotPrefix)),'classic'],

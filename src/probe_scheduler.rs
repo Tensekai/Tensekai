@@ -45,6 +45,7 @@ fn summarize(v:&mut Vec<u64>)->String{
 
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
+    fn tensei_scheduler_canonical_negotiated()->i32;
     fn tensei_scheduler_owner_end();
     fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
@@ -256,8 +257,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     })};
     let metadata=product||std::env::var_os("TENSEI_REGISTERED_METADATA").is_some();
     if metadata&&!product{assert!(std::env::var("TENSEI_REGISTERED_METADATA").as_deref()==Ok("1")&&std::env::var("TENSEI_REGISTERED_ADAPTER").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"),"registered metadata qualification only");}
-    let canonical_only=!product&&std::env::var_os("TENSEI_REGISTERED_CANONICAL_ONLY").is_some();
-    if canonical_only {assert!(metadata&&std::env::var("TENSEI_REGISTERED_CANONICAL_ONLY").as_deref()==Ok("1"),"canonical-aware adapter required");}
+    let ci_canonical_only=!product&&std::env::var_os("TENSEI_REGISTERED_CANONICAL_ONLY").is_some();
+    if ci_canonical_only {assert!(metadata&&std::env::var("TENSEI_REGISTERED_CANONICAL_ONLY").as_deref()==Ok("1"),"canonical-aware adapter required");}
+    let negotiated=unsafe{tensei_scheduler_canonical_negotiated()}==1;
+    let canonical_only=metadata&&(negotiated||ci_canonical_only);
+    if product{println!("TENSEKAI_SNAPSHOT_CANONICAL_ABI owner={owner} enabled={}",if negotiated{1}else{0});}
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=!product&&std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
