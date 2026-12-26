@@ -205,6 +205,62 @@ void tensei_global_end(void){
 #endif
     php_embed_shutdown();
 }
+
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* Stage 1: native registration ONLY, retaining the original four-argument
+ * dispatch, scheduler, PGO, DB and restore contracts. This remains restricted
+ * to the already-authorized CI owner until full HTTP lifecycle qualification. */
+#include "zend_closures.h"
+#include "zend_API.h"
+static _Thread_local arena *stage1_registration_target;
+static _Thread_local bool stage1_registration_enabled;
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_stage1_registration,0,0,_IS_BOOL,0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_stage1_register,0,1,_IS_BOOL,0)
+    ZEND_ARG_OBJ_INFO(0, callback, Closure, 0)
+ZEND_END_ARG_INFO()
+PHP_FUNCTION(tensekai_snapshot_registration){
+    ZEND_PARSE_PARAMETERS_NONE();
+    arena *a=stage1_registration_target;
+    RETURN_BOOL(a&&zend_mm_get_heap()==a->heap&&Z_ISUNDEF(a->callable));
+}
+PHP_FUNCTION(tensekai_snapshot_register){
+    zval *callback;
+    ZEND_PARSE_PARAMETERS_START(1,1)
+        Z_PARAM_OBJECT_OF_CLASS(callback,zend_ce_closure)
+    ZEND_PARSE_PARAMETERS_END();
+    arena *a=stage1_registration_target;
+    if(!a||zend_mm_get_heap()!=a->heap||SG(server_context)!=&a->marker||!Z_ISUNDEF(a->callable)){
+        zend_throw_error(NULL,"Snapshot registration is closed");
+        RETURN_THROWS();
+    }
+    ZVAL_COPY(&a->callable,callback);
+    stage1_registration_target=NULL;
+    RETURN_TRUE;
+}
+static const zend_function_entry stage1_registration_functions[]={
+    PHP_FE(tensekai_snapshot_registration,arginfo_stage1_registration)
+    PHP_FE(tensekai_snapshot_register,arginfo_stage1_register)
+    PHP_FE_END
+};
+static void stage1_registration_seed(void){
+    CHECK(stage1_registration_enabled&&!stage1_registration_target,"registration outside bootstrap");
+    int *marker=SG(server_context);
+    CHECK(marker&&*marker>=0&&*marker<PROBE_WORLDS,"registration world");
+    arena *a=&worlds[*marker];
+    CHECK(marker==&a->marker&&zend_mm_get_heap()==a->heap&&Z_ISUNDEF(a->callable),"registration owner");
+    stage1_registration_target=a;
+    CHECK(zend_register_functions(NULL,stage1_registration_functions,CG(function_table),MODULE_TEMPORARY)==SUCCESS,"native registration functions");
+}
+static void stage1_create_http_world(int id){
+    if(stage1_registration_enabled){
+        create_with_seed(id,"require getenv('TENSEI_BOOTSTRAP');",NULL,stage1_registration_seed);
+        CHECK(!stage1_registration_target,"registration not closed");
+        fprintf(stderr,"TENSEKAI_STAGE1_REGISTERED owner=%u world=%d\n",owner_rank,id);
+    }else create_with_boot(id,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+}
+#endif
+
 int tensei_owner_init(uint32_t owner){
     owner_rank=owner;
     f0_profile=getenv("TENSEI_F0")&&!strcmp(getenv("TENSEI_F0"),"1");
@@ -238,6 +294,11 @@ int tensei_owner_init(uint32_t owner){
         diag_cost=atoi(diag);resident_reset=true; // same anonymous arena layout as T
     }
     CHECK(!mode||resident_reset||warm_diagnostic||disposable||!strcmp(mode,"cow"),"reset mode");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *stage1=getenv("TENSEI_REGISTERED_ADAPTER");
+    stage1_registration_enabled=stage1!=NULL;
+    CHECK(!stage1||(strcmp(stage1,"1")==0&&getenv("GITHUB_ACTIONS")&&strcmp(getenv("GITHUB_ACTIONS"),"true")==0&&tracked_reset&&epoch_k==128&&!disposable&&!warm_diagnostic&&!literal_plan_len),"native registration qualification only");
+#endif
     if(disposable){
         // Warm compiled code and native engine before opening HTTP. The
         // application instance is discarded, never handed to a real request.
@@ -249,7 +310,11 @@ int tensei_owner_init(uint32_t owner){
             create_with_seed(0,literal_fixture_dispatch,"tensei_http_dispatch",seed_literal_state);
             fprintf(stderr,"TENSEI_LITERAL_STATE_SEEDED owner=%u\n",owner);
         }else{
+#ifdef TENSEKAI_PRODUCT_PROBE
+            stage1_create_http_world(0);
+#else
             create_with_boot(0,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+#endif
         }
     }
     if(verified_fixture_required){

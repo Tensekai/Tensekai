@@ -818,14 +818,16 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     // enabled as well as in release; the limit must remain functional.
     eval_ok("if(ini_set('memory_limit','32M')===false||ini_get('memory_limit')!=='32M')throw new Exception('memory limit');","custom heap memory limit");
     eval_ok("if(ini_set('precision','14')===false)throw new Exception('precision');","neutral precision");
+    ZVAL_UNDEF(&a->callable);
     if(seed)seed();
     eval_ok(bootstrap,"bootstrap");
-    ZVAL_STRING(&a->callable,function);
+    if(function){CHECK(Z_ISUNDEF(a->callable),"unexpected callback registration");ZVAL_STRING(&a->callable,function);}
+    else CHECK(Z_TYPE(a->callable)==IS_OBJECT&&zend_is_callable(&a->callable,0,NULL),"missing registered callback");
 #ifdef TENSEKAI_PRODUCT_PROBE
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
     if(preborn&&!strcmp(preborn,"1")){
-        CHECK(function&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
+        CHECK(!Z_ISUNDEF(a->callable)&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);
         zend_call_method_with_1_params(Z_OBJ(a->standby_fiber),zend_ce_fiber,NULL,"__construct",&ignored,&a->callable);

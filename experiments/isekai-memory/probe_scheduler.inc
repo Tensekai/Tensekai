@@ -40,7 +40,7 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         ZVAL_UNDEF(&sched_slots[i].fiber);
         if(i){
             sched_db_scope(i+1);
-            create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+            stage1_create_http_world(i);
         }
     }
     if(sched_reuse_stacks){
