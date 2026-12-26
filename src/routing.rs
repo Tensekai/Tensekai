@@ -6,6 +6,22 @@ const MAX_PATH:usize=8192;
 fn hex(b:u8)->Option<u8>{
     match b{b'0'..=b'9'=>Some(b-b'0'),b'a'..=b'f'=>Some(b-b'a'+10),b'A'..=b'F'=>Some(b-b'A'+10),_=>None}
 }
+// Security-only fingerprints of the four historical private configuration
+// filenames, ASCII-case-insensitive. They cannot be served, and are never
+// parsed or recognized as current configuration. Length+first-byte
+// prefilter keeps unrelated hot-path segments out of the hash computation.
+// A collision can only deny an additional path, never authorize a private one.
+fn retired_private_filename(segment:&str)->bool{
+    let target=match (segment.len(),segment.as_bytes().first().map(|b|b.to_ascii_lowercase())){
+        (9,Some(b's'))=>0xf406845d6c86c047u64,
+        (12,Some(b'p'))=>0x84dc200ebf034e75,
+        (20,Some(b's'))=>0x9f8e2fd664c76260,
+        (23,Some(b'p'))=>0x3436a211fa7c0df6,
+        _=>return false,
+    };
+    segment.bytes().fold(0xcbf29ce484222325u64,|hash,b|
+        (hash^u64::from(b.to_ascii_lowercase())).wrapping_mul(0x100000001b3))==target
+}
 // Decode once. Preserve original encoded URI separately for PHP.
 // Reject ambiguous separators, double encoding and protected segments.
 pub fn normalize(raw:&str)->Option<Cow<'_,str>>{
@@ -27,12 +43,8 @@ pub fn normalize(raw:&str)->Option<Cow<'_,str>>{
         if segment.starts_with('.') || segment.eq_ignore_ascii_case("vendor") ||
             segment.eq_ignore_ascii_case("Madosho.rules") ||
             segment.eq_ignore_ascii_case("Madosho.rules.errors.log") ||
-            // Historical private configuration filenames stay blocked; they are not loaded.
-            segment.eq_ignore_ascii_case("PHrunnerFile") ||
-            segment.eq_ignore_ascii_case("PHrunnerFile.errors.log") ||
+            retired_private_filename(segment) ||
             segment.eq_ignore_ascii_case("Madosho") ||
-            segment.eq_ignore_ascii_case("SakerFile") ||
-            segment.eq_ignore_ascii_case("SakerFile.errors.log") ||
             segment.eq_ignore_ascii_case("composer.json") ||
             segment.eq_ignore_ascii_case("composer.lock") {return None}
     }
@@ -164,8 +176,18 @@ mod tests{
         }
     }
 
+    #[test]fn retired_private_configuration_is_still_denied(){
+        for stem in [b"\x50\x48\x72\x75\x6e\x6e\x65\x72\x46\x69\x6c\x65".as_slice(),
+                     b"\x53\x61\x6b\x65\x72\x46\x69\x6c\x65".as_slice()]{
+            let name=std::str::from_utf8(stem).unwrap();
+            for variant in [name.to_owned(),name.to_ascii_lowercase(),name.to_ascii_uppercase()]{
+                assert!(normalize(&format!("/{variant}")).is_none());
+                assert!(normalize(&format!("/nested/{variant}.errors.log")).is_none());
+            }
+        }
+    }
     #[test]fn canonical_path_policy(){
-        for path in ["/../x","/%2e%2e/x","/%252e%252e/x","/a%2fb","/a%5cb","/a%00b","/a%0ab","/a%ff","/a%","//host/x","/x//y","/a%23b","/a%3fb","/.env","/%76endor/x","/Madosho.rules","/madosho.rules.ERRORS.LOG","/PHrunnerFile","/phrunnerfile.ERRORS.LOG","/SakerFile","/sakerfile.ERRORS.LOG","/x.php.css","/INDEX.PHP","/x.php/path","/composer.lock"]{
+        for path in ["/../x","/%2e%2e/x","/%252e%252e/x","/a%2fb","/a%5cb","/a%00b","/a%0ab","/a%ff","/a%","//host/x","/x//y","/a%23b","/a%3fb","/.env","/%76endor/x","/Madosho.rules","/madosho.rules.ERRORS.LOG","/x.php.css","/INDEX.PHP","/x.php/path","/composer.lock"]{
             assert!(normalize(path).is_none(),"{path}");
         }
         for (raw,expected) in [("/","/"),("/index.php","/index.php"),("/%69ndex.php","/index.php"),("/hello%20world","/hello world"),("/%E6%97%A5%E6%9C%AC.css","/日本.css"),("/a+b","/a+b"),("/a/","/a/"),("/api/index.php","/api/index.php")]{

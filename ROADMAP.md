@@ -61,10 +61,14 @@ Historical configurations are evidence, not instructions for a current installat
    differing isolation contracts separately, not as universal safety claims.
    Include realistic DB delays, CPU, RSS/PSS and p95/p99, and disclose the
    minimum-delay control. See [benchmark methodology](docs/manual/benchmarks.md).
-5. Final documentation, installation examples, official site and launch.
+5. Automated upstream PHP runtime releases: detect official stable patch releases, verify the upstream source and checksum/signature, build an exact versioned native package, run all runtime/security/compatibility/performance gates and publish automatically only after every required check passes. Initial priority PHP 8.5.14; enable each additional supported minor when its baseline is qualified. Kami remains independent of the PHP patch; installation and satellite activation/rollback stay explicit.
+6. Final documentation, installation examples, official site and launch.
    Kantei is the separately managed hosting control panel.
 
 ## Later work — experimental until qualified
+
+- **Optional satellite security defenses (last feature, after performance consolidation):** configure in the satellite's Tensekai TOML, disabled by default unless explicitly enabled. Additional request-anomaly detection, abuse/rate-limit rules, structured security events, optional throttling/rejection and reporting to Kantei. Define modes off/observe/enforce and per-satellite limits; never disable mandatory path validation, memory restoration, process ownership controls or credential isolation. A disabled policy must not allocate per request or alter normal routing. Measure feature-off and feature-on RPS, tail latency, memory and false positives using matched real workloads. This is defense in depth, not a replacement for upstream security patches or a guarantee against arbitrary Zend vulnerabilities.
+
 
 - **Blueprint**: explore neutral bootstrap template sharing only if portability,
   isolation and a meaningful memory saving are shown without cumulative
