@@ -1,0 +1,62 @@
+name: Publish qualified canonical RC2
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths: [.github/workflows/publish-canonical-rc2.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: dbdd50a213985fb9f51ae0110492c0c88978e3f7
+      RUN_ID: '51979523006'
+      TAG: v0.3.0-rc.2
+    steps:
+      - name: Verify exact promoted source and all qualification runs
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SHA" '.head_sha==$sha and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/51982289735" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/51979523005" | jq -e '.conclusion=="success"'
+          test "$(gh api repos/Tensekai/adapter-laravel/git/ref/heads/main --jq .object.sha)" = bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+          test "$(gh api repos/Tensekai/adapter-symfony/git/ref/heads/main --jq .object.sha)" = cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing release"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: '51979523006'
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify manifest and exact archive checksum
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          tar -xOf release/tensekai-linux-x86_64.tar.gz tensekai-linux-x86_64/release-manifest.json | jq -e --arg sha "$SHA" '.release == $sha'
+      - name: Publish immutable verified release candidate
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          # Tensekai v0.3.0-rc.2
+          Canonical unified Classic and Isekai runtime, renamed production binaries and configuration, official separate Composer Maseki packages, PHP-pure Maseki, and updated reference documentation.
+          Exact source: $SHA
+          [Package and lifecycle qualification](https://github.com/$GH_REPO/actions/runs/$RUN_ID)
+          [Matched same-runner RC1 comparison](https://github.com/$GH_REPO/actions/runs/51982289735): eight Laravel/Symfony Classic/Isekai paths with no request errors; RPS differences -0.55% to +0.66%, all within 1%.
+          Published package SHA256 is supplied separately. RC1 is preserved. No claim of support for unqualified PHP minor versions; Ariel and additional PHP-version qualification remain separate.
+          Laravel Maseki: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+          Symfony Maseki: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+          Pure PHP Maseki: 765adfc6fe76f50eeb08b7b9c86881129411d59f
+          EOF
+          gh release create "$TAG" --target "$SHA" --draft --prerelease --latest=false --title 'Tensekai v0.3.0-rc.2 — canonical runtime' --notes-file release-notes.md release/tensekai-linux-x86_64.tar.gz release/tensekai-linux-x86_64.tar.gz.sha256
+          gh release view "$TAG" --json assets,isDraft,targetCommitish | jq -e --arg sha "$SHA" '.isDraft and .targetCommitish==$sha and (.assets|length)==2'
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"
+          gh release view "$TAG" --json tagName,url,targetCommitish,isPrerelease,isDraft,assets
