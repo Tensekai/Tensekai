@@ -43,6 +43,17 @@ for path,expected in cases:
                 (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
                 (app/'.tensekai-generation').unlink(missing_ok=True)
                 inip=root/'php.ini';inip.write_text(ini)
+                if framework=='laravel' and mode=='isekai':
+                    # Package/service manifests are deploy-time metadata. The
+                    # exact qualified fixture already prepares these before
+                    # Observer starts; no controller dispatch or route caching.
+                    neutral=r"""require 'vendor/autoload.php';
+$app=require 'bootstrap/app.php';
+$app->instance('request',\Illuminate\Http\Request::create('/'));
+$app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
+                    sp.run([str(runtime/'php-cli'),'-c',str(inip),'-r',neutral],cwd=app,env=env,check=True,timeout=90)
+                    assert all((app/'bootstrap/cache'/f).is_file() for f in ('packages.php','services.php'))
+                    assert not list((app/'bootstrap/cache').glob('routes*.php'))
                 with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
                 cfg=root/'server.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(inip))}\npersistent=false\n')
                 data=out/f'{framework}-{mode}-{path.split("/")[-1].split("?")[0]}-{arm}-{repetition}.log'
@@ -71,6 +82,7 @@ for path,expected in cases:
                         if p.poll() is None:p.terminate()
                         try:p.wait(timeout=45)
                         except sp.TimeoutExpired:p.kill();p.wait();raise
+                if p.returncode!=0:print(data.read_text()[-12000:],flush=True)
                 assert p.returncode==0 and 'zend_mm_heap corrupted' not in data.read_text() and 'ISEKAI_MEMORY_FAIL' not in data.read_text(),data
     pair['rps_ratio']=statistics.median(b['rps']/a['rps'] for a,b in zip(pair['baseline'],pair['candidate']))
     pair['p99_ratio']=statistics.median(b['p99_us']/max(1,a['p99_us']) for a,b in zip(pair['baseline'],pair['candidate']))

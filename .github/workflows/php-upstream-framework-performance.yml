@@ -21,15 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        framework: [laravel, symfony]
-        mode: [classic, isekai]
-        include:
-          - framework: laravel
-            adapter: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
-            fixture: scripts/stage2-metadata-fixture.sh
-          - framework: symfony
-            adapter: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
-            fixture: scripts/stage3-symfony-fixture.sh
+        include: ${{ fromJSON(inputs.baseline_tag != '' && '[{"framework":"laravel","mode":"classic","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"},{"framework":"laravel","mode":"isekai","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"},{"framework":"symfony","mode":"classic","adapter":"cd224ecd3b0ef20dbfd625c4b37e335d88efbfef","fixture":"scripts/stage3-symfony-fixture.sh"},{"framework":"symfony","mode":"isekai","adapter":"cd224ecd3b0ef20dbfd625c4b37e335d88efbfef","fixture":"scripts/stage3-symfony-fixture.sh"}]' || '[{"framework":"laravel","mode":"isekai","adapter":"bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29","fixture":"scripts/stage2-metadata-fixture.sh"}]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
