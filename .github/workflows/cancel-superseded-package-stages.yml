@@ -1,0 +1,26 @@
+name: Cancel superseded package stages after launcher migration
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths: ['.github/workflows/cancel-superseded-package-stages.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in 51967805615 51969103744; do
+            case "$run" in
+              51967805615) sha=e860fd1b105aa34bce2170709ed1de9af1c93f03; name='Canonical Tensekai package names and installer qualification';;
+              51969103744) sha=2547f6b5bbe7775c52e1e8eb5f409b6b85af5a62; name='Canonical Tensekai namespace full package qualification';;
+            esac
+            data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+            test "$(jq -r .head_sha <<<"$data")" = "$sha"
+            test "$(jq -r .name <<<"$data")" = "$name"
+            if [[ "$(jq -r .status <<<"$data")" != completed ]]; then gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel"; fi
+          done

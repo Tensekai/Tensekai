@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Separate crate: no libphp, php-config, PHP SDK or PHP build script.
+# Separate crate: no libphp or PHP SDK.
 env -u PHP_CONFIG cargo build --release --manifest-path master/Cargo.toml --target-dir target/master
 ldd target/master/release/phrunner-master
-mkdir -p dist/phrunner-master-linux-x86_64
-cp target/master/release/phrunner-master LICENSE dist/phrunner-master-linux-x86_64/
-# Management-only archive uses the same public command, no saker-master alias.
-rm -f dist/phrunner-master-linux-x86_64/saker-master dist/phrunner-master-linux-x86_64/saker dist/phrunner-master-linux-x86_64/sakerphp
-rm -f dist/phrunner-master-linux-x86_64/saker-server
-rm -f dist/phrunner-master-linux-x86_64/sakerserver
-install -m 0755 scripts/sakerserver dist/phrunner-master-linux-x86_64/sakerserver
-
-
-tar -C dist -czf dist/phrunner-master-linux-x86_64.tar.gz phrunner-master-linux-x86_64
-(cd dist && sha256sum phrunner-master-linux-x86_64.tar.gz > phrunner-master-linux-x86_64.tar.gz.sha256)
+mkdir -p dist/tensekai-kami-linux-x86_64
+install -m 0555 target/master/release/phrunner-master dist/tensekai-kami-linux-x86_64/tensekai-kami
+install -m 0755 scripts/tensekai dist/tensekai-kami-linux-x86_64/tensekai
+cp LICENSE dist/tensekai-kami-linux-x86_64/
+tar -C dist -czf dist/tensekai-kami-linux-x86_64.tar.gz tensekai-kami-linux-x86_64
+(cd dist && sha256sum tensekai-kami-linux-x86_64.tar.gz > tensekai-kami-linux-x86_64.tar.gz.sha256)

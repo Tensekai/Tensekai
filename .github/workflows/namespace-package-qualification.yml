@@ -4,7 +4,11 @@ on:
     branches: [docs/tensekai-nomenclature-audit]
     paths:
       - '.github/workflows/namespace-package-qualification.yml'
+      - 'scripts/build-master.sh'
   workflow_dispatch:
+concurrency:
+  group: namespace-package-qualification
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
