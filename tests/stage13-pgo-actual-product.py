@@ -33,14 +33,17 @@ require_once dirname(__DIR__).'/vendor/autoload.php';
 $factory=static function(){require_once dirname(__DIR__).'/Kernel.php';return new FixtureKernel(bin2hex(random_bytes(8)));};
 $warmup=static function($kernel){
     // Only synthetic read-only neutral training route, never held-out work.
+    try{
     $kernel->getContainer()->get('fixture.state');
     $kernel->getContainer()->get('fixture.unreset');
     for($i=0;$i<32;$i++){
         [$status,$headers,$body]=\Tensekai\Adapters\Symfony\SnapshotDispatcher::dispatch($kernel,'GET','/__pgo_train/json','',[]);
         if($status!==200||json_decode($body,true)!==['tag'=>'neutral','v'=>'0','body'=>'','cookie'=>null]){error_log('TRAIN_NEUTRAL_MISMATCH status='.$status.' body='.substr($body,0,400));throw new RuntimeException('neutral training bootstrap');}
     }
+    }catch(\Throwable $e){error_log('TRAIN_BOOTSTRAP_EXCEPTION '.get_class($e).': '.$e->getMessage());throw $e;}
 };
-try{if(\Tensekai\Adapters\Symfony\Symfony::serve($factory,null,$warmup))return;throw new RuntimeException('actual product training must not fall back to Classic');}catch(\Throwable $e){error_log('TRAIN_BOOTSTRAP_EXCEPTION '.get_class($e).': '.$e->getMessage());throw $e;}
+if(\Tensekai\Adapters\Symfony\Symfony::serve($factory,null,$warmup))return;
+throw new RuntimeException('actual production training must not fall back to Classic');
 """
 INI="max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\nrequest_order=GP\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nmemory_limit=128M\n"
 with tempfile.TemporaryDirectory(prefix='actual-pgo-training-',dir=os.environ['RUNNER_TEMP']) as td:
@@ -86,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='actual-pgo-training-',dir=os.environ['R
         try:
             end=time.monotonic()+180
             while 'TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot' not in logpath.read_text():
-                assert proc.poll() is None and time.monotonic()<end,logpath.read_text()[-5000:]
+                assert proc.poll() is None and time.monotonic()<end and 'PHrunner listening on' not in logpath.read_text(),logpath.read_text()[-5000:]
                 time.sleep(.15)
             end=time.monotonic()+30
             while True:
