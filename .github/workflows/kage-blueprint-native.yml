@@ -1,0 +1,59 @@
+name: Kage Blueprint - local Zend code and capture reconstruction
+on:
+  push:
+    branches: [integration/957c3e1-blueprint-native]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51927849769
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Exact PHP version and source headers
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = b62a0e87a31cc02d58d4419d3665fc874a6db61c
+          chmod +x runtime/php
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c libxml2 libssl3t64 libcurl4t64 libonig5 libicu74 libpq5 libzip4t64 libjpeg-turbo8 libpng16-16t64 libfreetype6 libsodium23 libsqlite3-0
+          runtime/php -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);'
+          curl -fL --retry 3 https://www.php.net/distributions/php-8.5.13.tar.xz -o php.tar.xz
+          echo '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f  php.tar.xz' | sha256sum -c -
+          tar xf php.tar.xz
+          cd php-8.5.13
+          ./configure --enable-zts --disable-all --enable-cli --disable-cgi --without-pear > /tmp/kage-configure.log 2>&1 || { tail -80 /tmp/kage-configure.log; exit 1; }
+      - name: Build research extension against matching headers
+        run: |
+          set -euo pipefail
+          cc -O2 -shared -fPIC -D_GNU_SOURCE -Iphp-8.5.13 -Iphp-8.5.13/main -Iphp-8.5.13/Zend -Iphp-8.5.13/TSRM -Iphp-8.5.13/ext -o kage_blueprint.so experiments/kage-blueprint/native.c
+          runtime/php -n -d extension="$PWD/kage_blueprint.so" -r 'if(!function_exists("kage_blueprint_rehydrate"))exit(1);'
+      - name: Single model, independent receiving runtime consumers
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          chmod 700 results
+          runtime/php -n experiments/kage-blueprint/native.php master "$PWD/results/model.json" "$PWD/results/boot.txt"
+          chmod 400 results/model.json
+          for world in {1..16}; do
+            runtime/php -n -d extension="$PWD/kage_blueprint.so" experiments/kage-blueprint/native.php world "$PWD/results/model.json" "$world"
+          done | tee results/worlds.log
+          test "$(wc -l < results/boot.txt)" = 1
+          test "$(grep -c KAGE_BLUEPRINT_LOCAL_CODE_REHYDRATED results/worlds.log)" = 16
+          echo "KAGE_BLUEPRINT_NATIVE_RECIPE_PROOF_OK one master model, sixteen clean consumers"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blueprint-native-recipe
+          path: results
