@@ -35,6 +35,8 @@ with tempfile.TemporaryDirectory(prefix='stage6-',dir=os.environ['RUNNER_TEMP'])
     classic=work/'classic';(classic/'public').mkdir(parents=True)
     (classic/'public/index.php').write_text("<?php echo 'classic-alive';")
     (app/'Madosho').write_text('isekai=true\n')
+    (app/'.phrunner-generation').unlink(missing_ok=True)
+    assert not (app/'.phrunner-generation').exists()
     (app/'public/index.php').write_text(FRONT)
     routes=app/'bootstrap/app.php';src=routes.read_text()
     anchor="        // Dedicated correctness probes; excluded from timed routing workload."
@@ -42,7 +44,8 @@ with tempfile.TemporaryDirectory(prefix='stage6-',dir=os.environ['RUNNER_TEMP'])
     src=src.replace(anchor,"        Route::get('/__reload_version',static fn()=>response('version-1'));\n"+anchor)
     routes.write_text(src)
     ini=work/'php.ini';ini.write_text(INI)
-    sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env={**env,'TENSEI_APP':str(app),'TENSEI_BOOTSTRAP':str(bootstrap)},check=True,timeout=90)
+    sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env={**env,'GITHUB_ACTIONS':'true','TENSEI_APP':str(app),'TENSEI_BOOTSTRAP':str(bootstrap)},check=True,timeout=90)
+    assert not (app/'.phrunner-generation').exists(),'fixture unexpectedly restored marker'
     p,q=port(),port();assert p!=q
     logp=out/'app.log';logc=out/'classic.log'
     with logp.open('wb') as lp,logc.open('wb') as lc:

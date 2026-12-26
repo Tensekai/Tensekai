@@ -85,6 +85,11 @@ typedef struct {
     void *original;
     size_t full_length,span;
 } table_image;
+#ifdef TENSEKAI_PRODUCT_PROBE
+#define TENSEKAI_METADATA_FIXED_COUNT 17
+static const char *const tensekai_metadata_fixed[TENSEKAI_METADATA_FIXED_COUNT]={"REQUEST_METHOD","REQUEST_URI","QUERY_STRING","SCRIPT_FILENAME","SCRIPT_NAME","PHP_SELF","DOCUMENT_ROOT","SERVER_PROTOCOL","SERVER_SOFTWARE","SERVER_NAME","SERVER_PORT","REMOTE_ADDR","REMOTE_PORT","REQUEST_SCHEME","HTTP_HOST","CONTENT_TYPE","HTTP_COOKIE"};
+static bool metadata_key_cache;
+#endif
 typedef struct {
     unsigned char *base,*track_base;
     size_t used,baseline,peak,prefix,image_len,reserved_prefix;
@@ -115,6 +120,7 @@ typedef struct {
     zval callable;
 #ifdef TENSEKAI_PRODUCT_PROBE
     bool canonical_headers;
+    zend_string *metadata_keys[TENSEKAI_METADATA_FIXED_COUNT];
     zval standby_fiber;
 #endif
     int marker;
@@ -832,6 +838,14 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
     if(function){CHECK(Z_ISUNDEF(a->callable),"unexpected callback registration");ZVAL_STRING(&a->callable,function);}
     else CHECK(Z_TYPE(a->callable)==IS_OBJECT&&zend_is_callable(&a->callable,0,NULL),"missing registered callback");
 #ifdef TENSEKAI_PRODUCT_PROBE
+    if(metadata_key_cache){
+        for(size_t k=0;k<TENSEKAI_METADATA_FIXED_COUNT;k++){
+            const char *key=tensekai_metadata_fixed[k];
+            zend_string *zs=zend_string_init(key,strlen(key),0);
+            zend_string_hash_val(zs);
+            a->metadata_keys[k]=zs;
+        }
+    }
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
     if(product_snapshot_profile||(preborn&&!strcmp(preborn,"1"))){
@@ -1033,6 +1047,7 @@ static void destroy_worlds_range(int width,int first){
         tracked_release(a);
         prefix_unbind(a);
 #ifdef TENSEKAI_PRODUCT_PROBE
+        if(metadata_key_cache){for(size_t k=0;k<TENSEKAI_METADATA_FIXED_COUNT;k++){zend_string_release(a->metadata_keys[k]);a->metadata_keys[k]=NULL;}}
         if(!Z_ISUNDEF(a->standby_fiber)){
             CHECK(((zend_fiber *)Z_OBJ(a->standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"preborn shutdown boundary");
             zval_ptr_dtor(&a->standby_fiber);ZVAL_UNDEF(&a->standby_fiber);

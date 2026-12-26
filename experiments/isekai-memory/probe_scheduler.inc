@@ -150,7 +150,7 @@ static int tensei_scheduler_begin_impl(unsigned id,span method,span uri,span bod
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
-    if(server)tensei_server_metadata(&params[4],server,server_n);
+    if(server)tensei_server_metadata(&worlds[id],&params[4],server,server_n);
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
             /* Borrow the single baseline reference. Ordinary destruction

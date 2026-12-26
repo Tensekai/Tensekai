@@ -1194,7 +1194,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             if !path.is_file() || !path.starts_with(&root) || path.starts_with(&public) || path.extension().and_then(|x|x.to_str())!=Some("php"){return Err("legacy persistent bootstrap must be a private PHP file".into())}
             path
         };
-        if !std::fs::symlink_metadata(root.join(".phrunner-generation"))?.is_file(){return Err("invalid persistent generation marker".into())}
+        // Official Madosho builds use Observer-owned generations; only legacy persistent bootstraps require a deploy marker.
+        if snapshot_input.is_none()&&!std::fs::symlink_metadata(root.join(".phrunner-generation"))?.is_file(){return Err("invalid persistent generation marker".into())}
         let p=Persistent{bootstrap:c(path.to_str().ok_or("invalid bootstrap path")?),generation:Arc::new(AtomicU64::new(0)),auto:false};
         println!("PHRUNNER_PERSISTENT_EXPERIMENTAL mode={}, recycle=10000",if inline_persistent{"index"}else{"legacy"});
         Some(Arc::new(p))
@@ -1545,7 +1546,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let rules=sakerfile_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
-        (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto)?)),
+        (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
         (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
         (None,None)=>None,
     };

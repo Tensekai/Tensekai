@@ -230,6 +230,9 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
     }
     *out++='\'';*out++=';';*out=0;
     if(!pr_pg_enable_product_async_reset()){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
+    const char *cache=getenv("PHRUNNER_EXPERIMENTAL_METADATA_KEYS");
+    if(cache&&strcmp(cache,"0")&&strcmp(cache,"1"))return 0;
+    metadata_key_cache=cache&&!strcmp(cache,"1");
     product_snapshot_profile=true;
     pr_isekai_enable_product_fifo();
     return tensei_global_init_impl(ini);
@@ -451,11 +454,22 @@ int tensei_owner_verified_fixture_ready(void){
 static void span_string(zval *z,span s){ZVAL_STRINGL(z,(const char*)s.ptr,s.len);}
 /* Stage 2: pass canonical ingress metadata as a distinct value.
  * Copy in the selected world; no borrowed Rust pointer survives a Fiber start. */
-static void tensei_server_metadata(zval *out,const http_header *server,size_t n){
+static void tensei_server_metadata(arena *a,zval *out,const http_header *server,size_t n){
     CHECK(server&&n&&n<=1024,"metadata field bound");
     array_init_size(out,n);
     for(size_t i=0;i<n;i++){
         zval value;span_string(&value,server[i].value);
+#ifdef TENSEKAI_PRODUCT_PROBE
+        if(metadata_key_cache&&i<TENSEKAI_METADATA_FIXED_COUNT){
+            zend_string *key=a->metadata_keys[i];
+            if(key&&ZSTR_LEN(key)==server[i].name.len&&!memcmp(ZSTR_VAL(key),server[i].name.ptr,ZSTR_LEN(key))){
+                zend_hash_update(Z_ARRVAL_P(out),key,&value);
+                continue;
+            }
+        }
+#else
+        (void)a;
+#endif
         zend_hash_str_update(Z_ARRVAL_P(out),(const char *)server[i].name.ptr,server[i].name.len,&value);
     }
 }
@@ -499,7 +513,7 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
-    if(server)tensei_server_metadata(&params[4],server,server_n);
+    if(server)tensei_server_metadata(a,&params[4],server,server_n);
     uint64_t execute_start=ns();
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
