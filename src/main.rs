@@ -1111,6 +1111,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let private=explicit.map(|path|path.to_str().expect("validated UTF-8").to_owned());
         (name.clone(),(mode,private))
     }).collect();
+    // Block process-control signals before spawning the private fleet or
+    // diagnostic observer. Every runtime thread must inherit this mask.
+    let shutdown_fd=shutdown::reserve()?;
     if let Some((scope,cli,channel))=managed_scope{
         let approved_modes:HashMap<_,_>=entrypoints.iter().map(|(name,path)|{
             let mode=mount_scopes.get(name).map(|(mode,_)|mode.clone()).unwrap_or_else(||"Madosho".into());
@@ -1622,10 +1625,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let binary_c=c(std::env::current_exe()?.to_str().ok_or("non-UTF8 binary path")?);
     std::env::set_var("PHP_INI_SCAN_DIR","");
     std::env::set_current_dir(&root)?;
-    // Reserve shutdown signals before creating ANY Tokio/PHP worker.
-    // Linux signalfd consumes them synchronously, irrespective of Zend's
-    // process-wide sigaction registrations. Other signals are untouched.
-    let shutdown_fd=shutdown::reserve()?;
+    // Shutdown mask and signalfd were reserved before creating any fleet threads.
     // The reaper must inherit the blocked shutdown signals, like every
     // other worker thread, so SIGTERM reaches signalfd rather than killing us.
     if php_enabled{libpq_pool::start_reaper()?;}

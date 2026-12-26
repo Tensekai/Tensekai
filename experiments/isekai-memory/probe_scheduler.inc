@@ -187,29 +187,48 @@ int tensei_scheduler_begin_meta(unsigned id,span method,span uri,span body,const
     CHECK(stage1_registration_enabled&&server&&server_n,"registered metadata required");
     return tensei_scheduler_begin_impl(id,method,uri,body,headers,n,server,server_n,out);
 }
-/* Slot zero is the historical non-Fiber path. The owner guarantees that
- * no other world is suspended, so direct SQL cannot starve a sibling.
- * DB lease accounting remains scoped and restore runs before publication. */
-static uint64_t tensei_scheduler_direct_impl(span method,span uri,span body,const http_header *headers,size_t n,
+/* Pick the already-warm smallest captured arena for the idle fast path.
+ * First world may include one-time OPcache compilation allocations; all
+ * worlds remain available for concurrent Fiber scheduling and verified
+ * independently. No new world, no cold request and no weakened restore. */
+unsigned tensei_scheduler_preferred_idle_slot(void){
+    CHECK(sched_width,"preferred idle slot requires initialized owner");
+    unsigned best=0;
+    if(product_snapshot_profile){
+        for(unsigned i=1;i<sched_width;i++)
+            if(worlds[i].image_len<worlds[best].image_len)best=i;
+    }
+    fprintf(stderr,"TENSEKAI_PREFERRED_IDLE_WORLD owner=%u slot=%u bytes=%zu original_slot0_bytes=%zu\n",
+        owner_rank,best,worlds[best].image_len,worlds[0].image_len);
+    return best;
+}
+/* Only an entirely idle owner may use the direct stack. Correct per-world
+ * DB leases, cancellation, snapshot selection and restore are unchanged. */
+static uint64_t tensei_scheduler_direct_impl(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,
         const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
-    CHECK(sched_width&&!sched_slots[0].live&&Z_ISUNDEF(sched_slots[0].fiber),"direct slot vacant");
-    for(unsigned i=1;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
-    sched_db_scope(1);
+    CHECK(id<sched_width&&!sched_slots[id].live&&Z_ISUNDEF(sched_slots[id].fiber),"direct slot vacant");
+    for(unsigned i=0;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
+    sched_db_scope(id+1);
     sched_wait_scope(NULL);
     pr_isekai_direct_begin(cancel,context);
-    CHECK(tensei_http_request_impl(method,uri,body,headers,n,server,server_n,out,0)==1,"direct request");
+    CHECK(tensei_http_request_impl(method,uri,body,headers,n,server,server_n,out,0,id)==1,"direct request");
     uint64_t wait=pr_isekai_direct_end();
     sched_db_scope(0);
     return wait;
 }
 uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_header *headers,size_t n,
         http_reply *out,pr_wait_cancel_fn cancel,const void *context){
-    return tensei_scheduler_direct_impl(method,uri,body,headers,n,NULL,0,out,cancel,context);
+    return tensei_scheduler_direct_impl(0,method,uri,body,headers,n,NULL,0,out,cancel,context);
 }
 uint64_t tensei_scheduler_direct_meta(span method,span uri,span body,const http_header *headers,size_t n,
         const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
     CHECK(stage1_registration_enabled&&server&&server_n,"registered metadata required");
-    return tensei_scheduler_direct_impl(method,uri,body,headers,n,server,server_n,out,cancel,context);
+    return tensei_scheduler_direct_impl(0,method,uri,body,headers,n,server,server_n,out,cancel,context);
+}
+uint64_t tensei_scheduler_direct_meta_slot(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+    CHECK(product_snapshot_profile&&stage1_registration_enabled&&server&&server_n,"preferred slot requires production registered metadata");
+    return tensei_scheduler_direct_impl(id,method,uri,body,headers,n,server,server_n,out,cancel,context);
 }
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){

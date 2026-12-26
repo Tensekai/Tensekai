@@ -46,6 +46,10 @@ fn summarize(v:&mut Vec<u64>)->String{
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_canonical_negotiated()->i32;
+    fn tensei_scheduler_preferred_idle_slot()->u32;
+    fn tensei_scheduler_direct_meta_slot(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,
+        server:*const Header,server_n:usize,out:*mut Output,
+        cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn tensei_scheduler_owner_end();
     fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
@@ -162,10 +166,11 @@ impl Frame {
             self.server_spans.extend(job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));
         }
         let result=if direct{
-            assert_eq!(id,0);
-            let wait=if metadata{unsafe{tensei_scheduler_direct_meta(m,u,b,hs.as_ptr(),hs.len(),
+            let wait=if metadata&&id!=0{unsafe{tensei_scheduler_direct_meta_slot(id as u32,m,u,b,hs.as_ptr(),hs.len(),
                 self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,
-                direct_cancel,(job as *const Job).cast())}}else{unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())}}else if metadata{unsafe{tensei_scheduler_direct_meta(m,u,b,hs.as_ptr(),hs.len(),
+                self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())}}else{assert_eq!(id,0);unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
                 direct_cancel,(job as *const Job).cast())}};
             (0,wait)
         }else if metadata{(unsafe{tensei_scheduler_begin_meta(id as u32,m,u,b,hs.as_ptr(),hs.len(),
@@ -237,6 +242,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let _guard=FailClosed;
     let generation=p.generation().expect("probe scheduler generation");
     assert_eq!(unsafe{tensei_scheduler_owner_init(owner as u32,width as u32)},1);
+    let preferred_idle=if product{(unsafe{tensei_scheduler_preferred_idle_slot()}) as usize}else{0};
+    assert!(preferred_idle<width);
     assert_eq!(p.generation().ok(),Some(generation));
     let mode=if product{"reactor".to_owned()}else{std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").unwrap_or_else(|_|"tokio".to_owned())};
     let mut broker=match mode.as_str(){
@@ -310,7 +317,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let vacant=capacity_mask&!live_mask;
             if vacant==0{break}
             if live_mask.count_ones() as usize>=budget{throttled+=1;break}
-            let id=vacant.trailing_zeros() as usize;
+            let id=if live_mask==0{preferred_idle}else{vacant.trailing_zeros() as usize};
             let job=if live_mask!=0{
                 match rx.try_recv(){Ok(j)=>Some(j),Err(crossbeam_channel::TryRecvError::Empty)=>None,
                     Err(crossbeam_channel::TryRecvError::Disconnected)=>{closed=true;None}}
@@ -331,7 +338,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let key=demand.as_ref().map(|d|d.key(&job));
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
-            let idle_owner=id==0&&live_mask==0;
+            let idle_owner=id==preferred_idle&&live_mask==0;
             let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
