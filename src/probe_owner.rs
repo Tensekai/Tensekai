@@ -14,7 +14,7 @@ struct Header { name:Span, value:Span }
 struct Output { body:*mut u8, headers:*mut u8, body_cap:usize,header_cap:usize,body_len:usize,header_len:usize,status:i32 }
 extern "C" {
     fn tensei_global_init(ini:*const c_char)->i32;
-    fn tensei_global_init_product(ini:*const c_char,bootstrap:*const c_char,kage:i32)->i32;
+    fn tensei_global_init_product(ini:*const c_char,bootstrap:*const c_char,kage:i32,streaming:i32)->i32;
     fn tensei_configure_restore_verification(interval:u64,step:u64)->i32;
     fn tensei_global_end();
     fn tensei_owner_init(owner:u32)->i32;
@@ -26,13 +26,13 @@ pub fn init(ini:&CString,interval:u64,step:u64)->Result<(),Box<dyn std::error::E
     if unsafe{tensei_global_init(ini.as_ptr())}!=1{return Err("probe startup failed".into())}
     Ok(())
 }
-pub fn init_product(ini:&CString,bootstrap:&CString,interval:u64,step:u64,kage:bool)->Result<(),Box<dyn std::error::Error>>{
+pub fn init_product(ini:&CString,bootstrap:&CString,interval:u64,step:u64,kage:bool,streaming:bool)->Result<(),Box<dyn std::error::Error>>{
     if unsafe{tensei_configure_restore_verification(interval,step)}!=1{return Err("invalid restore verification configuration".into())}
-    if unsafe{tensei_global_init_product(ini.as_ptr(),bootstrap.as_ptr(),if kage{1}else{0})}!=1{return Err("snapshot startup failed".into())}
+    if unsafe{tensei_global_init_product(ini.as_ptr(),bootstrap.as_ptr(),if kage{1}else{0},i32::from(streaming))}!=1{return Err("snapshot startup failed".into())}
     Ok(())
 }
-pub fn run_product(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
-    scheduler::run(rx,ready,p,id,width,wake,true);
+pub fn run_product(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>,routes:Arc<Vec<String>>){
+    scheduler::run(rx,ready,p,id,width,wake,true,routes);
 }
 pub fn shutdown(owners:usize){
     unsafe{tensei_global_end()};
@@ -40,7 +40,7 @@ pub fn shutdown(owners:usize){
 }
 pub fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,id:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
     if let Ok(width)=std::env::var("TENSEKAI_PROBE_FIBER_SLOTS"){
-        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake,false);
+        return scheduler::run(rx,ready,p,id,width.parse().expect("validated probe scheduler width"),wake,false,Arc::new(Vec::new()));
     }
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}

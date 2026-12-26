@@ -4,9 +4,12 @@
 use bytes::Bytes;
 use std::{io,os::fd::{AsRawFd,FromRawFd,OwnedFd},sync::{Arc,atomic::{AtomicU8,Ordering}}};
 use tokio::sync::{mpsc,OwnedSemaphorePermit};
-const CHUNK:usize=64*1024;
+pub(crate) const CHUNK:usize=64*1024;
 const QUEUE:usize=8;
-const MAX_TOTAL:usize=256*1024*1024;
+pub(crate) const MAX_TOTAL:usize=256*1024*1024;
+/// In-process response marker, never derived from an HTTP header.
+#[derive(Clone)]
+pub(crate) struct LiveStream;
 const PENDING:u8=0;const COMPLETE:u8=1;const FAILED:u8=2;
 struct Signal(OwnedFd);
 impl Signal{
@@ -35,6 +38,7 @@ impl Signal{
 }
 struct AdmittedChunk{data:Vec<u8>,_permit:Arc<OwnedSemaphorePermit>}
 impl AsRef<[u8]> for AdmittedChunk{fn as_ref(&self)->&[u8]{&self.data}}
+pub(crate) fn admitted_bytes(data:Vec<u8>,permit:Arc<OwnedSemaphorePermit>)->Bytes{Bytes::from_owner(AdmittedChunk{data,_permit:permit})}
 #[derive(Debug,PartialEq,Eq)]
 pub(crate) enum Write{Accepted(usize),WouldBlock,Closed}
 pub(crate) struct Writer{

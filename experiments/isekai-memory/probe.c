@@ -120,6 +120,8 @@ typedef struct {
     zend_string *logical_post_body,*logical_content_type;
     size_t logical_post_offset;
     bool logical_active,shutdown_finalized;
+    void *stream_context;
+    bool stream_started,stream_active,stream_failed;
     bool native_session_ready,native_session_open,native_session_done,native_session_cancelled;
     sapi_headers_struct native_session_neutral_headers;
     zval standby_fiber;
@@ -994,7 +996,7 @@ static void restore_world(int id){
 #endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
-    a->verify_this=tracked_verify||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
+    a->verify_this=tracked_verify||a->stream_started||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
     ++a->restore_seq;
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;

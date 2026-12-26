@@ -53,6 +53,7 @@ extern "C" {
     fn tensei_scheduler_owner_end();
     fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
+    fn tensei_scheduler_begin_stream(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,server_n:usize,out:*mut Output,stream:*mut std::ffi::c_void)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn tensei_scheduler_begin_meta(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,
@@ -98,18 +99,116 @@ extern "C" fn direct_cancel(context:*const std::ffi::c_void)->i32{
     let job=unsafe{&*context.cast::<Job>()};
     i32::from(job.reply.as_ref().is_none_or(|tx|tx.is_closed()))
 }
+
+// Only declared routes instantiate this state. The ordinary buffer and
+// adapter reply stay unchanged. A writer's success EOF is emitted only
+// after the scheduler's C call returns from mandatory world restoration.
+struct StreamBridge{
+    reply:Option<tokio::sync::oneshot::Sender<Reply>>,permit:Arc<OwnedSemaphorePermit>,
+    writer:Option<crate::isekai_stream::Writer>,started:Option<Instant>,ended:bool,ok:bool,
+    owner:usize,id:usize,backpressure:u64,
+}
+impl StreamBridge{
+    fn new(job:&mut Job,owner:usize,id:usize)->Self{
+        Self{reply:job.reply.take(),permit:job._admission.clone(),writer:None,started:None,ended:false,ok:false,owner,id,backpressure:0}
+    }
+    fn closed(&self)->bool{
+        if let Some(w)=self.writer.as_ref(){
+            w.closed()||self.started.is_some_and(|t|t.elapsed()>Duration::from_secs(120))
+        }else{self.reply.as_ref().is_none_or(|r|r.is_closed())}
+    }
+    fn start(&mut self,status:i32,headers:&[u8])->bool{
+        if self.started.is_some()||self.closed()||!(200..=599).contains(&status)||matches!(status,204|304){return false}
+        let Ok(code)=StatusCode::from_u16(status as u16)else{return false};
+        let Ok((writer,reader))=crate::isekai_stream::pipe(self.permit.clone())else{return false};
+        let body=futures_util::stream::unfold((reader,false),|(mut reader,done)|async move{
+            if done{return None}
+            match tokio::time::timeout(Duration::from_secs(60),reader.next()).await{
+                Ok(Ok(Some(bytes)))=>Some((Ok::<_,std::io::Error>(bytes),(reader,false))),
+                Ok(Ok(None))=>None,
+                _=>Some((Err(std::io::Error::other("Isekai stream interrupted")),(reader,true))),
+            }
+        });
+        let mut response=Response::new(Body::from_stream(body));*response.status_mut()=code;
+        let mut pos=0;
+        while pos<headers.len(){
+            if headers.len()-pos<4{return false}
+            let k=u16::from_be_bytes([headers[pos],headers[pos+1]])as usize;
+            let v=u16::from_be_bytes([headers[pos+2],headers[pos+3]])as usize;pos+=4;
+            if k+v>headers.len()-pos{return false}
+            let Ok(name)=HeaderName::from_bytes(&headers[pos..pos+k])else{return false};pos+=k;
+            let Ok(value)=HeaderValue::from_bytes(&headers[pos..pos+v])else{return false};pos+=v;
+            if name!=header::CONNECTION&&hop_by_hop(name.as_str()){continue}
+            response.headers_mut().append(name,value);
+        }
+        let mut response=finish_response_headers(response);
+        if response.extensions_mut().remove::<crate::private_delivery::Directive>().is_some(){return false}
+        response.headers_mut().insert(header::CACHE_CONTROL,HeaderValue::from_static("private, no-store"));
+        response.extensions_mut().insert(crate::isekai_stream::LiveStream);
+        response.headers_mut().insert("x-tensei-owner",HeaderValue::from_str(&self.owner.to_string()).unwrap());
+        response.headers_mut().insert("x-tensei-world",HeaderValue::from_str(&self.id.to_string()).unwrap());
+        let Some(reply)=self.reply.take()else{return false};
+        if reply.send(response).is_err(){return false}
+        self.started=Some(Instant::now());self.writer=Some(writer);true
+    }
+    fn write(&mut self,bytes:&[u8])->isize{
+        if self.closed()||self.ended{return -1}
+        let Some(writer)=self.writer.as_mut()else{return -1};
+        match writer.write(bytes){
+            crate::isekai_stream::Write::Accepted(n)=>n as isize,
+            crate::isekai_stream::Write::WouldBlock=>{self.backpressure+=1;0},
+            crate::isekai_stream::Write::Closed=>-1,
+        }
+    }
+    fn restored(&mut self)->bool{
+        let ok=self.ended&&self.ok&&!self.closed();
+        if let Some(w)=self.writer.as_mut(){w.finish(ok);}
+        println!("TENSEKAI_STREAM_RESTORED owner={} world={} backpressure={} success={}",self.owner,self.id,self.backpressure,ok);
+        ok
+    }
+}
+fn stream_bytes<'a>(data:*const u8,len:usize)->Option<&'a[u8]>{
+    if len==0{return Some(&[])}
+    if data.is_null(){return None}
+    Some(unsafe{std::slice::from_raw_parts(data,len)})
+}
+#[no_mangle]
+extern "C" fn pr_tensei_stream_start(ctx:*mut std::ffi::c_void,status:i32,data:*const u8,len:usize)->i32{
+    if ctx.is_null()||len>64*1024{return 0}
+    let Some(headers)=stream_bytes(data,len)else{return 0};
+    i32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(||unsafe{&mut *ctx.cast::<StreamBridge>()}.start(status,headers))).unwrap_or(false))
+}
+#[no_mangle]
+extern "C" fn pr_tensei_stream_write(ctx:*mut std::ffi::c_void,data:*const u8,len:usize)->isize{
+    if ctx.is_null()||len==0||len>64*1024{return -1}
+    let Some(bytes)=stream_bytes(data,len)else{return -1};
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(||unsafe{&mut *ctx.cast::<StreamBridge>()}.write(bytes))).unwrap_or(-1)
+}
+#[no_mangle]
+extern "C" fn pr_tensei_stream_fd(ctx:*mut std::ffi::c_void)->i32{
+    if ctx.is_null(){return -1}
+    unsafe{&mut *ctx.cast::<StreamBridge>()}.writer.as_ref().map_or(-1,|w|w.fd())
+}
+#[no_mangle]
+extern "C" fn pr_tensei_stream_end(ctx:*mut std::ffi::c_void,success:i32){
+    if ctx.is_null(){return}
+    let b=unsafe{&mut *ctx.cast::<StreamBridge>()};
+    b.ended=true;b.ok=success==1;
+}
+
 struct Frame {
-    job:Option<Job>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,server_spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,stream:Option<Box<StreamBridge>>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,server_spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
 }
 impl Frame {
     fn allocate()->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,body,headers,names:Vec::new(),spans:Vec::new(),server_spans:Vec::new(),output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,stream:None,body,headers,names:Vec::new(),spans:Vec::new(),server_spans:Vec::new(),output,generation:0,ticket:0,armed:None})
     }
-    fn bind(&mut self,job:Job){
-        assert!(self.job.is_none());
+    fn bind(&mut self,mut job:Job,stream:bool,owner:usize,id:usize){
+        assert!(self.job.is_none()&&self.stream.is_none());
+        if stream{self.stream=Some(Box::new(StreamBridge::new(&mut job,owner,id)));}
         self.job=Some(job);
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
@@ -120,7 +219,7 @@ impl Frame {
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         self.body[..self.output.body_len].fill(0);
         self.headers[..self.output.header_len].fill(0);
-        drop(self.job.take());
+        drop(self.stream.take());drop(self.job.take());
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
@@ -165,7 +264,10 @@ impl Frame {
         if metadata {
             self.server_spans.extend(job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));
         }
-        let result=if direct{
+        let result=if let Some(stream)=self.stream.as_mut(){
+            assert!(!direct&&metadata);
+            (unsafe{tensei_scheduler_begin_stream(id as u32,m,u,b,hs.as_ptr(),hs.len(),self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,(stream.as_mut() as *mut StreamBridge).cast())},0)
+        }else if direct{
             let wait=if metadata&&id!=0{unsafe{tensei_scheduler_direct_meta_slot(id as u32,m,u,b,hs.as_ptr(),hs.len(),
                 self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,
                 direct_cancel,(job as *const Job).cast())}}else if metadata{unsafe{tensei_scheduler_direct_meta(m,u,b,hs.as_ptr(),hs.len(),
@@ -178,7 +280,7 @@ impl Frame {
         else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
         self.server_spans.clear();self.spans.clear();self.names.fill(0);self.names.clear();result
     }
-    fn closed(&self)->bool{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}
+    fn closed(&self)->bool{if let Some(stream)=self.stream.as_ref(){stream.closed()}else{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
         *seq=seq.checked_add(1).expect("scheduler ticket exhausted");self.generation=*seq;
         let(mut fd,mut ms,mut interest)=(-1,0,0);
@@ -188,6 +290,10 @@ impl Frame {
         if trace{println!("TENSEKAI_PROBE_SCHEDULER_WAIT slot={id} ticket={}",self.ticket);}
     }
     fn publish(&mut self,id:usize,owner:usize,optimized:bool)->bool{
+        if let Some(mut stream)=self.stream.take(){
+            if stream.started.is_some(){return stream.restored()}
+            self.job.as_mut().expect("bound scheduler frame").reply=stream.reply.take();
+        }
         if self.closed(){return false}
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         let status=StatusCode::from_u16(self.output.status.try_into().unwrap()).unwrap();
@@ -236,7 +342,7 @@ mod pressure_tests{
         assert_eq!(b,32);
     }
 }
-pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>,product:bool){
+pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>,product:bool,routes:Arc<Vec<String>>){
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
     let _guard=FailClosed;
@@ -339,8 +445,9 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
             let idle_owner=id==preferred_idle&&live_mask==0;
-            let direct=demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
-            f.bind(job);admitted+=1;
+            let stream=product&&!routes.is_empty()&&job.method!="HEAD"&&routes.binary_search_by(|path|path.as_str().cmp(job.uri.split('?').next().unwrap_or(""))).is_ok();
+            let direct=!stream&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
+            f.bind(job,stream,owner,id);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
             let(start,wait_ns)=f.start(id,direct,optimized,metadata,canonical_only);

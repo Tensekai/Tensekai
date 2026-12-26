@@ -26,6 +26,7 @@ typedef struct {
 } http_reply;
 #ifdef TENSEKAI_PRODUCT_PROBE
 #include "native_session.inc"
+#include "native_stream.inc"
 #endif
 static _Thread_local uint64_t http_requests,http_dispatch,http_reset;
 static _Thread_local uint64_t http_prepare,http_execute,http_marshal;
@@ -227,8 +228,8 @@ extern int pr_pg_enable_product_async_reset(void);
 /* Called only by admitted Rust startup before owner creation. Not an env
  * override, and the path is the exact validated application entrypoint. */
 static size_t tensei_logical_read_post(char *dst,size_t max);
-int tensei_global_init_product(const char *ini,const char *bootstrap,int kage){
-    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage!=0&&kage!=1))return 0;
+int tensei_global_init_product(const char *ini,const char *bootstrap,int kage,int streaming){
+    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage!=0&&kage!=1)||(streaming!=0&&streaming!=1))return 0;
     size_t n=strlen(bootstrap);if(!n||n>4096)return 0;
     unsigned char entry_digest[SHA256_DIGEST_LENGTH];
     if(!SHA256((const unsigned char*)bootstrap,n,entry_digest))return 0;
@@ -252,6 +253,8 @@ int tensei_global_init_product(const char *ini,const char *bootstrap,int kage){
     shared_image_enabled=kage!=0;
     product_snapshot_profile=true;
     php_embed_module.read_post=tensei_logical_read_post;
+    native_stream_enabled=streaming!=0;
+    if(native_stream_enabled){native_stream_original_write=php_embed_module.ub_write;CHECK(native_stream_original_write,"embed stream write callback");php_embed_module.ub_write=tensei_stream_ub_write;}
     pr_isekai_enable_product_fifo();
     return tensei_global_init_impl(ini);
 }
@@ -351,6 +354,10 @@ static const zend_function_entry stage1_registration_functions[]={
     PHP_FE(tensekai_snapshot_canonical_metadata,arginfo_stage1_registration)
     PHP_FE(tensekai_snapshot_register,arginfo_stage1_register)
     PHP_FE(tensekai_snapshot_finalize_shutdown,arginfo_snapshot_shutdown)
+    PHP_FE(tensekai_snapshot_stream_requested,arginfo_stream_requested)
+    PHP_FE(tensekai_snapshot_stream_start,arginfo_stream_start)
+    PHP_FE(tensekai_snapshot_stream_write,arginfo_stream_write)
+    PHP_FE(tensekai_snapshot_stream_end,arginfo_stream_end)
     PHP_FE_END
 };
 /* The optimizer inspects internal_function->module for function_exists and
@@ -569,7 +576,7 @@ static void tensei_logical_input_begin(arena *a,zval *body,const http_header *se
 }
 static void tensei_logical_input_finish(arena *a){
     if(!product_snapshot_profile)return;
-    CHECK(a->logical_active&&!BG(user_shutdown_function_names)&&!a->native_session_open,"logical shutdown callbacks and session must finish before restore");
+    CHECK(a->logical_active&&!BG(user_shutdown_function_names)&&!a->native_session_open&&!a->stream_active,"logical shutdown callbacks, session and stream must finish before restore");
     a->logical_active=false;a->shutdown_finalized=false;
     php_stream *body=SG(request_info).request_body;
     if(EG(regular_list).nNextFreeElement!=a->regular_resource_floor){

@@ -68,7 +68,7 @@ int pr_tensei_session_mutation_blocked(void){
 int pr_tensei_session_enter(zval *options){
     arena *a=native_session_world();
     if(!a)return 0; /* ordinary stock SAPI or owner root */
-    if(!a->logical_active||!a->native_session_ready||!native_session_files()||
+    if(!a->logical_active||a->stream_started||!a->native_session_ready||!native_session_files()||
        !pr_isekai_wait_active()||a->native_session_done)return -1;
     if(options){
         zend_string *key;zval *val;

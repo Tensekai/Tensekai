@@ -93,6 +93,7 @@ fn requested(bytes: &[u8]) -> bool {
 pub(crate) struct SnapshotDeclaration {
     pub adapter:&'static str,
     pub kage:bool,
+    pub streaming_routes:Vec<String>,
     pub digest:[u8;32],
     mode:Identity,
     script:Identity,
@@ -128,7 +129,7 @@ pub(crate) fn discover_snapshot(root:&File,mode_path:&Path,script_path:&Path,php
     let name=format!("tensekai/adapter-{adapter}");
     if !packages.iter().any(|v|v.get("name").and_then(|v|v.as_str())==Some(name.as_str())
         &&v.pointer("/extra/tensekai/snapshot-abi").and_then(|v|v.as_u64())==Some(1)){return None}
-    let declaration=SnapshotDeclaration{adapter,kage,digest:Sha256::digest(&source).into(),mode,script,manifest,
+    let declaration=SnapshotDeclaration{adapter,kage,streaming_routes:settings.streaming_routes,digest:Sha256::digest(&source).into(),mode,script,manifest,
         mode_path:mode_path.to_owned(),script_path:script_path.to_owned(),manifest_path};
     declaration.still_current(root).then_some(declaration)
 }

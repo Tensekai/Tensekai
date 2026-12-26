@@ -1,10 +1,11 @@
 //! Per-application children inside one satellite. One existing runtime
 //! process per admitted Isekai entrypoint, not a request process or pool.
 use crate::{app_ipc,admitted_body,plain,App,Job,Reply,MAX_REQUEST};
-use axum::{body::{to_bytes,Bytes},http::{header,HeaderName,HeaderValue,Response,StatusCode}};
+use axum::{body::{to_bytes,Body,Bytes},http::{header,HeaderName,HeaderValue,Response,StatusCode}};
 use std::{borrow::Cow,collections::HashMap,ffi::OsString,fs,io,os::{fd::AsRawFd,unix::{fs::{DirBuilderExt,OpenOptionsExt},net::UnixDatagram,process::CommandExt}},path::{Path,PathBuf},process::{Child,Command,Stdio},sync::{Arc,Mutex,RwLock,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant}};
+use futures_util::StreamExt;
 use tokio::{io::AsyncReadExt,sync::{oneshot,Semaphore},task::JoinSet,time::timeout};
-const READY:&[u8]=b"TENSEKAI-APP-IPC/1 READY";
+const READY:&[u8]=b"TENSEKAI-APP-IPC/2 READY";
 const START_LIMIT:Duration=Duration::from_secs(90);
 const REQUEST_LIMIT:Duration=Duration::from_secs(60);
 const MAX_CHILDREN:usize=32;
@@ -101,7 +102,21 @@ impl Worker{
             vars:job.vars.iter().map(|(k,v)|(k.to_string(),v.clone())).collect(),proto_num:job.proto_num};
         app_ipc::send_request(&mut stream,&meta,&job.body).await?;
         let (meta,body)=timeout(REQUEST_LIMIT,app_ipc::receive_response(&mut stream)).await.map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"isolated app timed out"))??;
-        let mut res=Response::new(admitted_body(body,job._admission.clone()));
+        let body=if meta.streaming{
+            let permit=job._admission.clone();
+            let stream=futures_util::stream::unfold((stream,permit,0usize,Instant::now(),false),|(mut stream,permit,total,start,done)|async move{
+                if done{return None}
+                let result=if start.elapsed()>Duration::from_secs(120){Err(invalid("stream duration exceeded"))}else{match timeout(REQUEST_LIMIT,app_ipc::read_stream_chunk(&mut stream)).await{Ok(r)=>r,Err(_)=>Err(invalid("stream timeout"))}};
+                match result{
+                    Ok(Some(b)) if total.checked_add(b.len()).is_some_and(|n|n<=crate::isekai_stream::MAX_TOTAL)=>{
+                        let n=total+b.len();let data=crate::isekai_stream::admitted_bytes(b,permit.clone());Some((Ok::<_,io::Error>(data),(stream,permit,n,start,false)))
+                    },
+                    Ok(None)=>None,
+                    _=>Some((Err(invalid("isolated app stream interrupted")),(stream,permit,total,start,true))),
+                }
+            });Body::from_stream(stream)
+        }else{admitted_body(body,job._admission.clone())};
+        let mut res=Response::new(body);
         *res.status_mut()=StatusCode::from_u16(meta.status).map_err(io::Error::other)?;
         for (name,value) in meta.headers{
             let name=HeaderName::from_bytes(name.as_bytes()).map_err(io::Error::other)?;
@@ -168,7 +183,7 @@ impl Drop for Fleet{
     }
 }
 async fn send_plain(stream:&mut tokio::net::UnixStream,status:u16,body:&'static [u8]){
-    let _=app_ipc::send_response(stream,&app_ipc::ResponseMeta{status,headers:vec![]},body).await;
+    let _=app_ipc::send_response(stream,&app_ipc::ResponseMeta{status,headers:vec![],streaming:false},body).await;
 }
 async fn serve_job(mut stream:tokio::net::UnixStream,app:Arc<App>){
     let Some(script)=app.scripts.values().next().cloned()else{return};
@@ -188,8 +203,27 @@ async fn serve_job(mut stream:tokio::net::UnixStream,app:Arc<App>){
     let Ok(Ok(reply))=result else{send_plain(&mut stream,502,b"App request stopped").await;return};
     let status=reply.status().as_u16();
     let headers=reply.headers().iter().map(|(k,v)|(k.as_str().to_owned(),v.as_bytes().to_vec())).collect();
+    if reply.extensions().get::<crate::isekai_stream::LiveStream>().is_some(){
+        if !matches!(timeout(Duration::from_secs(5),app_ipc::send_response(&mut stream,&app_ipc::ResponseMeta{status,headers,streaming:true},&[])).await,Ok(Ok(()))){return}
+        let mut body=reply.into_body().into_data_stream();
+        let started=Instant::now();let mut total=0usize;
+        loop{
+            if started.elapsed()>Duration::from_secs(120){return}
+            let item=tokio::select!{_=stream.read_u8()=>return,item=timeout(REQUEST_LIMIT,body.next())=>item};
+            match item{
+                Ok(Some(Ok(data)))=>{
+                    let Some(n)=total.checked_add(data.len()).filter(|n|*n<=crate::isekai_stream::MAX_TOTAL)else{return};total=n;
+                    for chunk in data.chunks(crate::isekai_stream::CHUNK){
+                        if !matches!(timeout(Duration::from_secs(5),app_ipc::write_stream_chunk(&mut stream,chunk)).await,Ok(Ok(()))){return}
+                    }
+                },
+                Ok(None)=>{let _=timeout(Duration::from_secs(5),app_ipc::write_stream_chunk(&mut stream,&[])).await;return},
+                _=>return,
+            }
+        }
+    }
     let Ok(body)=to_bytes(reply.into_body(),MAX_REQUEST).await else{send_plain(&mut stream,502,b"App response too large").await;return};
-    let _=app_ipc::send_response(&mut stream,&app_ipc::ResponseMeta{status,headers},&body).await;
+    let _=app_ipc::send_response(&mut stream,&app_ipc::ResponseMeta{status,headers,streaming:false},&body).await;
 }
 pub(crate) async fn serve(control:UnixDatagram,app:Arc<App>,stop:impl std::future::Future<Output=()>)->io::Result<()>{
     if app.scripts.len()!=1{return Err(invalid("internal owner requires exactly one approved script"))}

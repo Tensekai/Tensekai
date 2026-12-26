@@ -20,6 +20,7 @@ pub(crate) struct RequestMeta{
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResponseMeta{
     pub status:u16,pub headers:Vec<(String,Vec<u8>)>,
+    #[serde(default)] pub streaming:bool,
 }
 fn credentials(fd:i32)->io::Result<libc::ucred>{
     let mut value=libc::ucred{pid:0,uid:0,gid:0};
@@ -106,12 +107,26 @@ pub(crate) async fn receive_request(stream:&mut UnixStream,approved_script:&str)
 }
 pub(crate) async fn send_response(stream:&mut UnixStream,meta:&ResponseMeta,body:&[u8])->io::Result<()>{
     if !(100..=599).contains(&meta.status)||meta.headers.len()>1024||meta.headers.iter().any(|(k,v)|axum::http::HeaderName::from_bytes(k.as_bytes()).is_err()||axum::http::HeaderValue::from_bytes(v).is_err()){return Err(invalid("invalid app response metadata"))}
+    if meta.streaming&&!body.is_empty(){return Err(invalid("stream headers frame must not include body"))}
     write_frame(stream,meta,body).await
 }
 pub(crate) async fn receive_response(stream:&mut UnixStream)->io::Result<(ResponseMeta,Vec<u8>)>{
     let (meta,body)=read_frame::<ResponseMeta>(stream).await?;
     if !(100..=599).contains(&meta.status)||meta.headers.len()>1024||meta.headers.iter().any(|(k,v)|axum::http::HeaderName::from_bytes(k.as_bytes()).is_err()||axum::http::HeaderValue::from_bytes(v).is_err()){return Err(invalid("invalid app response metadata"))}
+    if meta.streaming&&!body.is_empty(){return Err(invalid("stream headers frame must not include body"))}
     Ok((meta,body))
+}
+// The private channel must carry an explicit zero-length success frame.
+// A disconnect or malformed/truncated frame is an interrupted HTTP body.
+pub(crate) async fn write_stream_chunk(stream:&mut UnixStream,body:&[u8])->io::Result<()>{
+    if body.len()>crate::isekai_stream::CHUNK{return Err(invalid("stream chunk exceeds bound"))}
+    stream.write_u32(body.len() as u32).await?;stream.write_all(body).await
+}
+pub(crate) async fn read_stream_chunk(stream:&mut UnixStream)->io::Result<Option<Vec<u8>>>{
+    let n=stream.read_u32().await? as usize;
+    if n==0{return Ok(None)}
+    if n>crate::isekai_stream::CHUNK{return Err(invalid("stream chunk exceeds bound"))}
+    let mut b=vec![0;n];stream.read_exact(&mut b).await?;Ok(Some(b))
 }
 #[cfg(test)]
 mod tests{
@@ -125,7 +140,7 @@ mod tests{
         send_request(&mut client,&req,&bytes).await.unwrap();
         let (got,raw)=receive_request(&mut worker,"/api/index.php").await.unwrap();
         assert_eq!(got,req);assert_eq!(raw,bytes);
-        let res=ResponseMeta{status:200,headers:vec![("x-test".into(),vec![255])]};
+        let res=ResponseMeta{status:200,headers:vec![("x-test".into(),vec![255])],streaming:false};
         send_response(&mut worker,&res,b"ok").await.unwrap();
         let (got,body)=receive_response(&mut client).await.unwrap();
         assert_eq!(got,res);assert_eq!(body,b"ok");

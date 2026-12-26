@@ -29,6 +29,7 @@ fn main() {
         println!("cargo:rerun-if-changed=experiments/isekai-memory/http.c");
         println!("cargo:rerun-if-changed=experiments/isekai-memory/probe_scheduler.inc");
         println!("cargo:rerun-if-changed=experiments/isekai-memory/native_session.inc");
+        println!("cargo:rerun-if-changed=experiments/isekai-memory/native_stream.inc");
         println!("cargo:rerun-if-changed=experiments/isekai-memory/probe.c");
         // Link the original owner/restore implementation, not another copy.
         builder.define("TENSEKAI_PRODUCT_PROBE",None).file("experiments/isekai-memory/http.c");

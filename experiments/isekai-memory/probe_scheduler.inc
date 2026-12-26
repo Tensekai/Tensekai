@@ -128,6 +128,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     s->out=NULL;s->live=0;
     tensei_logical_input_finish(&worlds[id]);
     restore_world(id);
+    if(worlds[id].stream_context){worlds[id].stream_context=NULL;worlds[id].stream_started=false;worlds[id].stream_active=false;worlds[id].stream_failed=false;}
     if(!Z_ISUNDEF(worlds[id].standby_fiber)){
         zend_fiber *f=(zend_fiber *)Z_OBJ(worlds[id].standby_fiber);
         CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(worlds[id].standby_fiber))==1,"preborn restored boundary");
@@ -188,6 +189,14 @@ int tensei_scheduler_begin_meta(unsigned id,span method,span uri,span body,const
     CHECK(stage1_registration_enabled&&server&&server_n,"registered metadata required");
     return tensei_scheduler_begin_impl(id,method,uri,body,headers,n,server,server_n,out);
 }
+int tensei_scheduler_begin_stream(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,void *stream){
+    CHECK(product_snapshot_profile&&native_stream_enabled&&stream&&id<sched_width&&
+          !worlds[id].stream_context&&!worlds[id].stream_active&&!worlds[id].stream_started,
+          "declared stream requires vacant product world");
+    worlds[id].stream_context=stream;
+    return tensei_scheduler_begin_meta(id,method,uri,body,headers,n,server,server_n,out);
+}
 /* Pick the already-warm smallest captured arena for the idle fast path.
  * First world may include one-time OPcache compilation allocations; all
  * worlds remain available for concurrent Fiber scheduling and verified
@@ -235,7 +244,7 @@ uint64_t tensei_scheduler_direct_meta_slot(unsigned id,span method,span uri,span
 int tensei_scheduler_resume(unsigned id,int readable){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(s->live,"scheduler live slot");
-    if(readable==-1)worlds[id].native_session_cancelled=true;
+    if(readable==-1){worlds[id].native_session_cancelled=true;if(worlds[id].stream_context)worlds[id].stream_failed=true;}
     zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->fiber);
     CHECK(fiber->context.status==ZEND_FIBER_STATUS_SUSPENDED&&fiber->caller==NULL&&!zend_fiber_switch_blocked(),"scheduler live Fiber");
     zval arg,result;ZVAL_BOOL(&arg,readable==1);ZVAL_UNDEF(&result);

@@ -100,8 +100,8 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
 // authority, and unrelated/unknown declarations remain unqualified.
 pub(crate) fn observer_opt_in(source: &str) -> bool {
     source.parse::<toml::Table>().ok().is_some_and(|table| {
-        (table.contains_key("observer")||table.contains_key("kage"))
-            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer" | "kage"))
+        (table.contains_key("observer")||table.contains_key("kage")||table.contains_key("streaming_routes"))
+            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer" | "kage" | "streaming_routes"))
             && parse(source).is_ok_and(|settings| settings.isekai == Some(true))
     })
 }

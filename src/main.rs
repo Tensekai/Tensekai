@@ -61,6 +61,8 @@ mod sakerfile;
 mod http_cache;
 mod sakerfile_live;
 mod streaming;
+#[cfg(feature="probe-owner-integration")]
+mod isekai_stream;
 mod ini_portable;
 mod isekai_io;
 #[cfg(feature="experimental-fixed32")]
@@ -1720,7 +1722,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             let p=persistent.as_ref().ok_or("missing snapshot entrypoint")?;
             std::env::set_var("TENSEKAI_RUNTIME_MODE","isekai");
             phrunner::mysql_wire::start_native_from_env()?;
-            probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step,decl.kage)?;
+            probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step,decl.kage,!decl.streaming_routes.is_empty())?;
         }else{
             let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
             if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
@@ -1769,7 +1771,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Immutable startup opt-in; disabled by default, no scheduler change for normal requests.
     let experimental_io=std::env::var("SAKER_EXPERIMENTAL_ISEKAI_IO").as_deref()==Ok("1");
     let experimental_db=if experimental_io{let _entered=rt.enter();isekai_io::DbPools::from_env()?}else{None};
+    #[cfg(feature="probe-owner-integration")]
+    let declared_streams=Arc::new(snapshot_input.as_ref().map_or_else(Vec::new,|(_,decl)|decl.streaming_routes.clone()));
     for i in 0..threads{
+        #[cfg(feature="probe-owner-integration")]
+        let owner_streams=declared_streams.clone();
         #[cfg(feature="probe-owner-integration")]
         let owner_wake=probe_wake.clone();
         let rx=rx.clone();let runtime=rt.handle().clone();let persistent=persistent.clone();let experimental_db=experimental_db.clone();let deploy_gate=deploy_gate.clone();
@@ -1778,7 +1784,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         workers.push(std::thread::Builder::new().name(format!("php-{i}")).spawn(move||{
             #[cfg(feature="probe-owner-integration")]
             if probe_owner {
-                if production_snapshot{probe_owner::run_product(rx,fixed_ready_tx,persistent.expect("snapshot generation"),i,production_width,owner_wake);}
+                if production_snapshot{probe_owner::run_product(rx,fixed_ready_tx,persistent.expect("snapshot generation"),i,production_width,owner_wake,owner_streams);}
                 else{probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i,owner_wake);}
                 return
             }
