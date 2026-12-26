@@ -147,6 +147,10 @@ assert pool_limit in (('32','64','128','256') if driver=='postgres' else ('32','
 epoch_warmup=os.getenv('SQL_EPOCH_WARMUP')=='1'
 if epoch_warmup:assert framework=='symfony' and driver in ('mysql','postgres') and latency_us==0
 pool={} if no_db else dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit)
+# Frozen scheduler requires an indexed pool even though this fixture runs no SQL.
+# A real idle PostgreSQL instance is supplied by the diagnostic workflow.
+if no_db and stage_diag:
+    pool=dict(PHRUNNER_DB_POOL_MAX_TOTAL=pool_limit,PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='framework',PHRUNNER_PG_POOL_1_MAX=pool_limit,PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
 engine='MYSQL' if driver=='mysql' else 'PG';prefix=f'PHRUNNER_{engine}_POOL_1_'
 if not no_db:pool.update({f'PHRUNNER_{engine}_POOL_COUNT':'1',prefix+'NAME':'framework',prefix+'MAX':pool_limit,prefix+'KEEPALIVE_SECONDS':'0'})
 if driver=='mysql':

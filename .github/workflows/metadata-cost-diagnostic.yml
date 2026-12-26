@@ -1,45 +1,13 @@
 name: Frozen checkpoint metadata-only diagnostic
 on:
   push:
-    branches: [ci/957c3e1-metadata-only-20261226]
+    branches: [ci/957c3e1-metadata-retry-20261226]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install runtime toolchain
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          bash scripts/ci-noble-libpq.sh
-          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
-      - name: Train actual product and Classic with PHP and Rust PGO
-        run: |
-          rustup component add llvm-tools-preview
-          bash -n scripts/probe-product-pgo.sh
-          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
-          bash scripts/probe-product-pgo.sh
-          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
-          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: probe-product-pgo-evidence
-          path: |
-            benchmark-results/probe-product-pgo/*.*
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: probe-owner-pgo-runtime
-          path: benchmark-results/probe-product-pgo/runtime
-          if-no-files-found: error
   compare:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -66,13 +34,15 @@ jobs:
         with:
           name: probe-owner-pgo-runtime
           path: runtime
+          run-id: 51888651981
+          github-token: ${{ github.token }}
       - name: Verify frozen binaries and dependencies
         run: |
           set -euo pipefail
           (cd baseline; sha256sum -c SHA256SUMS)
           (cd runtime; sha256sum -c SHA256SUMS)
           test "$(cat baseline/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
-          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          test "$(cat runtime/core-sha.txt)" = "23c710a8e396d32ef4d18a151a367231b5ab557b"
           chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
@@ -86,6 +56,13 @@ jobs:
           SQL_COMPARE_OWNERS: "1"
           SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
         run: bash scripts/metadata-cost-fixture.sh laravel none "$PWD/runtime" "$PWD/results"
+      - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
+        run: |
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          db_cpu=$(python3 -c 'import os; print(sorted(os.sched_getaffinity(0))[-1])')
+          docker update --cpuset-cpus="$db_cpu" saker-fixture-db
       - name: Short matched C64 diagnostics only
         env:
           SQL_RELEASE_MATRIX: "1"
