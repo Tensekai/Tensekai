@@ -1,7 +1,5 @@
 name: Stage 13 - PGO trained on actual product path
 on:
-  push:
-    branches: [integration/957c3e1-stage13-actual-pgo]
   workflow_dispatch:
 permissions:
   contents: read
