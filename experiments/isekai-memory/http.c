@@ -3,6 +3,8 @@
 #include "probe.c"
 #undef main
 #include "ext/json/php_json.h"
+#include "ext/standard/basic_functions.h"
+#include "main/php_output.h"
 #include "main/php_memory_streams.h"
 #include "main/php_streams.h"
 #include "ext/standard/file.h"
@@ -270,6 +272,37 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_stage1_register,0,1,_IS_BOOL,0)
     ZEND_ARG_OBJ_INFO(0, callback, Closure, 0)
     ZEND_ARG_TYPE_INFO(0, canonicalHeaders, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
+/* Native callback boundary, invoked by the registered adapter before its
+ * request globals are restored, while the original Fiber is still current.
+ * A null return means there were no callbacks or native side effects. */
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_snapshot_shutdown,0,0,IS_STRING,1)
+ZEND_END_ARG_INFO()
+static int logical_shutdown_entry(zval *value){
+    php_shutdown_function_entry *entry=Z_PTR_P(value);
+    zend_call_known_fcc(&entry->fci_cache,NULL,entry->param_count,entry->params,NULL);
+    return EG(exception)?ZEND_HASH_APPLY_STOP:ZEND_HASH_APPLY_KEEP;
+}
+PHP_FUNCTION(tensekai_snapshot_finalize_shutdown){
+    ZEND_PARSE_PARAMETERS_NONE();
+    if(!product_snapshot_profile||!BG(user_shutdown_function_names))RETURN_NULL();
+    arena *a=NULL;
+    for(unsigned id=0;id<PROBE_WORLDS;id++)if(SG(server_context)==&worlds[id].marker){a=&worlds[id];break;}
+    if(!a||!a->logical_active||a->shutdown_finalized||zend_mm_get_heap()!=a->heap){
+        zend_throw_error(NULL,"Native logical shutdown is outside the request boundary");RETURN_THROWS();
+    }
+    a->shutdown_finalized=true;
+    int level=php_output_get_level();
+    CHECK(php_output_start_default()==SUCCESS,"logical shutdown output buffer");
+    zend_hash_apply(BG(user_shutdown_function_names),logical_shutdown_entry);
+    CHECK(!EG(exception),"logical shutdown callback exception");
+    php_free_shutdown_functions();
+    CHECK(!EG(exception)&&!BG(user_shutdown_function_names),"logical shutdown table drained");
+    CHECK(php_output_get_level()==level+1,"logical shutdown output boundary");
+    zval contents;ZVAL_UNDEF(&contents);
+    CHECK(php_output_get_contents(&contents)==SUCCESS&&Z_TYPE(contents)==IS_STRING,"logical shutdown output");
+    CHECK(php_output_discard()==SUCCESS&&php_output_get_level()==level,"logical shutdown buffer discarded");
+    RETURN_ZVAL(&contents,0,0);
+}
 PHP_FUNCTION(tensekai_snapshot_registration){
     ZEND_PARSE_PARAMETERS_NONE();
     arena *a=stage1_registration_target;
@@ -302,6 +335,7 @@ static const zend_function_entry stage1_registration_functions[]={
     PHP_FE(tensekai_snapshot_registration,arginfo_stage1_registration)
     PHP_FE(tensekai_snapshot_canonical_metadata,arginfo_stage1_registration)
     PHP_FE(tensekai_snapshot_register,arginfo_stage1_register)
+    PHP_FE(tensekai_snapshot_finalize_shutdown,arginfo_snapshot_shutdown)
     PHP_FE_END
 };
 /* The optimizer inspects internal_function->module for function_exists and
@@ -489,7 +523,8 @@ static size_t tensei_logical_read_post(char *dst,size_t max){
 }
 static void tensei_logical_input_begin(arena *a,zval *body,const http_header *server,size_t server_n){
     if(!product_snapshot_profile)return;
-    CHECK(!SG(request_info).request_body&&!a->logical_post_body&&!a->logical_content_type,"logical input starts neutral");
+    CHECK(!SG(request_info).request_body&&!a->logical_post_body&&!a->logical_content_type&&!a->logical_active,"logical input starts neutral");
+    a->logical_active=true;a->shutdown_finalized=false;
     if(!Z_STRLEN_P(body))return;
     const span *type=NULL;
     for(size_t i=0;i<server_n;i++)if(server[i].name.len==12&&!memcmp(server[i].name.ptr,"CONTENT_TYPE",12)){type=&server[i].value;break;}
@@ -518,6 +553,8 @@ static void tensei_logical_input_begin(arena *a,zval *body,const http_header *se
 }
 static void tensei_logical_input_finish(arena *a){
     if(!product_snapshot_profile)return;
+    CHECK(a->logical_active&&!BG(user_shutdown_function_names),"logical shutdown callbacks must finish before restore");
+    a->logical_active=false;a->shutdown_finalized=false;
     php_stream *body=SG(request_info).request_body;
     if(EG(regular_list).nNextFreeElement!=a->regular_resource_floor){
         zend_ulong index;zval *z;

@@ -41,6 +41,7 @@ struct pm_scan_arg {
 #include "../../native/isekai_epoch.h"
 #endif
 #include "php.h"
+#include "ext/standard/basic_functions.h"
 #include "SAPI.h"
 #include "sapi/embed/php_embed.h"
 #include "zend_alloc.h"
@@ -118,6 +119,7 @@ typedef struct {
     zend_long regular_resource_floor;
     zend_string *logical_post_body,*logical_content_type;
     size_t logical_post_offset;
+    bool logical_active,shutdown_finalized;
     zval standby_fiber;
 #endif
     int marker;
@@ -1124,6 +1126,9 @@ static void destroy_worlds_range(int width,int first){
         }
 #endif
         zval_ptr_dtor(&a->callable);
+#ifdef TENSEKAI_PRODUCT_PROBE
+        if(product_snapshot_profile)php_free_shutdown_functions();
+#endif
         php_request_shutdown(NULL);
         SG(server_context)=NULL;
         CHECK(saker_tsrm_probe_select(-1),"root for shutdown");
