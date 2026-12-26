@@ -1,0 +1,283 @@
+name: Stage 13 - same-binary independent adapter attribution
+on:
+  push:
+    branches: [integration/957c3e1-stage13-adapter-attribution]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare-laravel:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [laravel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: 86db0db699b6fedf08dfaa1033a7543c3b84ef61
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: 9c9b59a9ea7b43c7f9b156aa35f5fe7dd555e1dc
+          path: _optimized_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+          path: archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51935167429
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51935167429
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify frozen binaries and dependencies
+        run: |
+          set -euo pipefail
+          (cd baseline; sha256sum -c SHA256SUMS)
+          (cd archive; sha256sum -c SHA256SUMS)
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "d17453bd1d74d78fd148eaa8fbd6d1a6a812b938"
+          test "$(cat archive/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          test "$(cat runtime/core-sha.txt)" = "d17453bd1d74d78fd148eaa8fbd6d1a6a812b938"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php archive/phrunner archive/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          mkdir -p results
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Identical Laravel fixture and pinned adapter
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/stage2-metadata-fixture.sh laravel none "$PWD/runtime" "$PWD/results"
+      - name: Add identical request-global canary routes to disposable fixture
+        run: |
+          python3 - "$RUNNER_TEMP/framework-app/bootstrap/app.php" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]);s=p.read_text()
+          anchor="        // Dedicated correctness probes; excluded from timed routing workload."
+          assert s.count(anchor)==1
+          route=r"""
+                  Route::get('/__native_path_cache',static function(){
+                      $path=dirname(__DIR__).'/storage/tensekai-path-canary.txt';
+                      $before=realpath_cache_get();
+                      $clean=!array_key_exists($path,$before);
+                      $loaded=realpath($path)!==false && array_key_exists($path,realpath_cache_get());
+                      return response()->json(['clean'=>$clean,'loaded'=>$loaded]);
+                  });
+                  Route::get('/__native_globals',static function(){
+                      $key='__tensekai_global_leak';
+                      $result=[
+                          'clean'=>!isset($_SERVER[$key],$_GET[$key])&&!isset($_SERVER[$key])&&!isset($_GET[$key])&&!isset($_POST[$key])&&!isset($_COOKIE[$key])&&!isset($_FILES[$key])&&!isset($_REQUEST[$key]),
+                          'query'=>$_GET['fresh']??null,'cookie'=>$_COOKIE['fresh']??null,
+                          'actual'=>$_SERVER['HTTP_X_GLOBAL_PROBE']??null,'method'=>$_SERVER['REQUEST_METHOD']??null,'uri'=>$_SERVER['REQUEST_URI']??null
+                      ];
+                      $_SERVER[$key]=$_GET[$key]=$_POST[$key]=$_COOKIE[$key]=$_FILES[$key]=$_REQUEST[$key]='private';
+                      return response()->json($result);
+                  });
+          """
+          p.write_text(s.replace(anchor,route+anchor))
+          PY
+          mkdir -p "$RUNNER_TEMP/framework-app/storage"
+          printf 'neutral\n' > "$RUNNER_TEMP/framework-app/storage/tensekai-path-canary.txt"
+          runtime/php -n -l "$RUNNER_TEMP/framework-app/bootstrap/app.php"
+      - name: Exact old and optimized adapter request equivalence
+        run: |
+          set -euo pipefail
+          test "$(git -C _optimized_adapter rev-parse HEAD)" = "9c9b59a9ea7b43c7f9b156aa35f5fe7dd555e1dc"
+          runtime/php -n tests/stage2-single-metadata-equivalence.php "$RUNNER_TEMP/framework-app/vendor/autoload.php" "$PWD/_official_adapter/src/SnapshotDispatcher.php" "$PWD/_optimized_adapter/src/SnapshotDispatcher.php" | tee results/adapter-equivalence.log
+      - name: Create two isolated adapter-only experiments
+        run: |
+          cp -a _optimized_adapter _baseline_adapter
+          cp -a _optimized_adapter _globals_adapter
+          python3 tests/stage13-adapter-attribution.py laravel
+          runtime/php -n -l _optimized_adapter/src/SnapshotDispatcher.php
+          runtime/php -n -l _globals_adapter/src/SnapshotDispatcher.php
+      - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
+        run: |
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          db_cpu=$(python3 -c 'import os; print(sorted(os.sched_getaffinity(0))[-1])')
+          docker update --cpuset-cpus="$db_cpu" saker-fixture-db
+      - name: Short matched C64 diagnostics only
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_DEDICATED_CPUS: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_OPTIMIZED_ADAPTER: ${{ github.workspace }}/_optimized_adapter
+          SQL_BASELINE_ADAPTER: ${{ github.workspace }}/_baseline_adapter
+          SQL_GLOBALS_ADAPTER: ${{ github.workspace }}/_globals_adapter
+        run: |
+          export SQL_HISTORIC_RUNTIME="$PWD/archive"
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/stage13-adapter-attribution-laravel.py laravel none "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage1-registration-${{ matrix.workload }}
+          path: results
+
+
+  compare-symfony:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [symfony]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-symfony
+          ref: 04cc9b4352b083afc42bb9f363eb81fe96934e29
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-symfony
+          ref: ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+          path: _optimized_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+          path: archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51935167429
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51935167429
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify frozen binaries and dependencies
+        run: |
+          set -euo pipefail
+          (cd baseline; sha256sum -c SHA256SUMS)
+          (cd archive; sha256sum -c SHA256SUMS)
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "d17453bd1d74d78fd148eaa8fbd6d1a6a812b938"
+          test "$(cat archive/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          test "$(cat runtime/core-sha.txt)" = "d17453bd1d74d78fd148eaa8fbd6d1a6a812b938"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php archive/phrunner archive/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          mkdir -p results
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Identical Laravel fixture and pinned adapter
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/stage3-symfony-fixture.sh symfony none "$PWD/runtime" "$PWD/results"
+      - name: Add identical Symfony request-global and realpath canary routes
+        run: |
+          python3 - "$RUNNER_TEMP/framework-app/Kernel.php" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]);s=p.read_text()
+          marker="        $routes->add('jit','/__jit')->controller([$this,'jit'])->methods(['GET']);"
+          assert s.count(marker)==1
+          s=s.replace(marker,marker+"""
+                  $routes->add('native_globals','/__native_globals')->controller([$this,'nativeGlobals'])->methods(['GET']);
+                  $routes->add('native_path_cache','/__native_path_cache')->controller([$this,'nativePathCache'])->methods(['GET']);""")
+          marker="    public function probe(Request $request):JsonResponse {"
+          assert s.count(marker)==1
+          methods=r"""
+              public function nativeGlobals():JsonResponse{
+                  $key='__tensekai_global_leak';
+                  $result=[
+                      'clean'=>!isset($_SERVER[$key])&&!isset($_GET[$key])&&!isset($_POST[$key])&&!isset($_COOKIE[$key])&&!isset($_FILES[$key])&&!isset($_REQUEST[$key]),
+                      'query'=>$_GET['fresh']??null,'cookie'=>$_COOKIE['fresh']??null,
+                      'actual'=>$_SERVER['HTTP_X_GLOBAL_PROBE']??null,'method'=>$_SERVER['REQUEST_METHOD']??null,'uri'=>$_SERVER['REQUEST_URI']??null
+                  ];
+                  $_SERVER[$key]=$_GET[$key]=$_POST[$key]=$_COOKIE[$key]=$_FILES[$key]=$_REQUEST[$key]='private';
+                  return new JsonResponse($result);
+              }
+              public function nativePathCache():JsonResponse{
+                  $path=__DIR__.'/storage/tensekai-path-canary.txt';
+                  $before=realpath_cache_get();$clean=!array_key_exists($path,$before);
+                  $loaded=realpath($path)!==false && array_key_exists($path,realpath_cache_get());
+                  return new JsonResponse(['clean'=>$clean,'loaded'=>$loaded]);
+              }
+          """
+          p.write_text(s.replace(marker,methods+marker))
+          PY
+          mkdir -p "$RUNNER_TEMP/framework-app/storage"
+          printf 'neutral\n' > "$RUNNER_TEMP/framework-app/storage/tensekai-path-canary.txt"
+          runtime/php -n -l "$RUNNER_TEMP/framework-app/Kernel.php"
+      - name: Verify pinned Symfony package syntax
+        run: |
+          set -euo pipefail
+          test "$(git -C _optimized_adapter rev-parse HEAD)" = "ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5"
+          runtime/php -n -l _optimized_adapter/src/SnapshotDispatcher.php
+          runtime/php -n -l _optimized_adapter/src/Symfony.php
+      - name: Create two isolated adapter-only experiments
+        run: |
+          cp -a _optimized_adapter _baseline_adapter
+          cp -a _optimized_adapter _globals_adapter
+          python3 tests/stage13-adapter-attribution.py symfony
+          runtime/php -n -l _optimized_adapter/src/SnapshotDispatcher.php
+          runtime/php -n -l _globals_adapter/src/SnapshotDispatcher.php
+      - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
+        run: |
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          db_cpu=$(python3 -c 'import os; print(sorted(os.sched_getaffinity(0))[-1])')
+          docker update --cpuset-cpus="$db_cpu" saker-fixture-db
+      - name: Short matched C64 diagnostics only
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_DEDICATED_CPUS: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_OPTIMIZED_ADAPTER: ${{ github.workspace }}/_optimized_adapter
+          SQL_BASELINE_ADAPTER: ${{ github.workspace }}/_baseline_adapter
+          SQL_GLOBALS_ADAPTER: ${{ github.workspace }}/_globals_adapter
+        run: |
+          export SQL_HISTORIC_RUNTIME="$PWD/archive"
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/stage13-adapter-attribution-symfony.py symfony none "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage1-registration-${{ matrix.workload }}
+          path: results
+
+
+
