@@ -120,6 +120,8 @@ typedef struct {
     zend_string *logical_post_body,*logical_content_type;
     size_t logical_post_offset;
     bool logical_active,shutdown_finalized;
+    bool native_session_ready,native_session_open,native_session_done,native_session_cancelled;
+    sapi_headers_struct native_session_neutral_headers;
     zval standby_fiber;
 #endif
     int marker;
@@ -133,6 +135,7 @@ static _Thread_local arena worlds[PROBE_WORLDS];
 #ifdef TENSEKAI_PRODUCT_PROBE
 static bool product_snapshot_profile;
 static char *product_bootstrap_eval;
+static void tensei_native_session_capture(arena *a);
 #endif
 static _Thread_local bool resident_reset,tracked_reset,tracked_verify;
 static _Thread_local unsigned epoch_k,owner_rank,scan_vec_limit,native_copy_mode;
@@ -928,6 +931,7 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
 #ifdef TENSEKAI_PRODUCT_PROBE
     if(product_snapshot_profile){
         CHECK(!SG(request_info).request_body,"neutral bootstrap cannot retain SAPI input");
+        tensei_native_session_capture(a);
         SG(post_read)=1;SG(read_post_bytes)=0;SG(request_info).content_length=0;
         a->regular_resource_floor=EG(regular_list).nNextFreeElement;
     }

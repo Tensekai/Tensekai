@@ -641,3 +641,91 @@ s=s.replace(old,r'''    int isekai_slot=-1;
 #endif
 	context->stack = zend_fiber_stack_allocate(stack_size,isekai_slot);''')
 p.write_text(s)
+
+# Native files sessions are opt-in by configured private directory and
+# runtime-only hook. Weak functions keep stock CLI and unrelated builds
+# unchanged. No per-request session wrapper or modification to ordinary PHP.
+p=root/'ext/session/session.c';s=p.read_text()
+marker='PHP_FUNCTION(session_start)'
+assert s.count(marker)==1
+s=s.replace(marker,r'''
+#if defined(__linux__) && defined(__GNUC__)
+extern int pr_tensei_session_enter(zval*) __attribute__((weak));
+extern int pr_tensei_session_mutation_blocked(void) __attribute__((weak));
+#endif
+'''+marker)
+anchor='\tif (PS(use_cookies) && SG(headers_sent)) {'
+# Only the initial session_start check, not other cookie functions.
+start=s.index('PHP_FUNCTION(session_start)');i=s.index(anchor,start)
+s=s[:i]+r'''
+#if defined(__linux__) && defined(__GNUC__)
+    if(pr_tensei_session_enter&&pr_tensei_session_enter(options)<0){
+        zend_throw_error(NULL,"Native Isekai session requires a private files store, strict cookies, and supported options");
+        RETURN_THROWS();
+    }
+#endif
+'''+s[i:]
+anchor='PHP_FUNCTION(session_set_save_handler)\n{'
+assert s.count(anchor)==1
+# Declaration must precede this earlier function, too.
+marker='#include "zend_attributes.h"'
+assert s.count(marker)==1
+s=s.replace(marker,marker+r'''
+#if defined(__linux__) && defined(__GNUC__)
+extern int pr_tensei_session_mutation_blocked(void) __attribute__((weak));
+#endif
+''')
+s=s.replace(anchor,anchor+r'''
+#if defined(__linux__) && defined(__GNUC__)
+    if(pr_tensei_session_mutation_blocked&&pr_tensei_session_mutation_blocked()){
+        zend_throw_error(NULL,"Native Isekai does not support replacing the session handler during a request");
+        RETURN_THROWS();
+    }
+#endif
+''')
+p.write_text(s)
+p=root/'ext/session/mod_files.c';s=p.read_text()
+marker='static void ps_files_open(ps_files *data,'
+assert s.count(marker)==1
+s=s.replace(marker,r'''
+#if defined(__linux__) && defined(__GNUC__)
+extern int pr_tensei_session_lock(int fd) __attribute__((weak));
+#endif
+'''+marker)
+anchor='\t\t\tdo {\n\t\t\t\tret = flock(data->fd, LOCK_EX);\n\t\t\t} while (ret == -1 && errno == EINTR);'
+assert s.count(anchor)==1
+s=s.replace(anchor,r'''
+#if defined(__linux__) && defined(__GNUC__)
+            int isolated_lock=pr_tensei_session_lock?pr_tensei_session_lock(data->fd):0;
+            if(isolated_lock<0){
+                int saved=errno;close(data->fd);data->fd=-1;errno=saved;
+                php_error_docref(NULL,E_WARNING,"Cannot acquire isolated session lock: %s",strerror(errno));
+                return;
+            }
+            if(isolated_lock==0)
+#endif
+'''+anchor)
+p.write_text(s)
+# Session runtime ini changes must not mutate the world's native INI entry
+# beyond capture. Configuration and bootstrap are allowed; actual request
+# use is deliberately fixed to the configured, isolated files store.
+p=root/'Zend/zend_ini.c';s=p.read_text()
+marker='#include "zend_ini.h"'
+assert s.count(marker)==1
+s=s.replace(marker,marker+r'''
+#if defined(__linux__) && defined(__GNUC__)
+extern int pr_tensei_session_mutation_blocked(void) __attribute__((weak));
+static bool tensei_session_runtime_ini_blocked(zend_string *name,int stage){
+    return stage==ZEND_INI_STAGE_RUNTIME&&ZSTR_LEN(name)>=8&&!memcmp(ZSTR_VAL(name),"session.",8)&&
+        pr_tensei_session_mutation_blocked&&pr_tensei_session_mutation_blocked();
+}
+#endif
+''')
+for signature in ['ZEND_API zend_result zend_alter_ini_entry_ex(zend_string *name, zend_string *new_value, int modify_type, int stage, bool force_change) /* {{{ */\n{','ZEND_API zend_result zend_restore_ini_entry(zend_string *name, int stage) /* {{{ */\n{']:
+    assert s.count(signature)==1
+    s=s.replace(signature,signature+r'''
+#if defined(__linux__) && defined(__GNUC__)
+    if(tensei_session_runtime_ini_blocked(name,stage))return FAILURE;
+#endif
+''')
+p.write_text(s)

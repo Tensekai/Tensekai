@@ -24,6 +24,9 @@ typedef struct {
     size_t body_cap,header_cap,body_len,header_len;
     int status;
 } http_reply;
+#ifdef TENSEKAI_PRODUCT_PROBE
+#include "native_session.inc"
+#endif
 static _Thread_local uint64_t http_requests,http_dispatch,http_reset;
 static _Thread_local uint64_t http_prepare,http_execute,http_marshal;
 static _Thread_local uint64_t fault_samples,dispatch_minor,dispatch_major,reset_minor,reset_major;
@@ -227,6 +230,13 @@ static size_t tensei_logical_read_post(char *dst,size_t max);
 int tensei_global_init_product(const char *ini,const char *bootstrap,int kage){
     if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage!=0&&kage!=1))return 0;
     size_t n=strlen(bootstrap);if(!n||n>4096)return 0;
+    unsigned char entry_digest[SHA256_DIGEST_LENGTH];
+    if(!SHA256((const unsigned char*)bootstrap,n,entry_digest))return 0;
+    static const char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<SHA256_DIGEST_LENGTH;i++){
+        native_session_namespace[i*2]=hex[entry_digest[i]>>4];native_session_namespace[i*2+1]=hex[entry_digest[i]&15];
+    }
+    native_session_namespace[64]=0;
     product_bootstrap_eval=malloc(2*n+16);
     if(!product_bootstrap_eval)return 0;
     char *out=product_bootstrap_eval;
@@ -284,13 +294,17 @@ static int logical_shutdown_entry(zval *value){
 }
 PHP_FUNCTION(tensekai_snapshot_finalize_shutdown){
     ZEND_PARSE_PARAMETERS_NONE();
-    if(!product_snapshot_profile||!BG(user_shutdown_function_names))RETURN_NULL();
+    if(!product_snapshot_profile||(!BG(user_shutdown_function_names)&&SG(request_info).no_headers))RETURN_NULL();
     arena *a=NULL;
     for(unsigned id=0;id<PROBE_WORLDS;id++)if(SG(server_context)==&worlds[id].marker){a=&worlds[id];break;}
     if(!a||!a->logical_active||a->shutdown_finalized||zend_mm_get_heap()!=a->heap){
         zend_throw_error(NULL,"Native logical shutdown is outside the request boundary");RETURN_THROWS();
     }
     a->shutdown_finalized=true;
+    if(!BG(user_shutdown_function_names)){
+        tensei_native_session_finalize(a);
+        RETURN_NULL();
+    }
     int level=php_output_get_level();
     CHECK(php_output_start_default()==SUCCESS,"logical shutdown output buffer");
     zend_hash_apply(BG(user_shutdown_function_names),logical_shutdown_entry);
@@ -301,6 +315,7 @@ PHP_FUNCTION(tensekai_snapshot_finalize_shutdown){
     zval contents;ZVAL_UNDEF(&contents);
     CHECK(php_output_get_contents(&contents)==SUCCESS&&Z_TYPE(contents)==IS_STRING,"logical shutdown output");
     CHECK(php_output_discard()==SUCCESS&&php_output_get_level()==level,"logical shutdown buffer discarded");
+    tensei_native_session_finalize(a);
     RETURN_ZVAL(&contents,0,0);
 }
 PHP_FUNCTION(tensekai_snapshot_registration){
@@ -525,6 +540,7 @@ static void tensei_logical_input_begin(arena *a,zval *body,const http_header *se
     if(!product_snapshot_profile)return;
     CHECK(!SG(request_info).request_body&&!a->logical_post_body&&!a->logical_content_type&&!a->logical_active,"logical input starts neutral");
     a->logical_active=true;a->shutdown_finalized=false;
+    a->native_session_cancelled=false;
     if(!Z_STRLEN_P(body))return;
     const span *type=NULL;
     for(size_t i=0;i<server_n;i++)if(server[i].name.len==12&&!memcmp(server[i].name.ptr,"CONTENT_TYPE",12)){type=&server[i].value;break;}
@@ -553,7 +569,7 @@ static void tensei_logical_input_begin(arena *a,zval *body,const http_header *se
 }
 static void tensei_logical_input_finish(arena *a){
     if(!product_snapshot_profile)return;
-    CHECK(a->logical_active&&!BG(user_shutdown_function_names),"logical shutdown callbacks must finish before restore");
+    CHECK(a->logical_active&&!BG(user_shutdown_function_names)&&!a->native_session_open,"logical shutdown callbacks and session must finish before restore");
     a->logical_active=false;a->shutdown_finalized=false;
     php_stream *body=SG(request_info).request_body;
     if(EG(regular_list).nNextFreeElement!=a->regular_resource_floor){
@@ -693,6 +709,9 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
     }ZEND_HASH_FOREACH_END();
     }
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(a->native_session_open)tensei_native_session_response(a,out,!discard_reply);
+#endif
     if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
     for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
 #ifdef TENSEKAI_PRODUCT_PROBE

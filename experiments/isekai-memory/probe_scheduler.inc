@@ -121,6 +121,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     /* A disconnected client cannot receive a reply. Still require a clean
      * Fiber unwind and run the same world restore and native lease checks. */
     if(!discard_reply)sched_marshal(&f->result,s->out);
+    if(worlds[id].native_session_open)tensei_native_session_response(&worlds[id],s->out,!discard_reply);
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
@@ -234,6 +235,7 @@ uint64_t tensei_scheduler_direct_meta_slot(unsigned id,span method,span uri,span
 int tensei_scheduler_resume(unsigned id,int readable){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(s->live,"scheduler live slot");
+    if(readable==-1)worlds[id].native_session_cancelled=true;
     zend_fiber *fiber=(zend_fiber *)Z_OBJ(s->fiber);
     CHECK(fiber->context.status==ZEND_FIBER_STATUS_SUSPENDED&&fiber->caller==NULL&&!zend_fiber_switch_blocked(),"scheduler live Fiber");
     zval arg,result;ZVAL_BOOL(&arg,readable==1);ZVAL_UNDEF(&result);
@@ -254,6 +256,9 @@ int tensei_scheduler_resume(unsigned id,int readable){
     return sched_step_complete(id,readable==1,readable==-1,&result);
 }
 void tensei_scheduler_owner_end(void){
+    if(native_session_locks)fprintf(stderr,"TENSEKAI_NATIVE_SESSION_LOCKS owner=%u acquisitions=%llu contended=%llu waits=%llu failures=%llu\n",
+        owner_rank,(unsigned long long)native_session_locks,(unsigned long long)native_session_contended,
+        (unsigned long long)native_session_lock_waits,(unsigned long long)native_session_lock_failures);
     for(unsigned i=0;i<sched_width;i++){
         CHECK(!sched_slots[i].live&&Z_ISUNDEF(sched_slots[i].fiber),"scheduler drained");
         sched_db_scope(i+1);require_no_native_leases();
