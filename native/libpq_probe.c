@@ -48,6 +48,12 @@ __attribute__((constructor)) static void init_trace(void) {
     const char *ci=getenv("GITHUB_ACTIONS");
     async_reset_candidate=flag&&!strcmp(flag,"1")&&ci&&!strcmp(ci,"true")&&PQisthreadsafe();
 }
+/* Production startup enables the same native-only release queue before
+ * creating PHP owners. The constructor's environment gate remains CI-only. */
+int pr_pg_enable_product_async_reset(void){
+    async_reset_candidate=PQisthreadsafe();
+    return async_reset_candidate;
+}
 #define COUNT(x) do { if(enabled) atomic_fetch_add_explicit(&(x),1,memory_order_relaxed); } while(0)
 
 PGconn *__real_PQconnectdb(const char *);

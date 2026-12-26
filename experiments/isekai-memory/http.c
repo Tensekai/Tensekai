@@ -212,6 +212,7 @@ static int tensei_global_init_impl(const char *ini){
 int tensei_global_init(const char *ini){return tensei_global_init_impl(ini);}
 #ifdef TENSEKAI_PRODUCT_PROBE
 extern void pr_isekai_enable_product_fifo(void);
+extern int pr_pg_enable_product_async_reset(void);
 /* Called only by admitted Rust startup before owner creation. Not an env
  * override, and the path is the exact validated application entrypoint. */
 int tensei_global_init_product(const char *ini,const char *bootstrap){
@@ -228,6 +229,7 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
         *out++=(char)c;
     }
     *out++='\'';*out++=';';*out=0;
+    if(!pr_pg_enable_product_async_reset()){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
     product_snapshot_profile=true;
     pr_isekai_enable_product_fifo();
     return tensei_global_init_impl(ini);
