@@ -10,7 +10,7 @@ on:
         type: string
         required: false
   push:
-    branches: [integration/php-upstream-automation]
+    branches: [main, integration/php-upstream-automation]
     paths:
       - '.github/workflows/php-upstream-release.yml'
       - 'packaging/php-release-policy.json'
