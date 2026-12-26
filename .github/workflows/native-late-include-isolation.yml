@@ -1,0 +1,54 @@
+name: Native late include and caught parse error isolation
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths:
+      - '.github/workflows/native-late-include-isolation.yml'
+      - 'tests/native-late-include-isolation.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-preserved:
+    strategy:
+      fail-fast: false
+      matrix:
+        jit: [jit, nojit]
+        kage: [kage, nokage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: 765adfc6fe76f50eeb08b7b9c86881129411d59f
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 51976636037
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify immutable runtime and real dependencies
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="059755076e9b7fba1634aec2c493f2f41beefe47"' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+      - name: Actual PHP Maseki late definitions and caught errors, 384 verified requests
+        run: python3 -u tests/native-late-include-isolation.py "$PWD/runtime" "$PWD/_php_maseki" "$PWD/results" "${{ matrix.jit }}" "${{ matrix.kage }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: late-include-${{ matrix.jit }}-${{ matrix.kage }}
+          path: results
