@@ -1,0 +1,58 @@
+name: Stage 1 registration startup backtrace
+on:
+  push:
+    branches: [ci/957c3e1-stage1-registration-backtrace]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51899649477
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify artifact and install debugger
+        run: |
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "b249de9beaeecf67b1598bfb629d5e0f9c1c9b30"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y gdb libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          mkdir -p results
+          python3 experiments/isekai-memory/plain-php-db.py pgsql results
+      - name: Capture exact binary startup failure
+        env:
+          TENSEI_REGISTERED_ADAPTER: "1"
+          TENSEKAI_PROBE_WAIT_BACKEND: reactor
+          TENSEKAI_CI_ADAPTIVE_READY: "1"
+          TENSEKAI_CI_REUSE_FRAMES: "1"
+          TENSEKAI_CI_REUSE_FIBER_STACK: "1"
+          TENSEKAI_CI_PREBORN_FIBER: "1"
+          TENSEKAI_CI_ASYNC_SQL_RESET: "1"
+          TENSEKAI_CI_COOPERATIVE_ACQUIRE: "1"
+        run: |
+          cat > runtime/debug-phrunner <<'SH'
+          #!/bin/bash
+          exec gdb --batch -ex 'set pagination off' -ex 'set confirm off' -ex 'run' -ex 'bt 30' -ex 'info registers' -ex 'x/12i $pc-16' --args "$(dirname "$0")/phrunner" "$@"
+          SH
+          chmod +x runtime/debug-phrunner
+          set +e
+          python3 -u tests/probe_scheduler.py runtime/debug-phrunner results/fakeclosure pgsql
+          status=$?
+          set -e
+          find results -name '*.log' -exec tail -n 100 {} \;
+          test "$status" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage1-registration-backtrace
+          path: results
