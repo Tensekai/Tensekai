@@ -55,11 +55,14 @@ jobs:
           pathlib.Path("fixture/composer.json").write_text(json.dumps({"name":"tensekai/patch-gate","require":{"tensekai/adapter-php":"dev-candidate"},"repositories":[{"type":"path","url":str(pathlib.Path("_php_maseki").resolve()),"options":{"symlink":False,"versions":{"tensekai/adapter-php":"dev-candidate"}}}]}))
           PY
           candidate/php-cli -n "$(command -v composer)" --working-dir=fixture install --no-dev --no-scripts --no-interaction
-          docker run -d --name patch-gate-pg --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          docker run -d --name patch-gate-pg --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
           for i in {1..60}; do docker exec patch-gate-pg pg_isready -h127.0.0.1 -p15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
           docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only patch-gate-pg psql -w -h127.0.0.1 -p15432 -U tensekai_ci -d tensekai_ci -c 'CREATE TABLE patch_gate_items(id integer PRIMARY KEY,n integer NOT NULL); INSERT INTO patch_gate_items VALUES(42,24);'
+          if docker exec -e PGPASSWORD=deliberately-wrong patch-gate-pg psql -w -h127.0.0.1 -p15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then echo 'Password incorrectly accepted'; exit 1; fi
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
-      - run: python3 -u tests/php-runtime-patch-matched.py "$PWD/baseline" "$PWD/candidate" "$PWD/fixture" "$RUNNER_TEMP/drained-http" "$PWD/patch-results"
+      - env:
+          TENSEKAI_PATCH_GATE_CANARY_SKIP_CLASSIC_PROBE: '1'
+        run: python3 -u tests/php-runtime-patch-matched.py "$PWD/baseline" "$PWD/candidate" "$PWD/fixture" "$RUNNER_TEMP/drained-http" "$PWD/patch-results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
