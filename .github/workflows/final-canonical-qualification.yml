@@ -11,6 +11,9 @@ on:
       - 'benchmarks/training-suite.py'
       - 'experiments/isekai-tsrm/patch.py'
       - 'experiments/isekai-memory/patch.py'
+      - 'experiments/isekai-memory/**/*.c'
+      - 'experiments/isekai-memory/**/*.inc'
+      - 'experiments/isekai-tsrm/**/*.c'
   workflow_dispatch:
 concurrency:
   group: final-canonical-qualification
