@@ -18,8 +18,8 @@ on:
       - 'experiments/isekai-tsrm/**/*.c'
   workflow_dispatch:
 concurrency:
-  group: final-canonical-qualification
-  cancel-in-progress: true
+  group: final-canonical-qualification-${{ github.sha }}
+  cancel-in-progress: false
 permissions:
   contents: read
   actions: read
@@ -140,6 +140,7 @@ jobs:
       - name: Verify public CLI, installer and Debian package after preserving build evidence
         run: |
           set -euo pipefail
+          python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-kami dist/tensekai-linux-x86_64/php-cli
           sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
           bash tests/public_php_cli.sh
           bash tests/cli_conflict_preflight.sh
