@@ -1,7 +1,7 @@
-name: Process pool B red-only fixture retry
+name: Process pool B matched admission retry
 on:
   push:
-    branches: [ci/process-pool-b-red-only-20261226]
+    branches: [ci/process-pool-b-matched-admission-20261226]
   workflow_dispatch:
 permissions:
   contents: read

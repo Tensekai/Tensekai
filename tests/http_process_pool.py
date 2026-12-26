@@ -25,11 +25,15 @@ try:
         ini=base/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\nrealpath_cache_size=4M\n')
         ini.chmod(0o644)
         topologies=[(1,4),(2,2),(4,1),(2,4),(4,4)]
+        # Same aggregate admission budget at every topology. C256 must not
+        # run exactly at the admission boundary; keep bounded headroom for
+        # retiring responses, and still require zero failed requests.
+        admission_total=512
         for rep in range(3):
             for count,threads in (topologies if rep%2==0 else topologies[::-1]):
                 with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
                 worker=base/'worker.toml'
-                worker.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={threads}\nmax_inflight=256\nhosts=["127.0.0.1"]\n[application]\nroot="{app}"\n[php]\nini="{ini}"\nentrypoints=["/index.php","/other.php"]\n')
+                worker.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={threads}\nmax_inflight={admission_total//count}\nhosts=["127.0.0.1"]\n[application]\nroot="{app}"\n[php]\nini="{ini}"\nentrypoints=["/index.php","/other.php"]\n')
                 os.chown(worker,0,gid);worker.chmod(0o640)
                 config=base/'master.toml'
                 config.write_text(f'listen="127.0.0.1:{port}"\nisolate_users=true\nrestart_workers=true\ncgroup_parent="{parent}"\n[[sites]]\nhosts=["127.0.0.1"]\nruntime="{base}/phrunner"\nconfig="{worker}"\nuid={uid}\ngid={gid}\nhttp_processes={count}\n[sites.limits]\ncpu_millis=2000\nmemory_mib=4096\npids_max=256\n')
@@ -59,8 +63,8 @@ try:
                             raw=subprocess.check_output([str(client),f'http://127.0.0.1:{port}/','GET','{"ok":true}',str(c),'5'],text=True,timeout=45)
                             m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
                             assert m,raw
-                            n,checked,bad,d,_,p95,p99=map(int,m.groups());assert n==checked and bad==0,raw
-                            row=dict(repeat=rep,processes=count,threads=threads,c=c,rps=n*1e6/d,p95_ms=p95/1000,p99_ms=p99/1000,errors=bad)
+                            n,checked,bad,d,_,p95,p99=map(int,m.groups());assert n==checked and bad==0,(count,threads,c,raw)
+                            row=dict(repeat=rep,processes=count,threads=threads,admission_total=admission_total,c=c,rps=n*1e6/d,p95_ms=p95/1000,p99_ms=p99/1000,errors=bad)
                             row.update(delta(before,snapshot(proc.pid),n));rows.append(row)
                             (out/'samples.json').write_text(json.dumps(rows,indent=2))
                         if count>1 and rep==0:
