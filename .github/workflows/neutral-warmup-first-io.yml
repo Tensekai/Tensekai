@@ -1,0 +1,369 @@
+name: Neutral framework warmup and first native I/O qualification
+on:
+  push:
+    branches: [integration/fast-production-neutral-warmup]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          bash scripts/probe-product-pgo.sh
+          bash scripts/build-master.sh
+          runtime=benchmark-results/probe-product-pgo/runtime
+          cp target/master/release/phrunner-master "$runtime/"
+          (cd "$runtime"; sha256sum phrunner-master >> SHA256SUMS)
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --lib mysql_wire::direct::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner owner_wait::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner libpq_pool::capacity_tests::armed_capacity_notification_is_level_triggered_and_fifo_reservation_cancel_exact
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner probe_wake::tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner pressure_tests
+          PHP_CONFIG="$PWD/.build/probe-product-pgo/php/bin/php-config" cargo test --release --features probe-owner-integration --bin phrunner streaming::tests
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: |
+            benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  sql:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        mode: [isekai]
+        latency_us: [0, 5000]
+        include:
+          - {framework: laravel, driver: none, mode: classic, latency_us: 0}
+          - {framework: laravel, driver: none, mode: isekai, latency_us: 0}
+          - {framework: symfony, driver: none, mode: classic, latency_us: 0}
+          - {framework: symfony, driver: none, mode: isekai, latency_us: 0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && '9c287cadf4cd03e759a2d9e2ee5df34e034cdeda' || 'fe9e8df3c8590153a316a045b3807e74c851147d' }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && 'ba69c6d9043af256ff86e6f612c87f12ba7ed7eb' || 'eafac8ab2aefa5d42023d1c20353cb52b2b2e603' }}
+          path: _old_adapter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && 'f88a1013337f3d559667e0c14e97b2946adb9526' || 'df97e12124cfcc455ff22d9c7ab5a532b8c63680' }}
+          path: _warm_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51882259152
+          github-token: ${{ github.token }}
+          path: a-runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Build the drained HTTP load client
+        run: go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+      - name: Verify exact runtime
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd baseline; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          (cd a-runtime; sha256sum -c SHA256SUMS)
+          test "$(cat a-runtime/core-sha.txt)" = "45750cfdd727b65265fb73b0589a847f2bca3bb1"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php a-runtime/phrunner a-runtime/php
+          baseline/php -n -r 'if (!PHP_ZTS || PHP_VERSION !== "8.5.13") exit(1);' 
+          runtime/php -n -r 'if (!PHP_ZTS) exit(1);'
+          python3 -m py_compile benchmarks/probe-framework-sql.py
+          bash -n scripts/probe-framework-sql-fixture.sh
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp baseline/core-sha.txt results/baseline-sha.txt
+          cp baseline/SHA256SUMS results/baseline-SHA256SUMS
+          cp a-runtime/core-sha.txt results/a-sha.txt
+          cp a-runtime/SHA256SUMS results/a-SHA256SUMS
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2
+      - name: Seed durable SQL server and identical real framework fixture
+        env:
+          SQL_PG_MAX_CONNECTIONS: "300"
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/probe-framework-sql-fixture.sh "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$PWD/results"
+      - name: Inject measured DB response-path delay only
+        if: matrix.driver != 'none'
+        run: bash scripts/probe-db-delay.sh apply "${{ matrix.driver }}" "${{ matrix.latency_us }}" | tee results/netem-before.txt
+      - name: Matched frozen A, separate warmup and metadata commits, first I/O and 957c3e1
+        env:
+          SQL_DELAY_US: ${{ matrix.latency_us }}
+          SQL_DEDICATED_CPUS: "1"
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_POOL_LIMIT: "64"
+          SQL_NEUTRAL_WARMUP_MATRIX: "1"
+          SQL_A_RUNTIME: ${{ github.workspace }}/a-runtime
+          SQL_ADAPTER_OLD: ${{ github.workspace }}/_old_adapter
+          SQL_ADAPTER_WARM: ${{ github.workspace }}/_warm_adapter
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+          SQL_CLASSIC_SWEEP: ${{ matrix.mode == 'classic' && '1' || '0' }}
+        run: |
+          export SQL_HISTORIC_RUNTIME="$PWD/baseline"
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/probe-framework-sql.py "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - name: Restore loopback and record delayed packet counts
+        if: always()
+        run: |
+          mkdir -p results
+          if [[ "${{ matrix.latency_us }}" != 0 ]]; then bash scripts/probe-db-delay.sh cleanup | tee results/netem-after.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-${{ matrix.mode }}-${{ matrix.framework }}-${{ matrix.driver }}-${{ matrix.latency_us }}
+          path: results
+      - name: Cleanup disposable containers
+        if: always()
+        run: docker rm -f saker-fixture-db tensekai-sql-reference || true
+
+  gate:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [classic, isolation, mysql, postgres, dual, deploy]
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: root-ci-password
+          MYSQL_DATABASE: isekai
+          MYSQL_USER: isekai
+          MYSQL_PASSWORD: isekai-ci-password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: isekai
+          POSTGRES_USER: isekai
+          POSTGRES_PASSWORD: isekai-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U isekai" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact artifact
+        run: |
+          set -euo pipefail
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd runtime; sha256sum -c SHA256SUMS)
+          chmod +x runtime/phrunner runtime/php runtime/phrunner-master
+          install -m 0755 scripts/sakerserver runtime/tensekai
+          ldd runtime/phrunner | tee libraries.log
+          ! grep -q 'not found' libraries.log
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+      - name: Exercise actual core
+        env:
+          GATE: ${{ matrix.gate }}
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          PHP_INI_SCAN_DIR: ''
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          bin="$PWD/runtime/phrunner"
+          isekai_env=(TENSEKAI_TEST_CORE_DEFAULT=1)
+          case "$GATE" in
+            classic)
+              timeout 120s python3 tests/classic_pgo_gate.py "$bin" holdout results/classic.log
+              timeout 180s python3 tests/classic_native_response.py "$bin" results/response.log
+              timeout 180s python3 tests/classic_deploy_cache.py "$bin" results/cache
+              timeout 120s python3 tests/core_adapter_registration.py "$bin"
+              ;;
+            deploy)
+              sudo timeout 720s python3 -u tests/k128_hot_deploy.py "$bin" "$PWD/runtime/phrunner-master" | tee results/deploy.log
+              grep -q TENSEKAI_K128_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_SOURCE_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_NESTED_RESET_OK results/deploy.log
+              ;;
+            isolation)
+              timeout 120s python3 experiments/isekai-tsrm/main-client.py "$bin" | tee results/main.log
+              grep -q SAKER_FIXED32_MAIN_GATE_OK results/main.log
+              for owners in 1 4; do
+                env "${isekai_env[@]}" timeout 120s python3 experiments/isekai-tsrm/accelerator-client.py "$bin" "$owners" tracing | tee "results/accelerator-$owners.log"
+                grep -q "ISEKAI_ACCELERATOR_GATE_OK owners=$owners jit=tracing" "results/accelerator-$owners.log"
+              done
+              ;;
+            mysql)
+              SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
+              grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/mysql.log
+              grep -q "ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled=1 fast_first=True" results/mysql.log
+              ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
+              grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
+              ;;
+            postgres|dual)
+              kind=pg
+              [[ "$GATE" != dual ]] || kind=dual
+              for owners in 1 4; do
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
+                grep -q "ISEKAI_SYNC_${kind^^}_GATE_OK owners=$owners jit=tracing" "results/$kind-$owners.log"
+              done
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: consolidated-${{ matrix.gate }}
+          path: results
+
+  framework:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: stream-root-ci-only
+          MYSQL_DATABASE: stream
+          MYSQL_USER: stream
+          MYSQL_PASSWORD: stream-ci-only
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: stream
+          POSTGRES_PASSWORD: stream-ci-only
+          POSTGRES_DB: stream
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U stream" --health-interval=10s --health-timeout=5s --health-retries=10
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql, postgres]
+        include:
+          - framework: laravel
+            package: laravel/framework
+            version: 13.46.0
+            adapter: 9c287cadf4cd03e759a2d9e2ee5df34e034cdeda
+          - framework: symfony
+            package: symfony/framework-bundle
+            version: 8.2.1
+            adapter: fe9e8df3c8590153a316a045b3807e74c851147d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: official-adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Install runtime dependencies and official Composer package
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+          ADAPTER_SHA: ${{ matrix.adapter }}
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          test "$(git -C official-adapter rev-parse HEAD)" = "$ADAPTER_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          mkdir -p vendor-install results
+          python3 - <<'PY'
+          import json,os,pathlib
+          name='tensekai/adapter-'+os.environ['FRAMEWORK']
+          require={os.environ['PACKAGE']:os.environ['VERSION'],name:'dev-main'}
+          if os.environ['FRAMEWORK']=='symfony':
+              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'^8.2','doctrine/dbal':'^4.3'})
+          data={'name':'tensekai/stream-gate','require':require,'config':{'platform':{'php':'8.5.13'},'allow-plugins':{'symfony/runtime':True}},
+                'repositories':[{'type':'path','url':str(pathlib.Path('official-adapter').resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]}
+          pathlib.Path('vendor-install/composer.json').write_text(json.dumps(data))
+          PY
+          runtime/php -n "$(command -v composer)" --working-dir=vendor-install install --no-dev --no-interaction --prefer-dist
+          cp vendor-install/composer.lock results/
+          printf '%s\n' "$ADAPTER_SHA" > results/adapter-sha.txt
+      - name: Native session, shutdown, uploads, streaming, TLS and K128
+        env:
+          BUFFERED_STREAM_DB_DRIVER: ${{ matrix.driver }}
+          BUFFERED_STREAM_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        run: |
+          python3 -u tests/buffered_stream.py runtime/phrunner "${{ matrix.framework }}" "$PWD/vendor-install/vendor" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buffered-stream-${{ matrix.framework }}-${{ matrix.driver }}
+          path: |
+            results/*.log
+            results/*.txt
+            results/composer.lock
+            results/fixture/*.json
+

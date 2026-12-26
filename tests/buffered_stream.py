@@ -29,6 +29,7 @@ if framework=='laravel':
     anchor="        // Dedicated correctness probes;"
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
+        Route::get('/_tensekai_neutral',static function(){snapshotStreamEvent('neutral-app','handle');throw new \RuntimeException('Application route invoked by neutral warmup');});
         Route::match(['GET','POST'],'/metadata',static fn()=>snapshotStreamMetadata(request()));
         Route::get('/lifecycle/{id}',static function(string $id) {
             app()->terminating(static fn()=>snapshotStreamEvent($id,'terminate'));
@@ -55,7 +56,7 @@ else:
     source=path.read_text()
     anchor="        $routes->add('probe'"
     assert source.count(anchor)==1
-    source=source.replace(anchor,"        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('upload','/upload/{id}')->controller('snapshotStreamUpload')->methods(['POST']);\n        $routes->add('lifecycle','/lifecycle/{id}')->controller('snapshotLifecycleResponse')->methods(['GET']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
+    source=source.replace(anchor,"        $routes->add('neutral-app','/_tensekai_neutral')->controller('snapshotNeutralAppTrap');\n        $routes->add('metadata','/metadata')->controller('snapshotStreamMetadata')->methods(['GET','POST']);\n        $routes->add('upload','/upload/{id}')->controller('snapshotStreamUpload')->methods(['POST']);\n        $routes->add('lifecycle','/lifecycle/{id}')->controller('snapshotLifecycleResponse')->methods(['GET']);\n        $routes->add('stream','/stream/{id}')->controller('snapshotStreamResponse')->methods(['GET']);\n"+anchor)
     anchor='    public function getProjectDir()'
     assert source.count(anchor)==1
     source=source.replace(anchor,r"""
@@ -78,6 +79,8 @@ bootstrap.write_text(source)
 # Only explicitly declared dynamic streaming endpoints may start transport.
 streaming_routes=[{'method':'GET','path':path,'type':'stream'} for path in
     ('/stream/slow','/stream/file','/stream/range','/stream/disconnect','/lifecycle/session-stream','/lifecycle/session-stream-ok')]
+streaming_routes.extend([{'method':'POST','path':'/upload/upload-disconnect','type':'stream'},
+                         {'method':'HEAD','path':'/stream/head','type':'file'}])
 (app/'Madosho').write_text('isekai=true\n[streaming]\nroutes=['+','.join(
     '{method='+json.dumps(r['method'])+',path='+json.dumps(r['path'])+',type='+json.dumps(r['type'])+'}' for r in streaming_routes)+']\n')
 
@@ -98,7 +101,13 @@ env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',SAKER_FIXTURE_DB='0',
            BUFFERED_STREAM_EVENTS=str(events),BUFFERED_STREAM_FILE=str(file),PHRUNNER_DB_POOL_MAX_TOTAL='4')
 driver=os.environ.get('BUFFERED_STREAM_DB_DRIVER','postgres')
 if driver=='mysql':
-    rsa=subprocess.check_output(['docker','exec',os.environ['BUFFERED_STREAM_MYSQL_SERVICE'],'cat','/var/lib/mysql/public_key.pem'],text=True).strip()
+    # Copy the public key as a file rather than carrying docker exec's raw
+    # output in a process environment. Canonicalize and validate the actual
+    # server key before supplying it to the native authentication driver.
+    keyfile=out/'mysql-public-key.pem'
+    subprocess.run(['docker','cp',os.environ['BUFFERED_STREAM_MYSQL_SERVICE']+':/var/lib/mysql/public_key.pem',str(keyfile)],check=True)
+    rsa=subprocess.check_output(['openssl','pkey','-pubin','-in',str(keyfile),'-pubout'],text=True).strip()
+    assert rsa.startswith('-----BEGIN PUBLIC KEY-----') and rsa.endswith('-----END PUBLIC KEY-----') and '\0' not in rsa, 'invalid MySQL public key fixture'
     env.update(BUFFERED_STREAM_DB_DRIVER='mysql',PHRUNNER_MYSQL_POOL_COUNT='1',PHRUNNER_MYSQL_POOL_1_NAME='stream',
                PHRUNNER_MYSQL_POOL_1_MAX='4',PHRUNNER_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY=rsa,
                PHRUNNER_MYSQL_POOL_1_UPSTREAM='127.0.0.1:3306',PHRUNNER_MYSQL_POOL_1_USER='stream',
@@ -371,6 +380,42 @@ with log.open('w') as stream:
             finally:conn.close()
         wait(invalidated)
         assert tls_request('/stream/state')=={'previous':None}
+        # A fresh generation registers and prewarms the package before
+        # readiness, while the invalidated world and other site stay isolated.
+        replacement_app=out/'replacement-app';shutil.copytree(app,replacement_app)
+        if framework=='symfony':
+            cache=replacement_app/'storage/framework/cache'
+            shutil.rmtree(cache,ignore_errors=True);cache.mkdir(parents=True)
+        replacement_events=out/'replacement-events.log';replacement_events.write_text('')
+        replacement_env=dict(env,BUFFERED_STREAM_EVENTS=str(replacement_events))
+        if framework=='laravel':
+            subprocess.run([str(binary.parent/'php'),'-c',str(ini),'-r',preboot],cwd=replacement_app,
+                           env=dict(replacement_env,TENSEI_APP=str(replacement_app)),check=True)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));replacement_port=sock.getsockname()[1]
+        replacement_config=out/'replacement.toml'
+        replacement_config.write_text(config.read_text().replace(f'127.0.0.1:{port}',f'127.0.0.1:{replacement_port}').replace(json.dumps(str(app)),json.dumps(str(replacement_app))))
+        replacement_log=out/'replacement-server.log'
+        with replacement_log.open('w') as replacement_output:
+            replacement=subprocess.Popen([str(binary),'--config',str(replacement_config)],cwd=replacement_app,
+                                         env=replacement_env,stdout=replacement_output,stderr=subprocess.STDOUT)
+            try:
+                def replacement_ready():
+                    assert replacement.poll() is None,replacement_log.read_text()[-8000:]
+                    return 'PHrunner listening on' in replacement_log.read_text()
+                wait(replacement_ready,240)
+                assert 'TENSEKAI_PRODUCTION_BUFFERED_READY owner=0 worlds=32' in replacement_log.read_text()
+                replacement_conn=http.client.HTTPConnection('127.0.0.1',replacement_port,timeout=15)
+                try:
+                    replacement_conn.request('GET','/stream/state')
+                    response=replacement_conn.getresponse()
+                    assert response.status==200 and json.loads(response.read())=={'previous':None}
+                finally:replacement_conn.close()
+                assert not replacement_events.read_text(),'neutral generation invoked application route'
+                assert tls_request('/stream/state')=={'previous':None}
+            finally:
+                if replacement.poll() is None:replacement.send_signal(signal.SIGINT)
+                assert replacement.wait(timeout=30)==0,replacement_log.read_text()[-8000:]
         print('BUFFERED_STREAM_GATE_OK',framework,flush=True)
     finally:
         second_rc=0
@@ -385,6 +430,7 @@ with log.open('w') as stream:
         assert second_rc==0,(out/'site-b-server.log').read_text()[-8000:]
 assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in log.read_text()
 assert 'TENSEKAI_STREAM_FULL_RESTORE' in log.read_text()
-assert 'TENSEKAI_PROBE_DEMAND' in log.read_text()
+assert 'neutral-app handle' not in events.read_text()
+assert 'TENSEKAI_PROBE_DEMAND owner=0 direct=0 direct_wait=0' in log.read_text()
 assert 'rearmed=1' in log.read_text()
 assert 'TENSEKAI_PRODUCTION_BUFFERED_READY owner=0 worlds=32' in log.read_text()

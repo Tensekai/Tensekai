@@ -5,6 +5,10 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
+function snapshotNeutralAppTrap(): never {
+    snapshotStreamEvent('neutral-app','handle');
+    throw new RuntimeException('Application route invoked by neutral warmup');
+}
 function snapshotStreamEvent(string $id,string $event):void {
     file_put_contents(getenv('BUFFERED_STREAM_EVENTS'),"$id $event\n",FILE_APPEND|LOCK_EX);
 }

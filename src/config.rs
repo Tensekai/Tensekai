@@ -100,6 +100,14 @@ pub struct Config {
     pub proxy:Option<crate::reverse_proxy::Policy>,
     pub private_delivery:Option<std::sync::Arc<crate::private_delivery::Policy>>,
 }
+// A Master-authorized immutable native generation has an explicit registration
+// contract independent of Composer. This preserves the existing protected K128
+// path; the real handoff, mode, prewarm and registration checks still apply.
+pub(crate) fn protected_native_requested(persistent:bool,isekai:Option<IsekaiConfig>)->bool{
+    persistent&&isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)
+        &&std::env::var("PHRUNNER_REQUIRE_K128_DEPLOY").as_deref()==Ok("1")
+        &&std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")
+}
 fn finish(base:&Path, mut raw:FileConfig, public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
     let hosts=raw.server.hosts.iter().map(|name|name.to_ascii_lowercase()).collect::<Vec<_>>();
     if hosts.len()>128 || hosts.iter().any(|name|name.is_empty() || name.len()>253 || !name.split('.').all(|part|!part.is_empty() && part.len()<=63 && !part.starts_with('-') && !part.ends_with('-') && part.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-'))){return Err("server.hosts must contain valid DNS names or IPv4 literals".into())}
@@ -115,7 +123,8 @@ fn finish(base:&Path, mut raw:FileConfig, public_tls:bool,public_http:bool,pendi
     let runtime_root=std::fs::canonicalize(base.join(&raw.application.root))?;
     if std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none(){
         let (mode,_)=crate::admission_watch::runtime_routes(&runtime_root,Path::new("Madosho"))?;
-        if mode==Some(false)||(mode==Some(true)&&!crate::snapshot_admission::supported(&runtime_root)){
+        let protected_native=protected_native_requested(raw.php.persistent,raw.php.isekai);
+        if mode==Some(false)||(mode==Some(true)&&!protected_native&&!crate::snapshot_admission::supported(&runtime_root)){
             raw.php.persistent=false;raw.php.isekai=None;
         }else if mode==Some(true){raw.php.persistent=true;}
     }

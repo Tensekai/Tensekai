@@ -257,6 +257,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let optimized=mode=="reactor";
     let streaming_enabled=production||std::env::var_os("TENSEKAI_CI_BUFFERED_STREAM").is_some();
+    // An arbitrary route can issue SQL on its first request, even if earlier
+    // calls did not. Native pool deployments enter a preborn Fiber before
+    // PHP; a deployment without native DB profiles retains the direct path.
+    let native_db=production&&(std::env::var_os("PHRUNNER_MYSQL_POOL_COUNT").is_some()
+        ||std::env::var_os("PHRUNNER_PG_POOL_COUNT").is_some());
     let adaptive_grace=optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
     let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
     let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
@@ -340,7 +345,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
             let idle_owner=id==0&&live_mask==0;
-            let direct=(!streaming_enabled||(production&&!job.allow_streaming))&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
+            let direct=(!streaming_enabled||(production&&!native_db&&!job.allow_streaming))&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}

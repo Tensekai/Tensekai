@@ -30,9 +30,11 @@ optimization_sweep=os.environ.get('SQL_OPTIMIZATION_SWEEP')=='1'
 candidate_sweep=os.environ.get('SQL_CANDIDATE_SWEEP')=='1'
 profile_only=os.environ.get('SQL_PROFILE_ONLY')=='1'
 release_sweep=os.environ.get('SQL_RELEASE_MATRIX')=='1'
+neutral_sweep=os.environ.get('SQL_NEUTRAL_WARMUP_MATRIX')=='1'
+a_runtime=pathlib.Path(os.environ['SQL_A_RUNTIME']).resolve() if neutral_sweep else None
 compare_owners=os.environ.get('SQL_COMPARE_OWNERS')=='1'
 historic_runtime=pathlib.Path(os.environ['SQL_HISTORIC_RUNTIME']).resolve() if 'SQL_HISTORIC_RUNTIME' in os.environ else None
-repetitions=3
+repetitions=2 if neutral_sweep else 3
 baseline_runtime=pathlib.Path(os.environ['SQL_BASELINE_RUNTIME']).resolve() if release_sweep else None
 pgo_training=os.environ.get('SQL_PGO_STAGE')=='training'
 assert not pgo_training or not (candidate_sweep or profile_only or release_sweep)
@@ -66,6 +68,7 @@ workloads={'/probe?bench=1':'no_sql','/db/get-pdo':'pdo_checkout_no_application_
            '/db/user':'framework_user','/db/user-raw':'pdo_user','/db/search':'framework_search',
            '/db/search-raw':'pdo_search','/db/crud':'transactional_crud'}
 if no_db:cases=cases[:1]
+elif neutral_sweep:cases=[case for case in cases if case[1] in ('/probe?bench=1','/db/connect','/db/user','/db/crud')]
 wide_sweep=os.environ.get('SQL_WIDE_SWEEP')=='1'
 concurrencies=(1,64,128) if reactor_sweep else (1,64,128,256) if worker_sweep else ((1,64,128) if wide_sweep else (1,64))
 if candidate_sweep or profile_only or pgo_training:concurrencies=(64,)
@@ -191,6 +194,18 @@ def launch(arm,folder,profile=False,syscalls=False):
     classic=arm.startswith('tensekai-classic') or (promoted and classic_sweep)
     pooled=not no_db and (product or promoted or arm=='tensekai-classic-pool')
     selected_runtime=baseline_runtime if arm=='tensekai-release-baseline' else runtime
+    if neutral_sweep and arm in ('tensekai-release-a-cold','tensekai-release-a-warm-meta'):selected_runtime=a_runtime
+    if neutral_sweep:
+        # The candidate package was installed by Composer. For causal diagnostics
+        # copy only src/ from exact official package commits with identical manifests.
+        adapter_key=('SQL_ADAPTER_OLD' if arm in ('tensekai-release-a-cold','tensekai-release-cold','tensekai-release-baseline') or arm.endswith('-archive')
+                     else 'SQL_ADAPTER_WARM' if arm=='tensekai-release-warm-only' else 'SQL_ADAPTER_SOURCE')
+        adapter=pathlib.Path(os.environ[adapter_key]).resolve()
+        installed=app/'vendor/tensekai'/('adapter-'+framework)
+        assert json.loads((adapter/'composer.json').read_text())==json.loads((installed/'composer.json').read_text())
+        shutil.rmtree(installed/'src')
+        shutil.copytree(adapter/'src',installed/'src')
+        (folder/'adapter-sha.txt').write_text(sp.check_output(['git','-C',str(adapter),'rev-parse','HEAD'],text=True))
     config_arm, modifiers=arm_config(arm)
     if 'archive' in modifiers:selected_runtime=historic_runtime
     variant=next((v for v in ('combined','buffers','stack','reset','acquire','adaptive','unused','demand','preborn','lazy','reactor','pressure','grace25','grace75','demand1000','pressure1000','pressuregrace25') if config_arm.endswith('-'+v)),None)
@@ -402,7 +417,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             assert tracer.wait(timeout=12) in (0,124) and (folder/'syscalls.txt').stat().st_size>0,arm
         if promoted and not classic and started:
             output=log.read_text()
-            if arm=='tensekai-release-candidate':
+            if arm=='tensekai-release-candidate' or neutral_sweep:
                 # The tested production binary must select the Composer
                 # registered buffered owner without an experimental selector.
                 assert 'TENSEKAI_CORE_DEFAULT_ACTIVE source=buffered-adapter' in output,(arm,output[-6500:])
@@ -413,6 +428,12 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 assert sum(int(waits) for _,_,_,_,_,waits,_ in drains)==0 if no_db else (latency_us==0 or sum(int(waits) for _,_,_,_,_,waits,_ in drains)>0),(arm,drains)
                 verification=re.findall(r'TENSEI_RESTORE_VERIFY owner=(\d+) interval=(\d+) step=(\d+) full_mode=(\d+) requests=(\d+) complete=(\d+) rearms=(\d+)',output)
                 assert len(verification)==workers and all(int(i)==1024 and int(s)==1 and int(f)==0 and 0<int(k)<=int(n) for _,i,s,f,n,k,_ in verification),(arm,verification)
+                if neutral_sweep and no_db and selected_runtime==runtime:
+                    direct=re.findall(r'TENSEKAI_PROBE_DEMAND owner=\d+ direct=(\d+) direct_wait=(\d+)',output)
+                    assert len(direct)==workers and sum(int(d) for d,_ in direct)>0 and all(int(w)==0 for _,w in direct),(arm,direct)
+                if neutral_sweep and not no_db and selected_runtime==runtime:
+                    demand=re.findall(r'TENSEKAI_PROBE_DEMAND owner=\d+ direct=(\d+) direct_wait=(\d+)',output)
+                    assert len(demand)==workers and all(int(d)==int(w)==0 for d,w in demand),(arm,demand)
                 worlds=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)
                 assert len(worlds)==workers*32 and all(int(k)==int(n)//128 for _,_,n,k in worlds),(arm,worlds)
                 if not no_db:
@@ -585,6 +606,15 @@ if release_sweep:
         verified_control=historic_control.replace('-historic','')
         arms=[historic_control,'tensekai-release-candidate',verified_control,'franken-worker']
 
+if neutral_sweep:
+    if classic_sweep:
+        arms=['tensekai-release-baseline','tensekai-release-candidate']
+    elif no_db:
+        arms=['tensekai-worker-serial4-historic-archive','tensekai-release-a-cold','tensekai-release-cold',
+              'tensekai-release-warm-only','tensekai-release-candidate']
+    else:
+        arms=['tensekai-worker-local4x32-historic-reactor-archive','tensekai-release-a-warm-meta','tensekai-release-candidate']
+
 if candidate_sweep and not classic_sweep:
     control='tensekai-worker-local4x32-historic-demand'
     arms=[control+'-control',control,control+'-zendfiber',control+'-ownedbody',control+'-nextcombined','franken-worker']
@@ -618,9 +648,9 @@ for rep in range(0 if profile_only else 1 if pgo_training else repetitions):
                 (folder/'jit.json').write_text(json.dumps(jit))
                 for method,path,expected in cases:
                     for c in concurrencies if rep%2==0 else reversed(concurrencies):
-                        measure(method,path,expected,c,1 if pgo_training else 2)
+                        measure(method,path,expected,c,1 if pgo_training or neutral_sweep else 2)
                         dbbefore=dbstats();before=read_cpu()
-                        row=measure(method,path,expected,c,2 if pgo_training else 5)
+                        row=measure(method,path,expected,c,2 if pgo_training else 4 if neutral_sweep else 5)
                         after=read_cpu();dbafter=dbstats()
                         for key in ('rss_kib','pss_kib','cgroup_memory_kib'):
                             if key in after:row[key]=after[key]
@@ -690,16 +720,17 @@ if release_sweep:
     if no_db:report['pool_limit_per_arm']={}
     report['http_admission_budget_per_arm'].update({arm:512 if classic_sweep else arm_workers(arm)*32 for arm in arms[:2]})
     report['profile']={'php':'8.5.13-zts','opcache_jit':'tracing','realpath_cache_bytes':4194304,'k128':not classic_sweep,'fixed32':not classic_sweep}
-    report['runtime_shas']={arm:(baseline_runtime if arm=='tensekai-release-baseline' or arm.endswith('-archive') else runtime).joinpath('core-sha.txt').read_text().strip() for arm in arms if arm.startswith('tensekai-')}
-    report['limitations']=['Archived historic and candidate use sampled K128 verification, with mandatory per-request restore. Declared dynamic streaming is qualified separately and receives full verification. The additional full-verified checkpoint arm is diagnostic.']
+    report['runtime_shas']={arm:(baseline_runtime if arm=='tensekai-release-baseline' or arm.endswith('-archive') else a_runtime if neutral_sweep and arm.startswith('tensekai-release-a-') else runtime).joinpath('core-sha.txt').read_text().strip() for arm in arms if arm.startswith('tensekai-')}
+    report['limitations']=['Matched neutral warmup and metadata package commits are isolated on the fixed production binary; SQL compares the same warmed adapter on A and fixed core. Native DB deployments use preborn Fibers before any PHP dispatch. The archived NoSQL reference is the serial original owner on the same runner.'] if neutral_sweep else ['Archived historic and candidate use sampled K128 verification, with mandatory per-request restore. Declared dynamic streaming is qualified separately and receives full verification. The additional full-verified checkpoint arm is diagnostic.']
     pairs={(r['arm'],r['route'],r['c'],r['repeat']):r for r in rows}
     report['paired_candidate_over_baseline']={}
     for _,route,_ in cases:
         for c in concurrencies:
-            for control in (a for a in arms if a=='tensekai-release-baseline' or a.endswith('-archive')):
+            for control in (a for a in arms if a!='tensekai-release-candidate' and (a.startswith('tensekai-release-') or a.endswith('-archive'))):
                 if not all((arm,route,c,i) in pairs for arm in (control,'tensekai-release-candidate') for i in range(repetitions)):continue
                 metrics={}
                 for key in ('rps','p95_ms','p99_ms','cpu_us_per_response','rss_kib','pss_kib'):
+                    if any(pairs[control,route,c,i][key]<=0 for i in range(repetitions)):continue
                     ratios=[pairs['tensekai-release-candidate',route,c,i][key]/pairs[control,route,c,i][key] for i in range(repetitions)]
                     metrics[key]=dict(median=statistics.median(ratios),min=min(ratios),max=max(ratios))
                 report['paired_candidate_over_baseline'].setdefault(control,{}).setdefault(route,{})[str(c)]=metrics
@@ -707,3 +738,16 @@ if pgo_training:report['pgo_stage']='training'
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
+if neutral_sweep:
+    control=arms[0]
+    ratios=report['paired_candidate_over_baseline'].get(control,{})
+    regressions=[]
+    for _,route,_ in cases:
+        for c in concurrencies:
+            metrics=ratios.get(route,{}).get(str(c),{})
+            rps=metrics.get('rps',{}).get('median',0)
+            p99=metrics.get('p99_ms',{}).get('median',float('inf'))
+            if rps<0.95 or p99>1.15:regressions.append(dict(route=route,c=c,rps_ratio=rps,p99_ratio=p99 if p99!=float('inf') else None))
+    result=dict(reference=control,rps_min_ratio=0.95,p99_max_ratio=1.15,regressions=regressions)
+    (out/'parity.json').write_text(json.dumps(result,indent=2))
+    if regressions:raise SystemExit('Checkpoint parity not demonstrated; inspect matched artifacts')

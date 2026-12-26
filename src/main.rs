@@ -1183,7 +1183,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let (madosho_mode,streaming_routes)=admission_watch::runtime_routes(&root,Path::new("Madosho"))?;
     if std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none(){
-        if madosho_mode==Some(false)||(madosho_mode==Some(true)&&!snapshot_admission::supported(&root)){inline_persistent=false;}
+        let protected_native=handoff_sock.is_some()&&config::protected_native_requested(inline_persistent,isekai);
+        if madosho_mode==Some(false)||(madosho_mode==Some(true)&&!protected_native&&!snapshot_admission::supported(&root)){inline_persistent=false;}
         else if madosho_mode==Some(true)&&snapshot_admission::supported(&root){inline_persistent=true;}
     }
     let persistent=if inline_persistent || legacy_path.is_some() {
