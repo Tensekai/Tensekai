@@ -9,7 +9,7 @@ The automated HTTPS/TLS/ACME macroarea passed full CI and the closing benchmark 
 Worker [server.tls] certificate and private_key point to protected PEM files outside app root. Standalone listens only loopback; public master controls exact SNI/Host routing and each satellite terminates TLS. In dual mode choose https-only or both; redirect_https on TLS-only site handles bodyless HTTP GET/HEAD. No automatic redirect on both. See [configuration](configuration.md). For administrator rotation:
 
 ```sh
-sudo sakerserver tls rotate /etc/sakerphp/master.toml shop.example.com /root/certs/fullchain.pem /root/certs/key.pem /etc/ssl/certs/ca-certificates.crt site-cert-v2.toml
+sudo tensekai tls rotate /etc/sakerphp/master.toml shop.example.com /root/certs/fullchain.pem /root/certs/key.pem /etc/ssl/certs/ca-certificates.crt site-cert-v2.toml
 ```
 
 Absolute canonical protected root paths; source key private 0600, validate matching key, trust chain, hostname aliases and remaining validity. New immutable site-group-readable copy and revision, guarded publication and readiness; old certificate remains until successful generation change. Reconcile is idempotent on same leaf, requires later expiry for distinct leaf except initial pending mode. Rotate can intentionally replace with a shorter valid cert. Inspect accepted state; command success means publication requested.
@@ -21,9 +21,9 @@ Use dual public HTTP:80 / HTTPS:443, isolated runtime catalog, protected hot dep
 For first issuance without any certificate use site transport="both", initial_tls=true, acme_webroot, worker server.listen equal to HTTPS endpoint but omit server.tls. HTTP works, HTTPS rejects until validated certificate revision. Once active a certificate-free revision is rejected. See complete example in configuration.md. Do not use this mode for an application that cannot serve HTTP before TLS activation.
 
 ```sh
-sudo sakerserver tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --plan
-sudo sakerserver tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --dry-run
-sudo sakerserver tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com
+sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --plan
+sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --dry-run
+sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com
 ```
 
 Plan offline; dry-run contacts staging, never deploys; normal command requests production certificate for all aliases, agrees to CA terms. Native Rust instant-acme pinned 0.8.5, no Certbot required; system OpenSSL and CA bundle remain used for certificate validation. --certbot and --certbot-dry-run explicitly use separately installed Certbot. State is private mode 0700 per-lineage directory adjacent to deploy revisions; account files 0600 separated production/staging, bounded order, exclusive webroot lock, challenge cleanup, unique issued key/cert. Hard kill can leave token file requiring administrator cleanup. Never serve the private state directory. Failed issuance/activation does not overwrite accepted generation. Real CA issuance not yet verified in CI.
@@ -33,7 +33,7 @@ Plan offline; dry-run contacts staging, never deploys; normal command requests p
 acme_email on site enrolls ACME management; manual certs not enrolled by default. Administrator installs example sakerphp-acme-renew.service/.timer and enables timer after verifying paths:
 
 ```sh
-sudo sakerserver tls renew-all /etc/sakerphp/master.toml --plan
+sudo tensekai tls renew-all /etc/sakerphp/master.toml --plan
 sudo systemctl daemon-reload
 sudo systemctl enable --now sakerphp-acme-renew.timer
 sudo journalctl -u sakerphp-acme-renew.service
@@ -64,8 +64,8 @@ Automatic Certificate Failover: explicit manual-primary + native ACME standby; p
 When an automatic order is due, SakerPHP persists attempt state before the CA call, in root-only 0600 `renewal-attempt.json` inside the private lineage directory. The state is keyed by accepted leaf SHA-256 or `pending`. A crash or failure cannot reset the delay; successive attempts use 1, 2, 4, 8, 16, then 24 hours, with up to 15 minutes jitter capped at 24 hours. The hourly timer may observe the retry later. A different accepted leaf resets the sequence. Do not remove state to bypass CA limits. Explicit administrator issuance is separate. Issuance success records PublicationRequested, not verified deployment. Existing marker/readiness guards still apply. Corrupt or unsafe state fails closed. CA order-specific Retry-After is implemented in the following candidate; ARI refresh Retry-After remains separate. Automatic reuse is implemented by the following candidate; some failure cases still require manual reconciliation.
 
 ```sh
-sudo sakerserver tls renew-all /etc/sakerphp/master.toml --status
-sudo sakerserver tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --status
+sudo tensekai tls renew-all /etc/sakerphp/master.toml --status
+sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --status
 sudo journalctl -u sakerphp-acme-renew.service
 ```
 
@@ -77,7 +77,7 @@ Automatic native orders persist a private `issued-recovery.json` receipt after s
 
 ## CA-imposed retry deadlines (candidate)
 
-Native ACME observes error response `Retry-After` before the library converts it into an error. Accept decimal delay seconds or HTTP-date; keep the latest valid deadline if several are present. HTTP 429 or 503 with no valid header imposes one hour. Store the deadline (Unix seconds) in protected 0600 `production-ca-retry.json` or `staging-ca-retry.json` within the site's lineage directory. CA deadlines can exceed 24h; do not cap them to local exponential retry. Both the local retry and applicable CA hold must allow a new order. Native manual issue/dry-run and ARI also respect their environment's hold. Local already-issued material can still be reconciled; a CA hold alone does not increase local retry count. No new user-facing settings. `sakerserver tls renew-all MASTER_TOML --status` prints `SAKER_ACME_CA_RETRY_STATUS ... until=... deferred=true|false` for production. Journal `SAKER_ACME_CA_RETRY_AFTER` / `SAKER_ACME_CA_RETRY_DEFERRED` indicate the hold. Do not delete state to bypass rate limits. Root-only state corruption fails closed. If persistence fails, the operation fails; investigate disk errors before retrying. Holds are per lineage and environment, not a global guarantee against shared CA limits; external Certbot retains its own behavior. Parser and offline protected-state tests added; actual CA HTTP error/transport tests and end-to-end issuance remain pending. No arbitrary CA URLs or changes to trust policy.
+Native ACME observes error response `Retry-After` before the library converts it into an error. Accept decimal delay seconds or HTTP-date; keep the latest valid deadline if several are present. HTTP 429 or 503 with no valid header imposes one hour. Store the deadline (Unix seconds) in protected 0600 `production-ca-retry.json` or `staging-ca-retry.json` within the site's lineage directory. CA deadlines can exceed 24h; do not cap them to local exponential retry. Both the local retry and applicable CA hold must allow a new order. Native manual issue/dry-run and ARI also respect their environment's hold. Local already-issued material can still be reconciled; a CA hold alone does not increase local retry count. No new user-facing settings. `tensekai tls renew-all MASTER_TOML --status` prints `SAKER_ACME_CA_RETRY_STATUS ... until=... deferred=true|false` for production. Journal `SAKER_ACME_CA_RETRY_AFTER` / `SAKER_ACME_CA_RETRY_DEFERRED` indicate the hold. Do not delete state to bypass rate limits. Root-only state corruption fails closed. If persistence fails, the operation fails; investigate disk errors before retrying. Holds are per lineage and environment, not a global guarantee against shared CA limits; external Certbot retains its own behavior. Parser and offline protected-state tests added; actual CA HTTP error/transport tests and end-to-end issuance remain pending. No arbitrary CA URLs or changes to trust policy.
 
 ## Manual-primary failover: protected selector (phase 1 candidate)
 
@@ -98,8 +98,8 @@ auto_restore = true
 Paths canonical protected and immutable; private keys 0600. Optional trust_ca is a protected administrator-approved CA bundle for the two pre-provisioned pairs (default system trust); native ACME trust is unchanged. The standby may be omitted as a pair, but preparation-due is only an indication in phase 1. A valid primary is preferred outside the activation margin. During margin, a valid standby may replace it; use the lead time to avoid waiting for expiry. Restoration occurs when a new valid configured primary replaces the expired one while standby active and auto_restore=true; false keeps a usable standby, but restores a valid primary if standby becomes unusable. Never silently classify an unknown active leaf; reconcile configuration explicitly. Do not change standby paths while an older standby is still active without explicit reconciliation. No valid eligible certificate produces a critical error without publishing (existing revision remains; explicit server fail-closed expiry guard is a future requirement).
 
 ```sh
-sudo sakerserver tls failover /etc/sakerphp/master.toml shop.example.com --plan
-sudo sakerserver tls failover /etc/sakerphp/master.toml shop.example.com --apply
+sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --plan
+sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --apply
 ```
 
 Default is read-only plan, no CA call. Apply publishes a validated revision only when a switch is needed; existing host/key/trust/expiry checks and source hash under publication lock apply. Expiry need not extend active certificate when switching lineages. Inspect actual accepted marker and served certificate; publication-requested is not activation. If marker is pending/rejected, resolve before retry. No automatic timer in phase 1. Offline fixture uses a private trust bundle and simulated acceptance; live switching and native standby CA lifecycle remain pending. CI pending.
@@ -109,8 +109,8 @@ Default is read-only plan, no CA call. Apply publishes a validated revision only
 Omit both `standby_certificate` and `standby_private_key` in the opt-in `[sites.acme_fallback]` table. With the manual primary accepted, invoke:
 
 ```sh
-sudo sakerserver tls failover /etc/sakerphp/master.toml shop.example.com --prepare
-sudo sakerserver tls failover /etc/sakerphp/master.toml shop.example.com --plan
+sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --prepare
+sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --plan
 ```
 
 `--prepare` checks the preparation lead time and global/site `acme_renewal.enabled`; before due it is a no-op. On first due issuance the native production client uses a distinct standby lineage/account, its own CA hold and persistent local retry/recovery. All aliases, public system trust, key match, validity and unchanged source are verified before committing private `standby.json`; no worker marker change. A previously valid standby is reused, not reissued. Plan/apply can use that native standby with the same existing selection/rotation checks. `trust_ca` applies to manual/pre-provisioned pairs only; native standby always uses system CA trust. If explicit standby paths are set, `--prepare` rejects (no implicit replacement). Corrupt state or source mismatch requires admin review. Logs SAKER_TLS_STANDBY_READY, NOT_DUE, DISABLED, CA_DEFERRED and RETRY_DEFERRED identify outcome; READY means stored, not activated. No new TOML keys. Independent standby renewal (including if expired), automatic scheduler and live fail-closed switching remain subsequent work. Offline tests exercise protected CA hold and untrusted/tampered material; positive real CA issuance remains unverified. CI pending.
@@ -149,8 +149,8 @@ hook = "/usr/local/sbin/sakerphp-tls-alert"
 Pre-create dedicated root-owned 0700 directory and keep ancestors protected. Hook is optional, protected canonical root-owned executable. Without it events remain queued. External email/webhook/monitoring integration is an administrator-supplied executable (no provider bundled), invoked as root with only absolute private JSON path as argument, PATH=/usr/bin:/bin, LC_ALL=C, no inherited environment/stdin/output. Return 0 only after acceptance; use protected provider credentials outside queue. Events schema v1: id, host, kind, optional detail and expires (Unix seconds), created (Unix seconds); no private keys, email or CA account credentials. Kind includes active-warning/critical/expired, standby-warning/critical/expired, certificate-pending, renewal-failed, standby-failed, failover-failed/unavailable, failover-publication-requested (not activation). Scheduled failures and active/standby expiry observed during applicable renewal/selection operations; disabled non-fallback renewals are not actively monitored by this feature. Plan/status never enqueue. Dedup by host/kind/detail/expiry and UTC hour (warning UTC day); may repeat at bucket boundary. Queue max 4096 JSON events, failures to queue are logged nonfatal. Independent delivery up to 16 oldest pending per invocation, ten-second hook timeout plus one-second termination grace, retries unsuccessful on subsequent runs; delivered IDs retained 48h and cleaned on delivery runs. At least once: deduplicate by id at receiver if a process crashes between successful external send and local receipt. No notification hook runs in serving or renewal/selector process. Optional five-minute sample timer, explicit installation; see deployment README.
 
 ```sh
-sudo sakerserver tls notify /etc/sakerphp/master.toml --status
-sudo sakerserver tls notify /etc/sakerphp/master.toml
+sudo tensekai tls notify /etc/sakerphp/master.toml --status
+sudo tensekai tls notify /etc/sakerphp/master.toml
 ```
 
 No full monitoring guarantee: failed queue writes, absent scheduler or hook, and disabled CA policy can prevent alerts. Inspect journal and outbox status. CI pending; actual provider/systemd deployment remains unverified.
@@ -165,4 +165,4 @@ The targeted Pebble lifecycle passed. Full CI now reuses those actual CA-issued 
 
 ## HTTPS / TLS / ACME — automated macroarea CLOSED (2026-12-10)
 
-[x] Full native TLS/public dual ingress, rotation and initial activation, Let's Encrypt native client, ARI/percentage scheduling, persistent retry and recovery, manual-primary/native standby failover and independent timers, optional expiry rejection, notification outbox, real Pebble issuance/replacement and live multi-SAN supervisor acceptance. Exact verified candidate f8319e8fc296571286b8b71e31abb971421cb965; full CI [48482360097](https://github.com/StefanoV1989/Phrunner/actions/runs/48482360097), CLI 48482360056, all green including actual CA activation and paired benchmark. Fixed original baseline 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db: /ping C25 RPS -0.069%, p95 +0.563%, p99 +5.058%; /ping C100 RPS -0.433%, p95 +0.401%, p99 +0.434%; /route/172/999999 C25 RPS -0.034%, p95 0%, p99 -1.256%. All passed. [Raw results](https://github.com/StefanoV1989/Phrunner/actions/runs/48482360097/artifacts/16371683143). This is a direct uncached PHP regression gate, not a TLS throughput benchmark. Public Let's Encrypt staging on an operator-controlled DNS-reachable domain, installed systemd timers and actual external notification provider remain operational acceptance items before stable production release. Track tokio AsyncFd::new deprecation/I/O safety audit before release; no change in this checkpoint. Automated HTTPS macroarea complete; no claim of public deployment validation or production readiness.
+[x] Full native TLS/public dual ingress, rotation and initial activation, Let's Encrypt native client, ARI/percentage scheduling, persistent retry and recovery, manual-primary/native standby failover and independent timers, optional expiry rejection, notification outbox, real Pebble issuance/replacement and live multi-SAN supervisor acceptance. Exact verified candidate f8319e8fc296571286b8b71e31abb971421cb965; full CI [48482360097](https://github.com/Tensekai/Tensekai/actions/runs/48482360097), CLI 48482360056, all green including actual CA activation and paired benchmark. Fixed original baseline 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db: /ping C25 RPS -0.069%, p95 +0.563%, p99 +5.058%; /ping C100 RPS -0.433%, p95 +0.401%, p99 +0.434%; /route/172/999999 C25 RPS -0.034%, p95 0%, p99 -1.256%. All passed. [Raw results](https://github.com/Tensekai/Tensekai/actions/runs/48482360097/artifacts/16371683143). This is a direct uncached PHP regression gate, not a TLS throughput benchmark. Public Let's Encrypt staging on an operator-controlled DNS-reachable domain, installed systemd timers and actual external notification provider remain operational acceptance items before stable production release. Track tokio AsyncFd::new deprecation/I/O safety audit before release; no change in this checkpoint. Automated HTTPS macroarea complete; no claim of public deployment validation or production readiness.

@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Configuration reference](configuration.md)
 
-Verified at [1df1382](https://github.com/StefanoV1989/Phrunner/commit/1df1382d81e01fcbc0d1c850e55e2c8a7f137b56), [full regression and benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011462), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011437) and [raw performance artifact](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011462/artifacts/16395604626). Automated feature gate passed; not a stable production release.
+Verified at [1df1382](https://github.com/Tensekai/Tensekai/commit/1df1382d81e01fcbc0d1c850e55e2c8a7f137b56), [full regression and benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48528011462), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48528011437) and [raw performance artifact](https://github.com/Tensekai/Tensekai/actions/runs/48528011462/artifacts/16395604626). Automated feature gate passed; not a stable production release.
 
 Optional administrator-owned worker TOML settings below are inactive if omitted, except built-in browser error presentation. Restart or publish an approved immutable worker revision to change them. They apply per site/process generation, not across independent sites or overlapping old/new revisions. No Redis or external service required.
 

@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Reverse proxy](proxy.md) · [Configuration](configuration.md)
 
-Verified source [f117c48](https://github.com/StefanoV1989/Phrunner/commit/f117c48246075a6c37b5cee7084a1a4bec4eee89), [full regression and paired benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312500), [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312535), [raw results](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312500/artifacts/16495114513).
+Verified source [f117c48](https://github.com/Tensekai/Tensekai/commit/f117c48246075a6c37b5cee7084a1a4bec4eee89), [full regression and paired benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48733312500), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48733312535), [raw results](https://github.com/Tensekai/Tensekai/actions/runs/48733312500/artifacts/16495114513).
 
 Load balancing is optional within a proxy route. Single-endpoint address/host/tls/ca_file configuration remains supported and must not be mixed with a group. Longest normalized prefix and existing access/rewrite/authorization policies apply before proxy forwarding. All group members obey the same pinned destination and CA constraints documented in the proxy manual; configure approved services and network isolation independently.
 

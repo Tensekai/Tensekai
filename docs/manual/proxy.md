@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Configuration](configuration.md)
 
-Verified source [effdaf6](https://github.com/StefanoV1989/Phrunner/commit/effdaf6400a153ad8d131f9521265b0779a5b807), [full regression and paired benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861944), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861925), [raw results](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861944/artifacts/16494790895).
+Verified source [effdaf6](https://github.com/Tensekai/Tensekai/commit/effdaf6400a153ad8d131f9521265b0779a5b807), [full regression and paired benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48729861944), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48729861925), [raw results](https://github.com/Tensekai/Tensekai/actions/runs/48729861944/artifacts/16494790895).
 
 Optional worker configuration; omit [proxy] entirely to retain the normal PHP/static path. Up to 32 routes per worker. Optional grouped upstreams are documented in [load balancing](load-balancing.md); up to 64 total endpoints including single routes. Restart or activate a protected approved worker revision to change config; old and new generations have independent admission and connection pools. This is a native HTTP reverse proxy, not a forward proxy, FastCGI gateway, Node runtime, standalone load-balancing service or WAF.
 
@@ -122,4 +122,4 @@ Fixed original commit 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db, unchanged fixtur
 | /ping C100 | -0.491% | +0.809% | +0.855% |
 | /route/172/999999 C25 | -0.696% | +0.736% | +1.646% |
 
-All automated gates passed (RPS >=95%, p95 <=110%; p99 recorded). This is the feature-off direct uncached PHP screen, not a proxy load test or proof of causation for prior variation. [Previous failed results](https://github.com/StefanoV1989/Phrunner/actions/runs/48700251626/artifacts/16480333703) retained. No production readiness claim.
+All automated gates passed (RPS >=95%, p95 <=110%; p99 recorded). This is the feature-off direct uncached PHP screen, not a proxy load test or proof of causation for prior variation. [Previous failed results](https://github.com/Tensekai/Tensekai/actions/runs/48700251626/artifacts/16480333703) retained. No production readiness claim.

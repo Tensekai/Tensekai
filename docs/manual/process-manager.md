@@ -2,17 +2,17 @@
 
 [Manual index](README.md) · [CLI](cli.md) · [Configuration](configuration.md)
 
-Verified source [806364a](https://github.com/StefanoV1989/Phrunner/commit/806364a3efe0079d23a61dd5f855fdc928e8a59e), [full regression and fixed-original benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48930371322), [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48930371289). Automated macroarea acceptance passed; not a production release.
+Verified source [806364a](https://github.com/Tensekai/Tensekai/commit/806364a3efe0079d23a61dd5f855fdc928e8a59e), [full regression and fixed-original benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48930371322), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48930371289). Automated macroarea acceptance passed; not a production release.
 
 ## Purpose and prerequisites
 
-Supervise foreground background services (Ariel sync/Workerman, queues and similar commands) without PM2 or Forever. Optional, PHP-free master supervision, independent of HTTP dispatch. No internal cron: use Linux crontab or systemd timers; future panel manages the real OS entries.
+Supervise foreground background services (Ariel sync/Workerman, queues and similar commands) without PM2 or Forever. Optional, PHP-free master supervision, independent of HTTP dispatch. No internal cron: use Linux crontab or systemd timers; future Kantei panel manages the real OS entries.
 
 Enable only on a root-launched isolated master with dedicated protected cgroup v2 parent, cpu/memory/pids controllers available, unique unprivileged site UID/GID and canonical root-owned state directory mode 0700. All ancestors must be root-owned and not group/world writable. Create the state directory before starting the master; use the same path across restarts. Do not share a state directory between masters. Example fragments, not a complete host configuration:
 
 ```toml
 # top level master TOML
-process_state_dir = "/var/lib/saker/processes"
+process_state_dir = "/var/lib/tensekai/processes"
 # existing isolate_users=true and cgroup_parent required
 ```
 
@@ -20,10 +20,10 @@ For managed PHP register the companion in the existing runtime catalog:
 
 ```toml
 [runtimes.php85]
-binary = "/opt/saker/runtimes/php85/phrunner"
+binary = "/opt/tensekai/runtimes/php85/runtime"
 php_version = "8.5.13"
 [runtimes.php85.cli]
-binary = "/opt/saker/runtimes/php85/php-cli"
+binary = "/opt/tensekai/runtimes/php85/php-cli"
 sha256 = "REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
 ```
 
@@ -32,14 +32,14 @@ Full distribution contains php-cli and php-cli.sha256 from the matching native P
 ## Register and operate
 
 ```sh
-sudo sakerserver process start --site ariel.example.com --name sync --cwd /srv/ariel -- php ariel sync:run
-sudo sakerserver process list
-sudo sakerserver process status --site ariel.example.com --name sync
-sudo sakerserver process logs --site ariel.example.com --name sync --bytes 8192
-sudo sakerserver process watch --site ariel.example.com --name sync --after 0
-sudo sakerserver process restart --site ariel.example.com --name sync
-sudo sakerserver process save
-sudo sakerserver process stop --site ariel.example.com --name sync
+sudo tensekai process start --site ariel.example.com --name sync --cwd /srv/ariel -- php ariel sync:run
+sudo tensekai process list
+sudo tensekai process status --site ariel.example.com --name sync
+sudo tensekai process logs --site ariel.example.com --name sync --bytes 8192
+sudo tensekai process watch --site ariel.example.com --name sync --after 0
+sudo tensekai process restart --site ariel.example.com --name sync
+sudo tensekai process save
+sudo tensekai process stop --site ariel.example.com --name sync
 ```
 
 Commands above assume default state path. For a different directory use process --state-dir PATH before the subcommand. Start with -- and argv registers a new definition and starts it; start with site/name only starts an existing one. Update supplies a full replacement definition using the same options as registration; only stopped CLI registrations may be updated/deleted. Update leaves the service stopped; start explicitly. Delete retains protected history and logs. TOML definitions must be changed in administrator configuration. Definitions and intent are persisted on transitions; save is an explicit durable checkpoint, not a prerequisite for normal restoration. The master restores desired running services when restarted; intentional stopped and completed/failed jobs remain stopped/terminal. Boot activation requires the OS service manager. No claim of exactly-once effects in application code.
@@ -96,7 +96,7 @@ memory_mib = 256
 pids_max = 64
 ```
 
-auto_start defaults false, command and limits required. Optional command.health table: tcp, interval_ms, timeout_ms, startup_grace_ms, failure_threshold, restart_on_unhealthy (defaults and bounds as above). Initial delay 100–60000 ms; max delay >= initial and <=3600000 ms; stable 1000–86400000 ms; stop timeout 100–300000 ms (master shutdown has separate 30s drain deadline). Definition environment and arguments together bounded 65536 bytes; no inherited environment. Do not use a daemonizing command as the foreground leader.
+auto_start defaults false, command and limits required. Optional command.health table: tcp, interval_ms, timeout_ms, startup_grace_ms, failure_threshold, restart_on_unhealthy (defaults and bounds as above). Initial delay 100–60000 ms; max delay >= initial and <=3600000 ms; stable 1000–86400000 ms; stop timeout 100–300000 ms (master shutdown has separate 30s drain deadline). Policy defaults: restart=on_failure, max_retries=10, initial_delay_ms=1000, max_delay_ms=60000, stable_ms=30000, stop_timeout_ms=15000, downtime_alert_ms=30000. Declarative args/env default empty; optional health disabled. At most 128 env entries and arguments each; each value/argument <=8192 bytes. Log per stream max_mib × (rotations+1) <=128 MiB. Definition environment and arguments together bounded 65536 bytes; no inherited environment. Do not use a daemonizing command as the foreground leader.
 
 ## Observation and panel contract
 

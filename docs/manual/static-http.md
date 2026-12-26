@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Configuration reference](configuration.md)
 
-Verified development candidate [72ac727](https://github.com/StefanoV1989/Phrunner/commit/72ac727f1009447b08ce58e02f03d8a21c56ffcd), [full CI and performance gate](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100156), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100197). All three static integration suites passed. [Raw benchmark data](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100156/artifacts/16386062655). This verifies the automated macroarea, not production readiness or dedicated compression throughput.
+Verified development candidate [72ac727](https://github.com/Tensekai/Tensekai/commit/72ac727f1009447b08ce58e02f03d8a21c56ffcd), [full CI and performance gate](https://github.com/Tensekai/Tensekai/actions/runs/48510100156), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48510100197). All three static integration suites passed. [Raw benchmark data](https://github.com/Tensekai/Tensekai/actions/runs/48510100156/artifacts/16386062655). This verifies the automated macroarea, not production readiness or dedicated compression throughput.
 
 ## Configure a site
 

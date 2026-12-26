@@ -2,7 +2,7 @@
 
 [Manual index](README.md)
 
-Verified on Ubuntu 24.04 amd64, with the distro libpq 16 ABI: [candidate b4d34cd](https://github.com/StefanoV1989/Phrunner/commit/b4d34cddb8a8fd8cc39f554b72fba7d0ee245295), [full functional regression](https://github.com/StefanoV1989/Phrunner/actions/runs/48995938368), [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48995938432). No public archive, production signing key or stable release exists yet. Debian and other Ubuntu versions require their own compatible builds and acceptance.
+Verified on Ubuntu 24.04 amd64, with the distro libpq 16 ABI: [candidate b4d34cd](https://github.com/Tensekai/Tensekai/commit/b4d34cddb8a8fd8cc39f554b72fba7d0ee245295), [full functional regression](https://github.com/Tensekai/Tensekai/actions/runs/48995938368), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48995938432). No public archive, production signing key or stable release exists yet. Debian and other Ubuntu versions require their own compatible builds and acceptance.
 
 ## Build and install
 
@@ -40,7 +40,7 @@ The preinst refuses foreign directories, standalone ownership and conflicting se
 
 ## Additional PHP runtimes
 
-Build versioned packages from pinned SDKs with scripts/package-runtime.sh. Schema 2 contains the HTTP runtime, matching ZTS CLI and reviewed portable defaults; SHA256 and exact PHP version verified. Use sakerserver package check MANIFEST_TOML SHA256, then sakerserver install MASTER_TOML RUNTIME_ID MANIFEST_TOML STORE_DIR SHA256. Catalog additions are explicit; activation/INI override migration is separate; managed process CLI changes require master restart. See [PHP and databases](php-databases.md) and [CLI](cli.md).
+Build versioned packages from pinned SDKs with scripts/package-runtime.sh. Schema 2 contains the HTTP runtime, matching ZTS CLI and reviewed portable defaults; SHA256 and exact PHP version verified. Use tensekai package check MANIFEST_TOML SHA256, then tensekai install MASTER_TOML RUNTIME_ID MANIFEST_TOML STORE_DIR SHA256. Catalog additions are explicit; activation/INI override migration is separate; managed process CLI changes require master restart. See [PHP and databases](php-databases.md) and [CLI](cli.md).
 
 ## Signed APT snapshot
 
@@ -56,4 +56,4 @@ Internal standalone inventory/check/plan/stage and transactional selection helpe
 
 ## Gate
 
-76 ordinary master tests and four privileged fixtures, signed APT lifecycle in clean container, real systemd activation, HTTP response, cgroup membership, active update, restart and removal, native runtime packages and live installation/INI migration passed. Original direct uncached benchmark baseline 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db: ping C25 RPS -4.018%, p95 -0.956%; ping C100 -3.497%, +4.629%; route C25 -2.522%, +3.450%; all pass RPS >=95%, p95 <=110%. [Raw artifact](https://github.com/StefanoV1989/Phrunner/actions/runs/48995938368/artifacts/16626702323). Examples reviewed against source, not executed verbatim. Production soak, security review and supported distro/reboot/real-version upgrade acceptance remain pending.
+76 ordinary master tests and four privileged fixtures, signed APT lifecycle in clean container, real systemd activation, HTTP response, cgroup membership, active update, restart and removal, native runtime packages and live installation/INI migration passed. Original direct uncached benchmark baseline 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db: ping C25 RPS -4.018%, p95 -0.956%; ping C100 -3.497%, +4.629%; route C25 -2.522%, +3.450%; all pass RPS >=95%, p95 <=110%. [Raw artifact](https://github.com/Tensekai/Tensekai/actions/runs/48995938368/artifacts/16626702323). Examples reviewed against source, not executed verbatim. Production soak, security review and supported distro/reboot/real-version upgrade acceptance remain pending.

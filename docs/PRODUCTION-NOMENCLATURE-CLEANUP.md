@@ -6,6 +6,10 @@ Status: accepted work plan, not completed. Start from the verified unified check
 
 Root README replaced with a concise product introduction, anime-inspired vocabulary, two execution modes, current Maseki links, matched benchmark evidence, status and manual. Keep logo/tagline. Manual index, installation and tuning must be source-backed and useful for the website. Exact release package still contains historical archive identifiers; do not invent new filenames before packaging changes pass. Continue reference-by-reference audit, including explicit supported combinations and defaults. Remove historical narratives from user-facing pages; retain prior evidence through Git history and links.
 
+## Initial inventory checkpoint
+
+[CI inventory 51963985954](https://github.com/Tensekai/Tensekai/actions/runs/51963985954) saved the exact file/line inventory and verified 0 missing local manual links. Before subsequent edits it counted 819 old-brand occurrences in the live core/runtime (335 phrunner, 484 saker); 32 old filenames across tracked files; 643 old-brand occurrences in packaging/deployment; thousands more in historical experiments and CI. Counts overlap with historical URL matches. This is why rename must cover the complete package and test inputs, not just the README. Audit artifact [nomenclature-reference-inventory](https://github.com/Tensekai/Tensekai/actions/runs/51963985954/artifacts/17918172941) is the baseline; rerun after each coherent migration. Preserve historical checkpoint files unchanged outside the new production surface and validate a zero-old-name shipping package.
+
 ## A. Remove duplicate application adapters correctly
 
 - Public Composer packages are the authoritative Maseki implementations: [Laravel](https://github.com/Tensekai/adapter-laravel), [Symfony](https://github.com/Tensekai/adapter-symfony), [PHP](https://github.com/Tensekai/adapter-php).
