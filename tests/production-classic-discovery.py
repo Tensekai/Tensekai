@@ -3,14 +3,16 @@
 import http.client,json,os,pathlib,socket,subprocess,time,tempfile,sys
 runtime=pathlib.Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix='classic-discovery-',dir=os.environ['RUNNER_TEMP']) as td:
-    root=pathlib.Path(td)
+    state=pathlib.Path(td)
+    root=state/'app'
+    root.mkdir()
     (root/'public').mkdir()
     (root/'Madosho').write_text('isekai=true\n')
     (root/'public/index.php').write_text("<?php file_put_contents(dirname(__DIR__).'/calls','x',FILE_APPEND); echo 'classic';")
-    ini=root/'php.ini';ini.write_text('variables_order=GPCS\nlog_errors=1\nopcache.enable=0\n')
+    ini=state/'php.ini';ini.write_text('variables_order=GPCS\nlog_errors=1\nopcache.enable=0\n')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    cfg=root/'server.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+    cfg=state/'server.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
     env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_CI_','TENSEKAI_PROBE_','PHRUNNER_','SAKER_EXPERIMENTAL_')) and k!='GITHUB_ACTIONS'}
     env['PHP_INI_SCAN_DIR']=''
     with (root/'server.log').open('wb') as log:
