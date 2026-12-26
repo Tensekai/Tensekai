@@ -1,5 +1,7 @@
 name: Stage 20 - both native SQL pools on exact packaged build
 on:
+  push:
+    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read

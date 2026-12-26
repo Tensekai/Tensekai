@@ -38,8 +38,8 @@ if framework=='symfony':
 
 
 import re
-key=sp.check_output(['docker','exec','saker-fixture-mysql','cat','/var/lib/mysql/public_key.pem'],text=True,timeout=10).strip()
-assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?-----END PUBLIC KEY-----',key)
+key=sp.check_output(['docker','exec','saker-fixture-mysql','cat','/var/lib/mysql/public_key.pem'],text=True,timeout=10).replace('\x00','').strip()
+assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s*-----END PUBLIC KEY-----',key)
 env.update(PHRUNNER_DB_POOL_MAX_TOTAL='64',PHRUNNER_PG_POOL_COUNT='1',PHRUNNER_PG_POOL_1_NAME='frameworkpg',
            PHRUNNER_PG_POOL_1_MAX='32',PHRUNNER_PG_POOL_1_KEEPALIVE_SECONDS='0',
            PHRUNNER_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only',
