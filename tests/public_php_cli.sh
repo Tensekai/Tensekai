@@ -64,7 +64,7 @@ assert $'tensekai-kami\nprocess\nstart\n--site\nexample.com\n--name\nsync\n--cwd
 "$s" --help | grep -q "tensekai process"
 if "$s" server process list; then exit 1; fi
 test ! -e "$tmp/package/sakerphp"
-test ! -e "$tmp/package/tensekai"
+test ! -e "$tmp/package/saker-server"
 assert $'tensekai-kami\ninstaller\ninventory' installer inventory
 assert $'tensekai-kami\ninstaller\ncheck\npackage\nabc' installer check package abc
 assert $'tensekai-kami\ninstaller\nplan\npackage\nabc' installer plan package abc

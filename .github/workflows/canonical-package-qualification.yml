@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/canonical-package-qualification.yml'
   workflow_dispatch:
+concurrency:
+  group: canonical-package-qualification
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -102,7 +105,7 @@ jobs:
           bash tests/public_php_cli.sh
           bash tests/cli_conflict_preflight.sh
           sudo python3 tests/installer_stage.py
-          cargo test --manifest-path master/Cargo.toml --lib --release || cargo test --manifest-path master/Cargo.toml --release
+          cargo test --manifest-path master/Cargo.toml --target-dir target/master --release
           bash scripts/package-deb.sh 0.3.0~rc2 "$sha"
           test "$(dpkg-deb -f dist/tensekai_0.3.0~rc2_amd64.deb Package)" = tensekai
       - uses: actions/upload-artifact@v4
