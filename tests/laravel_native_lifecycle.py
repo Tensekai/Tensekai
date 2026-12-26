@@ -178,7 +178,7 @@ phrunner_on_request(static function() use($warm) {
         if args.official_only:
             entry=app/'public/index.php'; source=entry.read_text()
             begin=source.index("if (getenv('SAKER_COMPARE_CALLBACK') === '1') {")
-            end=source.index("\\n$warm=phrunner_run_once",begin)
+            end=source.index("\n$warm=phrunner_run_once",begin)
             entry.write_text(source[:begin]+source[end:])
             assert not (app/'saker-callback').exists()
             assert 'saker-callback' not in entry.read_text()

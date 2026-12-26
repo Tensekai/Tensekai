@@ -23,3 +23,64 @@ jobs:
         with:
           name: nomenclature-reference-inventory
           path: results/nomenclature
+
+  official-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            sha: 9a3e81e1dd09fba4746a6136a11ab60daf3fca8a
+            fixture: scripts/stage2-metadata-fixture.sh
+          - framework: symfony
+            sha: ee5d9c1d2cfe2606e9e24503d3409b146f2e01c2
+            fixture: scripts/stage3-symfony-fixture.sh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.sha }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 51961190056
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify released checkpoint and install CLI dependencies
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          mkdir -p runtime results
+          tar -xzf release/phrunner-linux-x86_64.tar.gz -C runtime --strip-components=1
+          jq -e '.release == "55c5f96b51b3cbf78bc067a320d4bed2f00d0d55"' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+      - name: Export exact Composer-installed fixture with no combined adapter
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/laravel_native_lifecycle.py tests/symfony_native_lifecycle.py
+          bash "${{ matrix.fixture }}" "${{ matrix.framework }}" none "$PWD/runtime" "$PWD/results"
+          test ! -e "$RUNNER_TEMP/framework-app/saker-callback"
+          ! grep -Fq saker-callback "$RUNNER_TEMP/framework-app/public/index.php"
+          cmp "$RUNNER_TEMP/framework-app/vendor/tensekai/adapter-${{ matrix.framework }}/src/SnapshotDispatcher.php" "_official_adapter/src/SnapshotDispatcher.php"
+          echo TENSEKAI_OFFICIAL_FIXTURE_ONLY_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-fixture-${{ matrix.framework }}
+          path: results
