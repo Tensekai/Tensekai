@@ -18,6 +18,8 @@ on:
       - 'scripts/verify-php-upstream.sh'
       - 'scripts/probe-product-pgo.sh'
       - 'tests/php-runtime-patch-matched.py'
+      - 'experiments/isekai-tsrm/tokio/src/**'
+      - 'scripts/check-product-name.py'
 concurrency:
   group: php-upstream-${{ github.ref }}
   cancel-in-progress: false

@@ -24,7 +24,7 @@ impl Broker {
     fn new() -> Option<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().ok()?;
         let (tx, rx) = mpsc::channel();
-        Some(Self { rt, tx, rx, active: HashMap::new(), generation: [0; CAP], next: 1, profile: std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"), last_ready:None })
+        Some(Self { rt, tx, rx, active: HashMap::new(), generation: [0; CAP], next: 1, profile: std::env::var("TENSEKAI_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1"), last_ready:None })
     }
     fn submit(&mut self, slot: usize, generation: u64, fd: i32, ms: u64, interest: i32) -> Option<u64> {
         if slot >= CAP || generation <= self.generation[slot] || self.active.contains_key(&slot)

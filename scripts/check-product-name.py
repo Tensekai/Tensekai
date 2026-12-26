@@ -10,14 +10,15 @@ root=pathlib.Path(__file__).resolve().parents[1]
 terms=(b"ph"+b"runner",b"fra"+b"nner",b"sa"+b"ker",b"su"+b"cker")
 pattern=re.compile(b"|".join(terms),re.I)
 active=("src/","master/src/","native/","adapters/runtime/","compat/","deployment/",
-        "applications/","extensions/","examples/","branding/","docs/manual/")
+        "applications/","extensions/","examples/","branding/","docs/manual/",
+        "experiments/isekai-tsrm/tokio/src/")
 exact={"README.md","ROADMAP.md","Cargo.toml","master/Cargo.toml","build.rs","php.ini","tensekai.toml",
        "scripts/build-php.sh","scripts/build.sh","scripts/build-master.sh","scripts/probe-product-pgo.sh",
        "scripts/package-runtime.sh","scripts/package-deb.sh","scripts/tensekai",
        "experiments/isekai-memory/http.c","experiments/isekai-memory/probe.c",
        "experiments/isekai-memory/probe_scheduler.inc","experiments/isekai-memory/native_session.inc",
        "experiments/isekai-memory/native_stream.inc","experiments/isekai-memory/patch.py",
-       "experiments/isekai-tsrm/patch.py","benchmarks/training-suite.py"}
+       "experiments/isekai-tsrm/patch.py","experiments/isekai-tsrm/tokio/Cargo.toml","benchmarks/training-suite.py"}
 errors=[]
 tracked=subprocess.check_output(["git","ls-files","-z"],cwd=root).decode().split("\0")
 for name in tracked:
@@ -38,7 +39,9 @@ for arg in sys.argv[1:]:
         # Stripped binaries may have no symbol table; strings still required.
         if command[0]=="strings" and result.returncode:errors.append(f"{p}:strings failed")
         for line in result.stdout.splitlines():
-            if pattern.search(line):errors.append(f"{p.name}:{command[0]}:{line.decode(errors='replace')[:240]}")
+            for match in pattern.finditer(line):
+                start=max(0,match.start()-80); end=min(len(line),match.end()+80)
+                errors.append(f"{p.name}:{command[0]}:{line[start:end].decode(errors='replace')}")
 if errors:
     print("\n".join(errors));sys.exit(1)
 print("TENSEKAI_LIVE_PRODUCT_IDENTITY_OK source and",len(sys.argv)-1,"binaries")
