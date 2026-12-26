@@ -195,7 +195,7 @@ def launch(arm,folder,profile=False,syscalls=False):
         arm_bootstrap=folder/'optimized-bootstrap.php'
         src=bootstrap.read_text();needle='$method,$uri,$body,$headers,$serverMetadata)'
         assert src.count(needle)==1
-        arm_bootstrap.write_text(src.replace(needle,'$method,$uri,$body,$headers,$serverMetadata,false,true,'+('true' if arm.endswith('-nativeglobals') else 'false')+')'))
+        arm_bootstrap.write_text(src.replace(needle,'$method,$uri,$body,$headers,$serverMetadata,false,true,'+('($serverMetadata!==null)' if arm.endswith('-nativeglobals') else 'false')+')'))
     ini=folder/'php.ini';ini.write_text(ini_text)
     e=base.copy();proc=None;stream=None;tracer=None
     if arm.startswith('tensekai-release-candidate'):
