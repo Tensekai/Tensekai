@@ -1,0 +1,55 @@
+name: Inventory safely removable merged branches
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths: [.github/workflows/merged-branch-inventory.yml]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inventory without modifying refs
+        run: |
+          python3 - <<'PY'
+          import json,subprocess
+          def gh(path):
+              data=subprocess.check_output(['gh','api','--paginate','--slurp',path],text=True)
+              return json.loads(data)
+          all_branches=[b for page in gh(f'repos/{__import__("os").environ["GH_REPO"]}/branches?per_page=100') for b in page]
+          repo=__import__("os").environ["GH_REPO"]
+          protected={'main','master','docs/tensekai-nomenclature-audit','integration/php-upstream-automation'}
+          for page in gh(f'repos/{repo}/pulls?state=open&per_page=100'):
+              for pr in page:
+                  protected.add(pr['base']['ref'])
+                  if (pr.get('head',{}).get('repo') or {}).get('full_name','').lower()==repo.lower(): protected.add(pr['head']['ref'])
+          for status in ['queued','in_progress','waiting','requested','pending']:
+              for page in gh(f'repos/{repo}/actions/runs?status={status}&per_page=100'):
+                  for run in page['workflow_runs']:
+                      if (run.get('head_repository') or {}).get('full_name','').lower()==repo.lower(): protected.add(run['head_branch'])
+          main=subprocess.check_output(['git','rev-parse','refs/remotes/origin/main'],text=True).strip()
+          result={'main':main,'safe_merged':[],'unique':[],'protected':[]}
+          for b in all_branches:
+              name=b['name']; sha=b['commit']['sha']
+              if b['protected'] or name in protected:
+                  result['protected'].append({'name':name,'sha':sha}); continue
+              test=subprocess.run(['git','merge-base','--is-ancestor',sha,main],capture_output=True)
+              if test.returncode not in (0,1): raise RuntimeError(f'Unable to verify ancestry {name}')
+              result['safe_merged' if test.returncode==0 else 'unique'].append({'name':name,'sha':sha})
+          print(json.dumps({k:len(v) if isinstance(v,list) else v for k,v in result.items()}))
+          with open('branch-inventory.json','w') as file: json.dump(result,file,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: branch-inventory
+          path: branch-inventory.json
