@@ -288,7 +288,7 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Site{#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_sakerfile:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
+struct Site{#[serde(skip)] restart_snapshot:bool,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_sakerfile:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
 fn site_endpoint(site:&Site,listen:SocketAddr,tls:bool,http_listen:Option<SocketAddr>)->Result<(SocketAddr,bool)>{
     if site.initial_tls&&(!tls||http_listen.is_none()||site.transport.as_deref()!=Some("both")||site.acme_webroot.is_none()||site.redirect_https){return Err("initial_tls requires dual application transport with protected ACME webroot".into())}
     match (http_listen,site.transport.as_deref()){
@@ -556,6 +556,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
     }
     // Validate the entire configuration before starting any worker.
     for mut site in cfg.sites{
+        site.restart_snapshot=cfg.restart_workers;
         site.quic_relay=quic_relay.clone();site.quic_site=sites.len() as u32+1;
         let (address,uses_tls)=site_endpoint(&site,cfg.listen,cfg.tls,cfg.http_listen)?;
         site.active_listener=Some(address);
@@ -618,7 +619,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         }
         if site.shared_downloads&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("shared downloads require isolated cgroups".into())}
         if site.persist_sakerfile&&(!cfg.isolate_users||cgroup_parent.is_none()){return Err("protected SakerFile persistence requires isolated cgroups".into())}
-        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
+        if site.env.keys().any(|k|!k.starts_with("PHRUNNER_")||matches!(k.as_str(),"PHRUNNER_SNAPSHOT_RESTART"|"PHRUNNER_REQUIRE_K128_DEPLOY"|"PHRUNNER_HANDOFF_READY_ACK"|"PHRUNNER_PUBLIC_TLS_HANDOFF"|"PHRUNNER_PUBLIC_HTTP_HANDOFF"|"PHRUNNER_DUAL_HTTP_HANDOFF"|"PHRUNNER_DUAL_ACME_WEBROOT"|"PHRUNNER_INITIAL_TLS_PENDING"|"PHRUNNER_SAKERFILE_STATE_FD"|"PHRUNNER_EXPECTED_PHP_VERSION"|"PHRUNNER_MANAGED_EXTENSIONS"|"PHRUNNER_VERIFY_LOCKED_INI"|"PHRUNNER_DOWNLOAD_BROKER_FD"|"PHRUNNER_QUIC_RELAY_FD")){return Err("invalid worker env key".into())}
         site.hosts.sort();
         let watch=if let Some(d)=site.deploy.as_mut(){
             if d.source_owner_uid.is_some_and(|u|u<1000||u==65534||u==u32::MAX)||d.source_owner_uid.is_some()&&d.source_root.is_none(){return Err("invalid authorized source owner".into())}
@@ -1046,7 +1047,8 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
     let pending_tls=site.initial_tls&&!worker_has_tls(config)?;
     if pending_tls&&(!site.public_tls||site.secondary_http.is_none()||site.acme_webroot.is_none()){return Err("invalid initial TLS worker mode".into())}
     let worker:toml::Value=toml::from_str(&read_toml(config)?)?;
-    if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker)?;}
+    if site.restart_snapshot{cmd.env("PHRUNNER_SNAPSHOT_RESTART","1");}
+        if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker)?;}
     let h3_enabled=worker.get("server").and_then(|v|v.get("http3")).is_some();
     if h3_enabled&&(!site.public_tls||pending_tls||site.uid.is_none()||group.is_none()||site.quic_relay.is_none()){return Err("HTTP/3 requires enabled master UDP relay and isolated TLS worker".into())}
     let quic=if h3_enabled{Some(site.quic_relay.as_ref().unwrap().prepare(site.quic_site,&site.hosts)?)}else{None};

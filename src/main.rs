@@ -855,6 +855,9 @@ impl Persistent{
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args:Vec<String>=std::env::args().collect();
+    let restart_args=args.clone();
+    let restart_cwd=std::env::current_dir()?;
+    let restart_env:Vec<_>=std::env::vars_os().collect();
     if args.get(1).map(String::as_str)==Some("reset"){
         return Ok(reset::run(&args[2..])?)
     }
@@ -1224,10 +1227,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Public, pending TLS, QUIC, unacknowledged handoff are still excluded.
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
-        &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
+        &&(handoff_sock.is_none()||(std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("PHRUNNER_SNAPSHOT_RESTART").as_deref()==Ok("1")));
     let production_width=isekai.map_or(32,|v|v.count);
     let production_snapshot=snapshot_input.is_some();
-    if production_snapshot&&(!core_transport||handoff_sock.is_some()||tls.is_some()||!php_enabled||
+    if production_snapshot&&(!core_transport||!php_enabled||
         !(1..=4).contains(&threads)||!(2..=32).contains(&production_width)||
         isekai.is_some_and(|v|v.prewarm_count()!=v.count)||inflight<threads*production_width||
         !managed.is_empty()||proxy.is_some()||private_delivery.is_some()||!locked_ini.is_empty()||
@@ -1335,7 +1338,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
     };
     std::env::remove_var("PHRUNNER_REQUIRE_K128_DEPLOY");
-    if require_k128_deploy&&(!core_default||!isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
+    if require_k128_deploy&&!(production_snapshot&&production_width==32||core_default&&isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
         return Err("K128 deployment requires the official core and all 32 contexts prewarmed per owner".into())
     }
     if core_default{
@@ -1731,7 +1734,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_wordpress_fixture,
         persistent_php:persistent.is_some()||persistent_auto||experimental_fixed32,cache,rules:rules.snapshot.clone(),tx:tx.clone(),admission,public_fd,public,static_policy:Arc::new(static_policy),access,requests,basic_auth,response,hotlink,bandwidth,logging,proxy,private_delivery,scripts,mounts,default_script,forward_authorization,local,profile,tls:tls.is_some(),hosts});
+    let reload_requested=Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reload_state=reload_requested.clone();
+    let reload_notify=Arc::new(tokio::sync::Notify::new());
+    let managed_snapshot=production_snapshot&&handoff_sock.is_some();
+    let reload_generation=if production_snapshot{
+        let p=persistent.as_ref().ok_or("snapshot observer missing")?.clone();
+        Some((p.generation()?,p))
+    }else{None};
     let result=rt.block_on(async move{
+        if let Some((initial,p))=reload_generation{
+            let notice=reload_notify.clone();
+            tokio::spawn(async move{
+                let mut tick=tokio::time::interval(Duration::from_millis(100));
+                loop{
+                    tick.tick().await;
+                    if let Ok(next)=p.generation(){if next!=0&&next!=initial{
+                        println!("TENSEKAI_SNAPSHOT_GENERATION_RETIRED old={} new={}",initial,next);
+                        notice.notify_one();break
+                    }}
+                }
+            });
+        }
         if let Some(proxy)=&app.proxy{proxy.start_reaper();}
         if let (Some(endpoint),Some(log))=(metrics_endpoint,app.logging.as_ref()){
             tokio::spawn(endpoint.serve(log.counters.clone(),app.admission.clone(),inflight));
@@ -1744,7 +1768,20 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 let listener=$listener;
                 let router:Router=$router;
                 let h3_drain=http3_guard.as_ref().map(|g|g.drain_signal());
-                let stop=async move{match shutdown::wait(shutdown_fd).await{Ok(signal)=>{println!("PHrunner graceful shutdown requested signal={signal}");if let Some(d)=h3_drain{let _=d.send(true);}},Err(_)=>std::process::abort()}};
+                let stop=async move{
+                    tokio::select!{
+                        biased;
+                        signal=shutdown::wait(shutdown_fd)=>match signal{
+                            Ok(signal)=>println!("PHrunner graceful shutdown requested signal={signal}"),
+                            Err(_)=>std::process::abort()
+                        },
+                        _=reload_notify.notified()=>{
+                            reload_state.store(true,Ordering::Release);
+                            println!("TENSEKAI_SNAPSHOT_APP_DRAIN_FOR_RELOAD");
+                        }
+                    }
+                    if let Some(d)=h3_drain{let _=d.send(true);}
+                };
                 let result=if let Some(n)=http2_max_streams{
                     http2_limit::serve(listener,router,$identity,n,stop).await
                 }else{
@@ -1806,10 +1843,19 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             let stop=control.clone();
             let h3_drain=http3_guard.as_ref().map(|g|g.drain_signal());
             let signal_task=tokio::spawn(async move{
-                match shutdown::wait(shutdown_fd).await{
-                    Ok(signal)=>{println!("PHrunner TLS shutdown requested signal={signal}");if let Some(d)=h3_drain{let _=d.send(true);}stop.graceful_shutdown(Some(Duration::from_secs(30)));},
-                    Err(e)=>{eprintln!("PHrunner shutdown signal receiver failed: {e}");std::process::abort();}
+                tokio::select!{
+                    biased;
+                    signal=shutdown::wait(shutdown_fd)=>match signal{
+                        Ok(signal)=>println!("PHrunner TLS shutdown requested signal={signal}"),
+                        Err(e)=>{eprintln!("PHrunner shutdown signal receiver failed: {e}");std::process::abort();}
+                    },
+                    _=reload_notify.notified()=>{
+                        reload_state.store(true,Ordering::Release);
+                        println!("TENSEKAI_SNAPSHOT_APP_DRAIN_FOR_RELOAD");
+                    }
                 }
+                if let Some(d)=h3_drain{let _=d.send(true);}
+                stop.graceful_shutdown(Some(Duration::from_secs(30)));
             });
             println!("PHrunner listening on https://{local} ({threads} PHP ZTS threads, {inflight} max in-flight PHP requests)");
             let result=axum_server::bind_rustls(local,config).handle(control)
@@ -1841,6 +1887,24 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if probe_owner {probe_owner::shutdown(threads);}
     if php_enabled{if !probe_owner{unsafe{pr_shutdown()};}phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
     result?;
+    if reload_requested.load(Ordering::Acquire){
+        if managed_snapshot{
+            // The authenticated supervisor restarts this one application
+            // worker; unrelated managed sites/processes are not affected.
+            println!("TENSEKAI_SNAPSHOT_APP_DRAINED_SUPERVISOR_RESTART");
+        }else{
+            // Standalone single-app profile: reload the executable only
+            // after PHP owners, observer, native DB and HTTP have drained.
+            // Restore the original launch environment, never request-mutated
+            // process variables. A normal SIGTERM still exits normally.
+            use std::os::unix::process::CommandExt;
+            println!("TENSEKAI_SNAPSHOT_APP_DRAINED_REEXEC");
+            let executable=std::env::current_exe()?;
+            let error=std::process::Command::new(executable).args(&restart_args[1..])
+                .current_dir(restart_cwd).env_clear().envs(restart_env).exec();
+            return Err(error.into())
+        }
+    }
     Ok(())
 }
 
