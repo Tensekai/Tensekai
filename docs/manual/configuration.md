@@ -18,9 +18,10 @@
 | application | required table | |
 | application.root | required path | Existing private app directory |
 | application.public | path, "public" | Resolved from app root; strict child directory |
+| application.observer_root | optional path, application root | Canonical tenant directory containing the application root; config-relative, not the filesystem root. |
 | php | table, optional | |
 | php.ini | path, "php.ini" | Required existing file outside app root when entrypoints exist |
-| php.entrypoints | optional string array | Default /index.php if present, else []; up to 128 explicit normalized existing .php paths. Nested index.php files also mount their directory as a front controller. |
+| php.entrypoints | optional string array | Omitted: automatic regular public PHP discovery (up to 4096 scripts, depth 32, bounded directory scan, no hidden/vendor/node_modules/symlink paths). Explicit: up to 128 normalized existing .php paths; authoritative allowlist. |
 | php.application_roots | optional table | Map a nested URL mount to a distinct private root relative to application.root. Requires its approved index.php and rejects roots in the public directory. |
 | php.forward_authorization | bool, true | Admin forwarding policy |
 | php.runtime_id | optional string | Managed deploy revision runtime override; not runtime installer in standalone |
@@ -29,6 +30,14 @@
 | php.locked_ini | string array, [] | Managed INI readback names, max 128, ASCII alnum/underscore/dot |
 | php.persistent | bool, false | Experimental callback mode, single /index.php |
 | php.persistent_bootstrap | optional path | Legacy separate private PHP bootstrap, relative to app root; conflicts with persistent=true |
+| php.persistent_auto | bool, false | Legacy automatic registration experiment. Requires PHP entrypoints; conflicts with explicit persistent or persistent_bootstrap. Do not use for normal Madosho admission. |
+| php.persistent_watch_exclude | optional path array | Validated observer exclusions; cannot exclude protected entrypoint/declaration. See persistent_watch.rs. |
+| php.restore_verify_interval | positive integer, 1024 | Supplementary complete-byte verification period; mandatory restore always executes. |
+| php.restore_verify_step | integer, 1 | Additional checks per interval, 0 through interval. Zero disables supplementary sampling only. |
+| php.isekai.count | integer, 32 when table supplied | Parser 1–32; registered production Isekai requires 2–32 prewarmed worlds. Explicit table requires persistent=true, 1–4 owners and no automatic/alternate bootstrap. |
+| php.isekai.prewarm | optional integer, defaults count | Parser 0..count; production requires exactly count. |
+| php.isekai.adaptive | bool, true | Historical experimental selection; not a promise of dynamic production world resizing. |
+
 
 Extension and locked lists require PHP entrypoints. Classic default supports normal PHP; persistent mode requires its adapter and private .phrunner-generation marker, see [PHP guide](php-databases.md). TLS settings for first pending managed ACME site differ: omit server.tls initially while server.listen remains primary HTTPS endpoint.
 
@@ -399,3 +408,7 @@ spa_prefixes = ["/"]
 ```
 
 The longest approved mount prefix at a segment boundary handles non-file dynamic URLs. Real public static assets and explicit routing rules retain precedence; unapproved PHP filenames are never executed. The original URI, query, SCRIPT_NAME and PHP_SELF remain available to the selected app. With a private root mapping, the native Classic SAPI supplies `TENSEKAI_APPLICATION_ROOT` as trusted CGI metadata (not an HTTP header). Madosho lives at that private root; otherwise a nested mount uses its own public controller directory's Madosho. Missing or false mode does not inherit the parent's opt-in. Each scope has its own background declaration publication and generation. The observer and administrator-pinned preparation are not proof of ISEKAI readiness; actual native worker qualification and live selection remain separate. Same-satellite applications share the satellite trust boundary, not OS-level tenant isolation.
+
+## Madosho application declaration
+
+See [Madosho](madosho.md) for the complete admitted application key set, nested ownership, explicit stream routes, Kage and observer extra files. It is separate from this worker/supervisor TOML and the routing DSL.

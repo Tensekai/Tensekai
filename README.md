@@ -24,17 +24,7 @@ Development is AI-assisted under project-owner supervision. Published test and b
 
 ## The Tensekai concept
 
-**Tensekai (転世界)** is a coined Japanese-inspired name combining the idea of transition (転) with world (世界). The project's developing runtime architecture uses a vocabulary inspired by parallel worlds:
-
-| Concept | Role in the architecture |
-|---|---|
-| **Tensei** (転生) | Reincarnation and renewal of execution state. |
-| **Sekai** (世界) | A PHP fiber together with its execution context. |
-| **Isekai** (異世界) | A runtime unit grouping execution worlds. |
-| **Kami** (神) | The supervisor that orchestrates runtime units. |
-| **Madosho** (魔導書) | The configuration concept, named after a grimoire. |
-
-These names describe the evolving architecture, not a promise that every component is available in the default-branch preview. The classic PHP lifecycle and the experimental persistent runtime remain distinct. Consult the documentation and revision-specific tests before deploying.
+The product is Tensekai (転世界). An Isekai (異世界) is a private PHP execution world with its Fiber and context. Tensei (転生) is the request admission and restoration lifecycle. Kami (神) is the supervisor; Madosho (魔導書) is the private application declaration; Kage (影) is the immutable shadow restoration source; Maseki (魔石) are official independent Composer adapters. See the [runtime glossary](docs/manual/runtime-glossary.md) and [Madosho reference](docs/manual/madosho.md) for precise behavior and limitations.
 
 ## Core consolidation
 
@@ -115,18 +105,15 @@ phrunner_on_request(static function (array $request) use ($routes): array {
 
 Same index under PHP-FPM or Apache. Only immutable state belongs in the once callback. The request callback must clean up mutable application state; no arbitrary SAPI output, native sessions, multipart uploads or streaming. Planned rotation every 10,000 callbacks; invalid result recycles. Restart after deployment. [Contract](docs/PERSISTENT-CALLBACK-EXPERIMENT.md).
 
-### Framework adapters
+### Maseki — official framework adapters
 
-Experimental opt-in [Laravel and Symfony adapters](adapters/php/README.md) keep normal framework entrypoints on other servers. For example, after Composer autoload:
+The application installs its adapter with Composer from the official independent repository, not from a combined package in this core repository.
 
-~~~php
-if (\Saker\Callback\Laravel::serve(
-    fn() => require __DIR__.'/../bootstrap/app.php', warm: true
-)) return;
-// Original Laravel entrypoint.
-~~~
+- [Laravel Maseki](https://github.com/Tensekai/adapter-laravel): tensekai/adapter-laravel.
+- [Symfony Maseki](https://github.com/Tensekai/adapter-symfony): tensekai/adapter-symfony.
+- [PHP Maseki](https://github.com/Tensekai/adapter-php): framework-free package in development; do not claim published compatibility yet.
 
-Symfony has the corresponding Symfony::serve factory. Ariel integration is developed privately, not on its main branch. Warm mode needs audited application cleanup. The current adapter candidates are not production certified; benchmark correctness and reuse gates are mandatory. Native HTTP generic rollback remains experimental and paused. Historical [Laravel fixture](examples/laravel/index.php) remains available.
+The actual engine admits Isekai only for an eligible installed package, guarded entrypoint and Madosho. The normal framework lifecycle remains available in Classic. An application is never replayed if it already ran. Consult the official adapter README for the exact integration and neutral warmup interface. The old combined adapter directory is a historical fixture dependency scheduled for migration, not a supported package.
 
 ## Verified benchmark — Laravel 12.75.0 (v0.3, full saturation sweep)
 

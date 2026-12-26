@@ -1,4 +1,4 @@
-# Saker Server — current implementation manual
+# Tensekai — implementation manual
 
 Development candidate; not a production release. This index links the current user-facing reference. See individual chapters for source checkpoints, verified behavior and remaining operational limitations. Historical development entries belong in [STATUS](../STATUS.md) and [ROADMAP](../../ROADMAP.md).
 
@@ -7,6 +7,9 @@ Development candidate; not a production release. This index links the current us
 | [Quick start and architecture](quick-start.md) | Standalone, PHP/static applications, isolated hosting, deployment and rollback |
 | [SakerFile language](sakerfile.md) | Grammar, flags, conditions, cache, examples and errors |
 | [TOML configuration](configuration.md) | Worker/master, catalog, deploy, resource limits, TLS and ACME |
+| [Madosho application declaration](madosho.md) | Isekai admission, Kage, declared streaming, observer paths |
+| [Runtime glossary](runtime-glossary.md) | Tensekai, Isekai, Tensei, Kami, Madosho, Kage and Maseki |
+| [Production naming and documentation audit](../PRODUCTION-NOMENCLATURE-CLEANUP.md) | Dependency migration, complete parameter inventory and branch consolidation |
 | [CLI reference](cli.md) | Commands, arguments, permissions and usage |
 | [PHP and databases](php-databases.md) | Native PHP, INI, extensions, persistent mode and native pools |
 | [TLS and ACME](tls.md) | Manual TLS, issuance, renewal, ARI, failover and notification delivery |
