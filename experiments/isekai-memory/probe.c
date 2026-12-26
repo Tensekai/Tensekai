@@ -105,6 +105,8 @@ typedef struct {
     unsigned epoch_pos;
     uint64_t epoch_generation,restore_seq,verify_seed;
     bool verify_this,verify_stream_once;
+    bool kage_shadow;
+    uint64_t kage_reclaims,kage_reclaimed_pages;
     unsigned char *mm_touched,*mm_sealed;
     uint64_t mm_alloc[32],mm_free[32],mm_bytes[32],mm_slow[32],mm_realloc,mm_outside;
     void *tsrm_image;
@@ -496,7 +498,7 @@ static void tracked_setup(arena *a){
     CHECK(a->tracked_len<=CAPACITY+a->prefix,"tracked length");
     CHECK(madvise(a->track_base,a->tracked_len,MADV_NOHUGEPAGE)==0,"tracked no hugepage");
     for(size_t off=0;off<a->tracked_len;off+=4096){
-        volatile unsigned char *p=a->track_base+off;unsigned char v=*p;*p=v;
+        volatile unsigned char *p=a->track_base+off;unsigned char v=*p;if(!a->kage_shadow)*p=v;
     }
     a->uffd=(int)syscall(SYS_userfaultfd,O_CLOEXEC|O_NONBLOCK|UFFD_USER_MODE_ONLY);
     CHECK(a->uffd>=0,"tracked userfaultfd unavailable");
@@ -553,6 +555,16 @@ static void tracked_setup(arena *a){
         a->epoch_now=calloc(a->epoch_words,sizeof(uint64_t));
         CHECK(a->epoch_seen&&a->epoch_now,"epoch bitmap allocation");
         epoch_selftest(a);
+    }
+    if(a->kage_shadow){
+        // All directed tracker tests have passed. Drop only the known private
+        // file mappings back to the immutable image and re-arm without
+        // changing the epoch counters or verification policy.
+        CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage selftest exact bytes");
+        CHECK(madvise(a->track_base,a->tracked_len,MADV_DONTNEED)==0,"Kage discard directed selftest shadows");
+        CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage selftest source bytes");
+        tracked_arm(a);CHECK(tracked_scan(a)==0,"Kage selftest rearm clean");
+        fprintf(stderr,"TENSEKAI_KAGE_READY owner=%u world=%d pages=%zu\n",owner_rank,a->marker,a->dirty_capacity);
     }
     fprintf(stderr,"TENSEI_TRACKED_READY pages=%zu verify=%d\n",a->dirty_capacity,(int)tracked_verify);
 }
@@ -715,11 +727,26 @@ static void epoch_restore(arena *a,size_t len){
     }
     tracked_copy_ns+=ns()-t;
     if(++a->epoch_pos==epoch_k){
-        t=ns();epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
+        t=ns();
+        if(a->kage_shadow){
+            // The cumulative bitmap has already been checked and every dirty
+            // byte restored. Verify BEFORE discard so no missing dirty page
+            // can be concealed by returning to the file-backed image.
+            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage pre-reclaim exact verification");
+            for(size_t i=0;i<n;i++){
+                const struct page_region *r=&a->dirty_regions[i];
+                CHECK(madvise((void *)(uintptr_t)r->start,r->end-r->start,MADV_DONTNEED)==0,"Kage discard private dirty range");
+                a->kage_reclaimed_pages+=(r->end-r->start)/4096;
+            }
+            CHECK(!memcmp(a->track_base,a->resident_image,a->tracked_len),"Kage post-reclaim exact verification");
+            ++a->kage_reclaims;
+        }
+        epoch_clear(a);tracked_arm_ns+=ns()-t;++epoch_rearms;
     }
 }
 static void tracked_release(arena *a){
     if(a->uffd<0)return;
+    if(a->kage_shadow)fprintf(stderr,"TENSEKAI_KAGE_DRAINED owner=%u world=%d reclaims=%llu pages=%llu\n",owner_rank,a->marker,(unsigned long long)a->kage_reclaims,(unsigned long long)a->kage_reclaimed_pages);
     struct uffdio_range range={.start=(uintptr_t)a->track_base,.len=a->tracked_len};
     CHECK(ioctl(a->uffd,UFFDIO_UNREGISTER,&range)==0,"tracked unregister");
     close(a->uffd);close(a->pagemap);free(a->dirty_regions);free(a->epoch_seen);free(a->epoch_now);
@@ -738,7 +765,7 @@ static void require_no_native_leases(void){
  * The working arena, TSRM/GC/native tables, pointers and every mutable byte
  * retain their original per-world ownership and virtual addresses. A sealed
  * first image is the process/app/generation reference. Compare complete bytes,
- * never hashes alone; no writable shared mapping or COW working arena. */
+ * never hashes alone. Kage optionally maps the same sealed physical pages as\n * MAP_PRIVATE working shadows; virtual addresses and all external state remain private. */
 static bool shared_image_enabled;
 static pthread_mutex_t shared_image_lock=PTHREAD_MUTEX_INITIALIZER;
 static int shared_image_fd=-1;
@@ -801,6 +828,26 @@ static void seal_shared_image(arena *a,int id){
     }
     CHECK(!memcmp(image,a->track_base,a->image_len),"deduplicated baseline byte equality");
     a->resident_image=image;
+    if(epoch_k==128){
+        const size_t len=(a->image_len+PAGE-1)&~(size_t)(PAGE-1);
+        CHECK(len<=CAPACITY+a->prefix,"Kage arena bounds");
+        // The sealed image includes a zero-filled tail. Confirm the entire
+        // rounded range, then replace only the already reserved owned arena.
+        CHECK(!memcmp(image,a->track_base,len),"Kage pre-map exact bytes");
+        void *shadow=mmap(a->track_base,len,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,a->fd,0);
+        CHECK(shadow==a->track_base,"Kage private world source map");
+        for(size_t i=0;i<pages;){
+            size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+            if(same[i]){
+                void *p=mmap(a->track_base+i*PAGE,(end-i)*PAGE,PROT_READ|PROT_WRITE,
+                             MAP_PRIVATE|MAP_FIXED,shared_image_fd,(off_t)(i*PAGE));
+                CHECK(p==a->track_base+i*PAGE,"Kage private shared source map");
+            }
+            i=end;
+        }
+        CHECK(!memcmp(image,a->track_base,len),"Kage post-map exact bytes");
+        a->kage_shadow=true;
+    }
     fprintf(stderr,"TENSEKAI_SHARED_BASELINE owner=%u slot=%d pages=%zu identical=%zu shared=%zu runs=%zu\n",owner_rank,id,pages,identical,mapped,runs);
     free(same);
 }
