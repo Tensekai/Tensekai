@@ -88,7 +88,7 @@ jobs:
       - name: Exact old and optimized adapter request equivalence
         run: |
           set -euo pipefail
-          test "$(git -C _optimized_adapter rev-parse HEAD)" = "2b3e3bf458fa88731ae34ba62f27f12f88a94764"
+          test "$(git -C _optimized_adapter rev-parse HEAD)" = "8cf763defb21586a499f841311126161f515d4c3"
           runtime/php -n tests/stage2-adapter-metadata-equivalence.php "$RUNNER_TEMP/framework-app/vendor/autoload.php" "$PWD/_official_adapter/src/SnapshotDispatcher.php" "$PWD/_optimized_adapter/src/SnapshotDispatcher.php" | tee results/adapter-equivalence.log
       - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
         run: |
