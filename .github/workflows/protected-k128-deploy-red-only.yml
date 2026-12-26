@@ -1,0 +1,146 @@
+name: Protected K128 deploy red-only qualification
+on:
+  push:
+    branches: [ci/protected-k128-deploy-c-20261226]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime toolchain
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
+      - name: Train actual product and Classic with PHP and Rust PGO
+        run: |
+          rustup component add llvm-tools-preview
+          bash -n scripts/probe-product-pgo.sh
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          bash scripts/probe-product-pgo.sh
+          bash scripts/build-master.sh
+          runtime=benchmark-results/probe-product-pgo/runtime
+          cp target/master/release/phrunner-master "$runtime/"
+          (cd "$runtime"; sha256sum phrunner-master >> SHA256SUMS)
+          test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-product-pgo-evidence
+          path: |
+            benchmark-results/probe-product-pgo/*.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: benchmark-results/probe-product-pgo/runtime
+          if-no-files-found: error
+  gate:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [deploy]
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: root-ci-password
+          MYSQL_DATABASE: isekai
+          MYSQL_USER: isekai
+          MYSQL_PASSWORD: isekai-ci-password
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: isekai
+          POSTGRES_USER: isekai
+          POSTGRES_PASSWORD: isekai-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U isekai" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+      - name: Verify exact artifact
+        run: |
+          set -euo pipefail
+          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
+          (cd runtime; sha256sum -c SHA256SUMS)
+          chmod +x runtime/phrunner runtime/php runtime/phrunner-master
+          install -m 0755 scripts/sakerserver runtime/tensekai
+          ldd runtime/phrunner | tee libraries.log
+          ! grep -q 'not found' libraries.log
+          mkdir -p results
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+      - name: Exercise actual core
+        env:
+          GATE: ${{ matrix.gate }}
+          ISEKAI_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+          PHP_INI_SCAN_DIR: ''
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          bin="$PWD/runtime/phrunner"
+          isekai_env=(TENSEKAI_TEST_CORE_DEFAULT=1)
+          case "$GATE" in
+            classic)
+              timeout 120s python3 tests/classic_pgo_gate.py "$bin" holdout results/classic.log
+              timeout 180s python3 tests/classic_native_response.py "$bin" results/response.log
+              timeout 180s python3 tests/classic_deploy_cache.py "$bin" results/cache
+              timeout 120s python3 tests/core_adapter_registration.py "$bin"
+              ;;
+            deploy)
+              sudo timeout 720s python3 -u tests/k128_hot_deploy.py "$bin" "$PWD/runtime/phrunner-master" | tee results/deploy.log
+              grep -q TENSEKAI_K128_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_SOURCE_HOT_DEPLOY_OK results/deploy.log
+              grep -q TENSEKAI_K128_NESTED_RESET_OK results/deploy.log
+              ;;
+            isolation)
+              timeout 120s python3 experiments/isekai-tsrm/main-client.py "$bin" | tee results/main.log
+              grep -q SAKER_FIXED32_MAIN_GATE_OK results/main.log
+              for owners in 1 4; do
+                env "${isekai_env[@]}" timeout 120s python3 experiments/isekai-tsrm/accelerator-client.py "$bin" "$owners" tracing | tee "results/accelerator-$owners.log"
+                grep -q "ISEKAI_ACCELERATOR_GATE_OK owners=$owners jit=tracing" "results/accelerator-$owners.log"
+              done
+              ;;
+            mysql)
+              SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql.log
+              grep -q ISEKAI_SYNC_MYSQL_GATE_OK results/mysql.log
+              grep -q "ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled=1 fast_first=True" results/mysql.log
+              ISEKAI_NATIVE_FD_CANCEL_GATE=1 SAKER_ISEKAI_ADAPTIVE=0 ISEKAI_MYSQL_FIBER_GATE=1 env "${isekai_env[@]}" timeout 150s python3 experiments/isekai-tsrm/sync-mysql-client.py "$bin" 1 tracing | tee results/mysql-cancel.log
+              grep -q TENSEKAI_NATIVE_FD_CANCEL_GATE_OK results/mysql-cancel.log
+              ;;
+            postgres|dual)
+              kind=pg
+              [[ "$GATE" != dual ]] || kind=dual
+              for owners in 1 4; do
+                SAKER_ISEKAI_ADAPTIVE=0 env "${isekai_env[@]}" timeout 150s python3 "experiments/isekai-tsrm/sync-$kind-client.py" "$bin" "$owners" tracing | tee "results/$kind-$owners.log"
+                grep -q "ISEKAI_SYNC_${kind^^}_GATE_OK owners=$owners jit=tracing" "results/$kind-$owners.log"
+              done
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: consolidated-${{ matrix.gate }}
+          path: results
