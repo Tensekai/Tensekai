@@ -1,0 +1,106 @@
+name: MySQL buffered stream red-only fixture retry
+on:
+  push:
+    branches: [ci/31b8faf-mysql-stream-fixture-20261226]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  framework:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: stream-root-ci-only
+          MYSQL_DATABASE: stream
+          MYSQL_USER: stream
+          MYSQL_PASSWORD: stream-ci-only
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: stream
+          POSTGRES_PASSWORD: stream-ci-only
+          POSTGRES_DB: stream
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U stream" --health-interval=10s --health-timeout=5s --health-retries=10
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [laravel, symfony]
+        driver: [mysql]
+        include:
+          - framework: laravel
+            package: laravel/framework
+            version: 13.46.0
+            adapter: ba69c6d9043af256ff86e6f612c87f12ba7ed7eb
+          - framework: symfony
+            package: symfony/framework-bundle
+            version: 8.2.1
+            adapter: eafac8ab2aefa5d42023d1c20353cb52b2b2e603
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: official-adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          path: runtime
+          run-id: 51873972933
+          github-token: ${{ github.token }}
+      - name: Install runtime dependencies and official Composer package
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+          ADAPTER_SHA: ${{ matrix.adapter }}
+        run: |
+          set -euo pipefail
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat runtime/core-sha.txt)" = "31b8faf07ad4ef914f4b1e25bea2c5f393990b70"
+          test "$(git -C official-adapter rev-parse HEAD)" = "$ADAPTER_SHA"
+          chmod +x runtime/phrunner runtime/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y openssl libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          mkdir -p vendor-install results
+          python3 - <<'PY'
+          import json,os,pathlib
+          name='tensekai/adapter-'+os.environ['FRAMEWORK']
+          require={os.environ['PACKAGE']:os.environ['VERSION'],name:'dev-main'}
+          if os.environ['FRAMEWORK']=='symfony':
+              require.update({'symfony/runtime':'8.2.1','symfony/console':'8.2.1','symfony/mime':'^8.2','doctrine/dbal':'^4.3'})
+          data={'name':'tensekai/stream-gate','require':require,'config':{'platform':{'php':'8.5.13'},'allow-plugins':{'symfony/runtime':True}},
+                'repositories':[{'type':'path','url':str(pathlib.Path('official-adapter').resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]}
+          pathlib.Path('vendor-install/composer.json').write_text(json.dumps(data))
+          PY
+          runtime/php -n "$(command -v composer)" --working-dir=vendor-install install --no-dev --no-interaction --prefer-dist
+          cp runtime/core-sha.txt runtime/SHA256SUMS results/
+          cp vendor-install/composer.lock results/
+          printf '%s\n' "$ADAPTER_SHA" > results/adapter-sha.txt
+      - name: Native session, shutdown, uploads, streaming, TLS and K128
+        env:
+          BUFFERED_STREAM_DB_DRIVER: ${{ matrix.driver }}
+          BUFFERED_STREAM_MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        run: |
+          python3 -u tests/buffered_stream.py runtime/phrunner "${{ matrix.framework }}" "$PWD/vendor-install/vendor" results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buffered-stream-${{ matrix.framework }}-${{ matrix.driver }}
+          path: |
+            results/*.log
+            results/*.txt
+            results/composer.lock
+            results/fixture/*.json
+

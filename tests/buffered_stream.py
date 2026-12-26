@@ -92,7 +92,13 @@ env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',SAKER_FIXTURE_DB='0',
            BUFFERED_STREAM_EVENTS=str(events),BUFFERED_STREAM_FILE=str(file),PHRUNNER_DB_POOL_MAX_TOTAL='4')
 driver=os.environ.get('BUFFERED_STREAM_DB_DRIVER','postgres')
 if driver=='mysql':
-    rsa=subprocess.check_output(['docker','exec',os.environ['BUFFERED_STREAM_MYSQL_SERVICE'],'cat','/var/lib/mysql/public_key.pem'],text=True).strip()
+    # Copy the public key as a file rather than carrying docker exec's raw
+    # output in a process environment. Canonicalize and validate the actual
+    # server key before supplying it to the native authentication driver.
+    keyfile=out/'mysql-public-key.pem'
+    subprocess.run(['docker','cp',os.environ['BUFFERED_STREAM_MYSQL_SERVICE']+':/var/lib/mysql/public_key.pem',str(keyfile)],check=True)
+    rsa=subprocess.check_output(['openssl','pkey','-pubin','-in',str(keyfile),'-pubout'],text=True).strip()
+    assert rsa.startswith('-----BEGIN PUBLIC KEY-----') and rsa.endswith('-----END PUBLIC KEY-----') and '\0' not in rsa, 'invalid MySQL public key fixture'
     env.update(BUFFERED_STREAM_DB_DRIVER='mysql',PHRUNNER_MYSQL_POOL_COUNT='1',PHRUNNER_MYSQL_POOL_1_NAME='stream',
                PHRUNNER_MYSQL_POOL_1_MAX='4',PHRUNNER_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',PHRUNNER_MYSQL_POOL_1_RSA_PUBLIC_KEY=rsa,
                PHRUNNER_MYSQL_POOL_1_UPSTREAM='127.0.0.1:3306',PHRUNNER_MYSQL_POOL_1_USER='stream',
