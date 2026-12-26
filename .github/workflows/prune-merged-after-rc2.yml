@@ -1,0 +1,75 @@
+name: Prune only verified merged obsolete branches
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths: [.github/workflows/prune-merged-after-rc2.yml]
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: branch-inventory
+          run-id: '51983399040'
+          github-token: ${{ github.token }}
+          path: inventory
+      - name: Fresh ancestry, open PR and run checks; delete with exact lease only
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, os
+          repo=os.environ['GH_REPO']
+          def gh(path):
+              return json.loads(subprocess.check_output(['gh','api','--paginate','--slurp',path],text=True))
+          original=json.load(open('inventory/branch-inventory.json'))
+          def protected_now():
+              protected={'main','master','docs/tensekai-nomenclature-audit','integration/php-upstream-automation'}
+              for page in gh(f'repos/{repo}/pulls?state=open&per_page=100'):
+                  for pr in page:
+                      protected.add(pr['base']['ref'])
+                      if (pr.get('head',{}).get('repo') or {}).get('full_name','').lower()==repo.lower(): protected.add(pr['head']['ref'])
+              for status in ['queued','in_progress','waiting','requested','pending']:
+                  for page in gh(f'repos/{repo}/actions/runs?status={status}&per_page=100'):
+                      for run in page['workflow_runs']:
+                          if (run.get('head_repository') or {}).get('full_name','').lower()==repo.lower(): protected.add(run['head_branch'])
+              return protected
+          branches={b['name']:b for page in gh(f'repos/{repo}/branches?per_page=100') for b in page}
+          protected=protected_now()
+          main=branches['main']['commit']['sha']
+          subprocess.run(['git','merge-base','--is-ancestor',original['main'],main],check=True)
+          for tag,expected in [('v0.3.0-rc.1','55c5f96b51b3cbf78bc067a320d4bed2f00d0d55'),('v0.3.0-rc.2','dbdd50a213985fb9f51ae0110492c0c88978e3f7'),('checkpoint/e34ad19-product-pgo','e34ad19f4d4dd9c6aefeb66ee88d225cbb2e5249'),('checkpoint/957c3e1-reactor-fifo','957c3e1d8bc120eda32bc52565a7319fa89583b5')]:
+              assert subprocess.check_output(['git','rev-parse',tag+'^{}'],text=True).strip()==expected,tag
+          deleted=[]; skipped=[]; failed=[]
+          for index,entry in enumerate(original['safe_merged']):
+              if index and index%25==0: protected=protected_now()
+              name=entry['name']; sha=entry['sha']; b=branches.get(name)
+              if name in protected or not b or b['protected'] or b['commit']['sha']!=sha:
+                  skipped.append(name);continue
+              ref='refs/heads/'+name
+              subprocess.run(['git','check-ref-format',ref],check=True)
+              if subprocess.run(['git','merge-base','--is-ancestor',sha,main]).returncode!=0:
+                  skipped.append(name);continue
+              result=subprocess.run(['git','push','--porcelain','--force-with-lease='+ref+':'+sha,'origin',':'+ref],text=True,capture_output=True)
+              if result.returncode==0: deleted.append(name)
+              else: failed.append({'name':name,'error':result.stderr.strip()[-300:]})
+          remaining={b['name'] for page in gh(f'repos/{repo}/branches?per_page=100') for b in page}
+          if any(n in remaining for n in deleted): raise RuntimeError('Deletion verification failed')
+          assert 'main' in remaining
+          out={'deleted':deleted,'skipped':skipped,'failed':failed,'remaining':len(remaining)}
+          print(json.dumps({k:len(v) if isinstance(v,list) else v for k,v in out.items()}))
+          with open('branch-prune-result.json','w') as f: json.dump(out,f,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: branch-prune-result
+          path: branch-prune-result.json
