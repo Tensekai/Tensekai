@@ -1,0 +1,22 @@
+name: Documentation and nomenclature inventory
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inventory actual tracked names and manual links
+        run: python3 scripts/audit-nomenclature.py results/nomenclature
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nomenclature-reference-inventory
+          path: results/nomenclature
