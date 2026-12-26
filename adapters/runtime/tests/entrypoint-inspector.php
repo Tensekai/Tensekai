@@ -49,3 +49,29 @@ try {
     }
 }
 echo 'TENSEKAI_STATIC_ENTRYPOINT_INSPECTION_OK cases='.count($cases)."\n";
+
+$snapshotPrefix='<?php require_once dirname(__DIR__).\'/vendor/autoload.php\'; ';
+$official=$snapshotPrefix.'if (\Tensekai\Adapters\Laravel\Laravel::serve(fn()=>require dirname(__DIR__).\'/bootstrap/app.php\')) return; echo "classic fallback";';
+$withVariables=$snapshotPrefix.'$factory=static function(){return new stdClass;}; $warmup=null; if (\Tensekai\Adapters\Laravel\Laravel::serve($factory,$warmup)) return;';
+$officialCases=[
+    'documented Laravel'=>[$official,'laravel'],
+    'explicit neutral closure'=>[$withVariables,'laravel'],
+    'Symfony import'=>['<?php use Tensekai\Adapters\Symfony\Symfony as Adapter; require __DIR__.\'/../vendor/autoload.php\'; if(Adapter::serve(static fn()=>new Kernel())){return;}','symfony'],
+    'root variable'=>['<?php $appRoot=dirname(__DIR__); require $appRoot.\'/vendor/autoload.php\'; if(\Tensekai\Adapters\Laravel\Laravel::serve(fn()=>require $appRoot.\'/bootstrap/app.php\'))return;','laravel'],
+    'adapter not invoked'=>[$snapshotPrefix.'echo "classic";','classic'],
+    'global side effect'=>[$snapshotPrefix.'file_put_contents('.$file.', "unwanted");'.substr($official,strlen($snapshotPrefix)),'classic'],
+    'eager factory argument'=>[$snapshotPrefix.'if(\Tensekai\Adapters\Laravel\Laravel::serve(makeApp()))return;','classic'],
+    'comment spoof'=>[$snapshotPrefix.'/* if(\Tensekai\Adapters\Laravel\Laravel::serve(fn()=>null))return; */ echo "classic";','classic'],
+    'unguarded registration'=>[$snapshotPrefix.'\Tensekai\Adapters\Laravel\Laravel::serve(fn()=>null);','classic'],
+    'foreign adapter'=>[str_replace('\Tensekai\Adapters\Laravel\Laravel','\Other\Laravel',$official),'classic'],
+    'non-composer include'=>[str_replace('/vendor/autoload.php','/other.php',$official),'classic'],
+    'no return guard'=>[str_replace('return;','echo "x";',$official),'classic'],
+];
+foreach($officialCases as $name=>[$source,$expected]){
+    $actual=Inspector::inspectSnapshot($source);
+    if($actual!==$expected)throw new RuntimeException("$name: expected $expected, got $actual");
+    if(Inspector::neutralPlan($source)!==null)throw new RuntimeException("$name: official adapter became literal plan");
+    clearstatcache(true,$marker);
+    if(file_exists($marker)){unlink($marker);throw new RuntimeException("$name: app code executed");}
+}
+echo 'TENSEKAI_OFFICIAL_SNAPSHOT_DISCOVERY_OK cases='.count($officialCases)."\n";

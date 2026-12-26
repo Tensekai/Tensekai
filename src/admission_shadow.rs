@@ -18,7 +18,7 @@ const POLL:Duration=Duration::from_millis(250);
 const PHP_TIME:Duration=Duration::from_millis(750);
 const PASS_TIME:Duration=Duration::from_secs(2);
 
-fn run_tool(php:&Path,bytes:&[u8],stop:&AtomicBool,deadline:Instant,neutral_version:Option<&str>)->io::Result<Vec<u8>>{
+fn run_tool(php:&Path,bytes:&[u8],stop:&AtomicBool,deadline:Instant,neutral_version:Option<&str>,snapshot:bool)->io::Result<Vec<u8>>{
     if stop.load(Ordering::Relaxed)||Instant::now()>=deadline{return Err(io::ErrorKind::Interrupted.into())}
     let fd=unsafe{libc::memfd_create(c"tensekai-source".as_ptr(),libc::MFD_CLOEXEC)};
     if fd<0{return Err(io::Error::last_os_error())}
@@ -33,6 +33,11 @@ if (!\PHP_ZTS || \PHP_VERSION !== $argv[1]) exit(12);
 $source = stream_get_contents(\STDIN, EntrypointInspector::MAX_BYTES + 1);
 $plan = \json_encode(\is_string($source) ? EntrypointInspector::neutralPlan($source) : null, \JSON_THROW_ON_ERROR);
 echo \strlen($plan) <= 4096 ? $plan : 'null';
+"#);
+    }else if snapshot{
+        code.push_str(r#"
+$source = stream_get_contents(\STDIN, EntrypointInspector::MAX_BYTES + 1);
+echo \is_string($source) ? EntrypointInspector::inspectSnapshot($source) : 'classic';
 "#);
     }else{
         code.push_str(r#"
@@ -61,8 +66,17 @@ echo \is_string($source) ? EntrypointInspector::inspect($source) : 'classic';
     }
 }
 
+pub(crate) fn inspect_snapshot_adapter(php:&Path,source:&[u8])->io::Result<Option<&'static str>> {
+    match run_tool(php,source,&AtomicBool::new(false),Instant::now()+PASS_TIME,None,true)?.as_slice() {
+        b"laravel"=>Ok(Some("laravel")),
+        b"symfony"=>Ok(Some("symfony")),
+        b"classic"=>Ok(None),
+        _=>Err(io::Error::other("invalid snapshot inspector output")),
+    }
+}
+
 fn run(php:&Path,bytes:&[u8],stop:&AtomicBool,deadline:Instant)->io::Result<Candidate>{
-    match run_tool(php,bytes,stop,deadline,None)?.as_slice(){
+    match run_tool(php,bytes,stop,deadline,None,false)?.as_slice(){
         b"combined-candidate"=>Ok(Candidate::Combined),
         b"split-candidate"=>Ok(Candidate::Split),
         b"classic"=>Ok(Candidate::Classic),
@@ -102,7 +116,7 @@ fn valid_literal(value:&serde_json::Value,depth:usize,nodes:&mut usize)->bool{
 
 pub(crate) fn bind_neutral_plan(cli:&File,version:&str,source:&[u8],scope:[u8;32])->Option<crate::managed_plan_wire::Offer>{
     let executable=PathBuf::from(format!("/proc/self/fd/{}",cli.as_raw_fd()));
-    let out=run_tool(&executable,source,&AtomicBool::new(false),Instant::now()+PASS_TIME,Some(version)).ok()?;
+    let out=run_tool(&executable,source,&AtomicBool::new(false),Instant::now()+PASS_TIME,Some(version),false).ok()?;
     let plan:LiteralPlan=serde_json::from_slice(&out).ok()?;
     let mut nodes=0;
     if plan.schema!=1||!matches!(plan.shape.as_str(),"combined-candidate"|"split-candidate")||

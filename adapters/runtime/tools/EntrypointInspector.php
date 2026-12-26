@@ -22,6 +22,13 @@ final class EntrypointInspector
         return self::fromSource($source)?->entrypoint(false) ?? 'classic';
     }
 
+    /** Official snapshot declaration, separate from legacy neutral plans.
+     * A positive result permits attempting bootstrap, never request replay. */
+    public static function inspectSnapshot(string $source): string
+    {
+        return self::fromSource($source)?->snapshotEntrypoint() ?? 'classic';
+    }
+
     /**
      * Compile a narrow, side-effect-free bootstrap value as data. This is
      * not a PHP execution plan or authorization to run the request handler.
@@ -181,6 +188,123 @@ final class EntrypointInspector
             return [true, $value];
         }
         return [false, null];
+    }
+
+    // Accept the documented Composer front controller. Arbitrary code
+    // before the guard is intentionally not a snapshot candidate.
+    private function snapshotEntrypoint(): string
+    {
+        if (!$this->take(T_OPEN_TAG)) return 'classic';
+        if ($this->take(T_DECLARE) && !($this->take('(') && $this->take(T_STRING,'strict_types')
+            && $this->take('=') && $this->take(T_LNUMBER,'1') && $this->take(')') && $this->take(';'))) return 'classic';
+        $aliases=[];$values=[];$loaded=false;
+        while ($this->at < count($this->tokens)) {
+            $start=$this->at;
+            if ($this->take(T_USE)) {
+                $token=$this->tokens[$this->at++]??null;
+                if (!is_array($token)||!in_array($token[0],[T_NAME_QUALIFIED,T_NAME_FULLY_QUALIFIED],true)) return 'classic';
+                $name=ltrim($token[1],'\\');$alias=substr($name,strrpos($name,'\\')+1);
+                if ($this->take(T_AS)) {
+                    $a=$this->tokens[$this->at++]??null;
+                    if (!is_array($a)||$a[0]!==T_STRING) return 'classic';
+                    $alias=$a[1];
+                }
+                if (!$this->take(';')||isset($aliases[$alias])) return 'classic';
+                $aliases[$alias]=$name;continue;
+            }
+            if ($this->take(T_REQUIRE)||$this->take(T_REQUIRE_ONCE)) {
+                if ($loaded||!$this->composerAutoload($values)||!$this->take(';')) return 'classic';
+                $loaded=true;continue;
+            }
+            $token=$this->tokens[$this->at]??null;
+            if (is_array($token)&&$token[0]===T_VARIABLE) {
+                ++$this->at;$name=$token[1];
+                if (isset($values[$name])||!$this->take('=')) return 'classic';
+                if ($this->snapshotCallable()) $values[$name]='callable';
+                elseif ($this->take(T_STRING,'null')) $values[$name]='null';
+                elseif ($this->snapshotRoot()) $values[$name]='root';
+                else return 'classic';
+                if (!$this->take(';')) return 'classic';
+                continue;
+            }
+            if (!$this->take(T_IF)||!$loaded||!$this->take('(')) return 'classic';
+            $class=$this->tokens[$this->at++]??null;
+            if (!is_array($class)||!in_array($class[0],[T_NAME_FULLY_QUALIFIED,T_STRING],true)) return 'classic';
+            $fq=$class[0]===T_NAME_FULLY_QUALIFIED?ltrim($class[1],'\\'):($aliases[$class[1]]??'');
+            $kind=match($fq){
+                'Tensekai\\Adapters\\Laravel\\Laravel'=>'laravel',
+                'Tensekai\\Adapters\\Symfony\\Symfony'=>'symfony',
+                default=>'classic',
+            };
+            if ($kind==='classic'||!$this->take(T_DOUBLE_COLON)||!$this->take(T_STRING,'serve')||!$this->take('(')) return 'classic';
+            if (!$this->snapshotArgument($values,false)) return 'classic';
+            if ($this->take(',')&&!$this->snapshotArgument($values,true)) return 'classic';
+            if (!$this->take(')')||!$this->take(')')) return 'classic';
+            $block=$this->take('{');
+            if (!$this->take(T_RETURN)||!$this->take(';')||($block&&!$this->take('}'))) return 'classic';
+            return $kind;
+        }
+        return 'classic';
+    }
+
+    private function snapshotRoot(): bool
+    {
+        $at=$this->at;
+        if ($this->take(T_STRING,'dirname')&&$this->take('(')&&$this->take(T_DIR)&&$this->take(')')) return true;
+        $this->at=$at;
+        return false;
+    }
+
+    private function composerAutoload(array $values): bool
+    {
+        $at=$this->at;
+        if ($this->snapshotRoot()&&$this->take('.')&&$this->take(T_CONSTANT_ENCAPSED_STRING,"'/vendor/autoload.php'")) return true;
+        $this->at=$at;
+        if ($this->take(T_DIR)&&$this->take('.')&&$this->take(T_CONSTANT_ENCAPSED_STRING,"'/../vendor/autoload.php'")) return true;
+        $this->at=$at;
+        $t=$this->tokens[$this->at]??null;
+        if (is_array($t)&&$t[0]===T_VARIABLE&&($values[$t[1]]??null)==='root') {
+            ++$this->at;return $this->take('.')&&$this->take(T_CONSTANT_ENCAPSED_STRING,"'/vendor/autoload.php'");
+        }
+        return false;
+    }
+
+    private function snapshotCallable(): bool
+    {
+        $at=$this->at;
+        $this->take(T_STATIC);
+        if ($this->take(T_FUNCTION)) {
+            if (!$this->balanced('(',')')) {$this->at=$at;return false;}
+            if ($this->take(T_USE)&&!$this->balanced('(',')')) {$this->at=$at;return false;}
+            if ($this->balanced('{','}')) return true;
+            $this->at=$at;return false;
+        }
+        if ($this->take(T_FN)&&$this->balanced('(',')')&&$this->take(T_DOUBLE_ARROW)) {
+            // A closure's expression is deferred; track nested punctuation.
+            // Stop before the enclosing argument or assignment delimiter.
+            $depth=0;$start=$this->at;
+            while ($this->at<count($this->tokens)) {
+                $t=$this->tokens[$this->at];
+                if ($depth===0&&in_array($t,[',',')',';'],true)) break;
+                if (in_array($t,['(','[','{'],true)) ++$depth;
+                elseif (in_array($t,[')',']','}'],true)) --$depth;
+                if ($depth<0) {$this->at=$at;return false;}
+                ++$this->at;
+            }
+            if ($this->at>$start&&$depth===0) return true;
+        }
+        $this->at=$at;return false;
+    }
+
+    private function snapshotArgument(array $values,bool $optional): bool
+    {
+        if ($this->snapshotCallable()) return true;
+        if ($optional&&$this->take(T_STRING,'null')) return true;
+        $t=$this->tokens[$this->at]??null;
+        if (!is_array($t)||$t[0]!==T_VARIABLE) return false;
+        $kind=$values[$t[1]]??null;
+        if ($kind!=='callable'&&!($optional&&$kind==='null')) return false;
+        ++$this->at;return true;
     }
 
     private function entrypoint(bool $neutral): string

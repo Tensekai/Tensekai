@@ -1,0 +1,20 @@
+name: Production snapshot declaration preflight
+on:
+  push:
+    branches: [integration/957c3e1-stage4-runtime-admission]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tokenize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: PHP tokenizer contract, no application code execution
+        run: |
+          php -v
+          php -l adapters/runtime/tools/EntrypointInspector.php
+          php adapters/runtime/tests/entrypoint-inspector.php
