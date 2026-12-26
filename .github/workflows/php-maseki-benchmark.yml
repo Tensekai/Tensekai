@@ -1,0 +1,83 @@
+name: PHP Maseki matched Classic and Isekai benchmarks
+on:
+  push:
+    branches: [integration/php-native-snapshot]
+    paths:
+      - '.github/workflows/php-maseki-benchmark.yml'
+      - 'benchmarks/plain-php-maseki.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [nosql, pg5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: 765adfc6fe76f50eeb08b7b9c86881129411d59f
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-php-maseki-release
+          run-id: 51963860363
+          github-token: ${{ github.token }}
+          path: candidate-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 51961190056
+          github-token: ${{ github.token }}
+          path: baseline-archive
+      - name: Verify exact archived binaries and matching CLI
+        run: |
+          set -euo pipefail
+          mkdir -p runtime baseline results
+          for dir in candidate-archive baseline-archive; do (cd "$dir"; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256); done
+          tar -xzf candidate-archive/phrunner-linux-x86_64.tar.gz -C runtime --strip-components=1
+          tar -xzf baseline-archive/phrunner-linux-x86_64.tar.gz -C baseline --strip-components=1
+          jq -e '.release == "c177de8c2eab4aa1e25068cdf108ef6e6b236762"' runtime/release-manifest.json
+          jq -e '.release == "55c5f96b51b3cbf78bc067a320d4bed2f00d0d55"' baseline/release-manifest.json
+          for dir in runtime baseline; do
+            (cd "$dir"; sha256sum -c release-manifest.sha256)
+            test "$(sha256sum "$dir/phrunner" | cut -d' ' -f1)" = "$(jq -r '.files.phrunner.sha256' "$dir/release-manifest.json")"
+            test "$(sha256sum "$dir/php-cli" | cut -d' ' -f1)" = "$(jq -r '.files["php-cli"].sha256' "$dir/release-manifest.json")"
+          done
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Build matched reference servers
+        run: |
+          bash scripts/build-competitive-images.sh fpm franken
+          docker build -f benchmark-preflight/docker/apache.Dockerfile -t saker-competitive-apache .
+          docker run --rm saker-competitive-fpm php -v
+          docker run --rm saker-competitive-apache php -v
+          docker run --rm --entrypoint php saker-competitive-franken -v
+          docker image inspect saker-competitive-fpm saker-competitive-apache saker-competitive-franken --format '{{.Id}} {{json .RepoDigests}}' > results/comparator-images.txt
+      - name: Start isolated PostgreSQL with actual query wait
+        if: matrix.workload == 'pg5'
+        run: |
+          docker run -d --name tensekai-plain-bench-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-plain-bench-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-plain-bench-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+      - name: Four matched repetitions C64 with every response validated
+        run: |
+          python3 -m py_compile benchmarks/plain-php-maseki.py
+          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/plain-php-maseki.py "$PWD/runtime" "$PWD/baseline" "$PWD/_php_maseki" "$PWD/results" "${{ matrix.workload }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plain-php-${{ matrix.workload }}
+          path: results
