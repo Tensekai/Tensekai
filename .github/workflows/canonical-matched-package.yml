@@ -57,7 +57,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: probe-owner-pgo-runtime
-          run-id: 51974174588
+          run-id: 51979523006
           github-token: ${{ github.token }}
           path: runtime
       - uses: actions/download-artifact@v4
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           for dir in runtime baseline archive; do (cd "$dir"; sha256sum -c SHA256SUMS); chmod +x "$dir/php"; done
           chmod +x runtime/tensekai-runtime baseline/phrunner archive/phrunner
-          test "$(cat runtime/core-sha.txt)" = 96c7d3079ec512631ee514de1664c1eabf5f3daf
+          test "$(cat runtime/core-sha.txt)" = dbdd50a213985fb9f51ae0110492c0c88978e3f7
           # Test-only invocation bridge. Never ship an obsolete launcher or
           # reintroduce the old runtime environment aliases into Tensekai.
           cat > runtime/phrunner <<'PYSHIM'
@@ -131,6 +131,10 @@ jobs:
           # These canaries have to exist in the exact fixture; keep the same
           # definition as the qualified stage-20 comparison.
           python3 scripts/prepare-pair-canaries.py "${{ matrix.framework }}" "$RUNNER_TEMP/framework-app"
+          if [[ "${{ matrix.framework }}" == symfony && "${{ matrix.mode }}" == classic && "${{ matrix.driver }}" == none ]]; then
+            test "$(grep -c "^repetitions=4$" benchmarks/final-unified-symfony.py)" = 1
+            sed -i "s/^repetitions=4$/repetitions=8/" benchmarks/final-unified-symfony.py
+          fi
           SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u "benchmarks/final-unified-${{ matrix.framework }}.py" "${{ matrix.framework }}" "${{ matrix.driver }}" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
