@@ -311,7 +311,7 @@ def launch(arm,folder,profile=False,syscalls=False):
         src=adapter_boot.read_text()
         anchor="            $nativeLifecycle = function_exists('tensekai_snapshot_cleanup')"
         assert src.count(anchor)==1
-        service=r"""            // Disposable fixture only: resolve actual stock services, not routing actions.
+        service_code=r"""            // Disposable fixture only: resolve actual stock services, not routing actions.
             // The fixture uses a neutral array session with no credentials.
             $auth=$app->make('auth');
             if($auth::class!==\Illuminate\Auth\AuthManager::class)throw new \RuntimeException('Nonstock auth fixture');
@@ -331,7 +331,7 @@ def launch(arm,folder,profile=False,syscalls=False):
             }
             unset($i,$response);
 """
-        adapter_boot.write_text(src.replace(anchor,service+(calls if arm.endswith('-servicecalls') else '')+anchor))
+        adapter_boot.write_text(src.replace(anchor,service_code+(calls if arm.endswith('-servicecalls') else '')+anchor))
     docker=arm.startswith('franken') or arm=='nginx-fpm'
     promoted=arm.startswith('tensekai-release-')
     product=arm.startswith('tensekai-worker')
