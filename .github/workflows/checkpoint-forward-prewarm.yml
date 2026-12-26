@@ -1,4 +1,4 @@
-name: Frozen checkpoint forward: isolate real application prewarm
+name: Frozen checkpoint forward - isolate real application prewarm
 on:
   push:
     branches: [integration/checkpoint-forward-20261226]
