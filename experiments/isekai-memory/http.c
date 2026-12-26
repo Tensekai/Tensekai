@@ -180,9 +180,15 @@ int tensei_configure_restore_verification(uint64_t interval,uint64_t step){
     return 1;
 }
 #endif
-int tensei_global_init(const char *ini){
+static int tensei_global_init_impl(const char *ini){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(!product_snapshot_profile){
+#endif
     CHECK(getenv("GITHUB_ACTIONS")&&!strcmp(getenv("GITHUB_ACTIONS"),"true"),"CI only");
     read_literal_plan();
+#ifdef TENSEKAI_PRODUCT_PROBE
+    }
+#endif
     CHECK(!literal_plan_len||!getenv("TENSEI_Z2_PRIME"),"literal plan forbids root priming");
     php_embed_module.php_ini_ignore_cwd=1;
     php_embed_module.php_ini_path_override=(char*)ini;
@@ -192,18 +198,49 @@ int tensei_global_init(const char *ini){
     pr_pg_probe_tracking_enable();
     pr_mysqlnd_install();
 #endif
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(!product_snapshot_profile&&getenv("TENSEI_Z2_PRIME")&&!strcmp(getenv("TENSEI_Z2_PRIME"),"1")){
+#else
     if(getenv("TENSEI_Z2_PRIME")&&!strcmp(getenv("TENSEI_Z2_PRIME"),"1")){
+#endif
         /* Compile only, never execute application bootstrap in the root. */
         eval_ok("foreach (['vendor/symfony/http-foundation/Request.php','vendor/symfony/http-foundation/Response.php','vendor/symfony/http-kernel/HttpKernel.php','vendor/symfony/http-kernel/Controller/ArgumentResolver.php','vendor/symfony/http-kernel/EventListener/RouterListener.php'] as $p) { if (!opcache_compile_file(getenv('TENSEI_APP').'/'.$p)) throw new Exception('prime failed'); } unset($p);","Z2 root compile prime");
         fprintf(stderr,"TENSEI_Z2_PRIME_OK\\n");
     }
     return 1;
 }
+int tensei_global_init(const char *ini){return tensei_global_init_impl(ini);}
+#ifdef TENSEKAI_PRODUCT_PROBE
+extern void pr_isekai_enable_product_fifo(void);
+/* Called only by admitted Rust startup before owner creation. Not an env
+ * override, and the path is the exact validated application entrypoint. */
+int tensei_global_init_product(const char *ini,const char *bootstrap){
+    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/')return 0;
+    size_t n=strlen(bootstrap);if(!n||n>4096)return 0;
+    product_bootstrap_eval=malloc(2*n+16);
+    if(!product_bootstrap_eval)return 0;
+    char *out=product_bootstrap_eval;
+    memcpy(out,"require '",9);out+=9;
+    for(size_t i=0;i<n;i++){
+        unsigned char c=(unsigned char)bootstrap[i];
+        if(c<32||c==127){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
+        if(c=='\\'||c=='\'')*out++='\\';
+        *out++=(char)c;
+    }
+    *out++='\'';*out++=';';*out=0;
+    product_snapshot_profile=true;
+    pr_isekai_enable_product_fifo();
+    return tensei_global_init_impl(ini);
+}
+#endif
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
     pr_mysqlnd_uninstall();
 #endif
     php_embed_shutdown();
+#ifdef TENSEKAI_PRODUCT_PROBE
+    free(product_bootstrap_eval);product_bootstrap_eval=NULL;
+#endif
 }
 
 #ifdef TENSEKAI_PRODUCT_PROBE
@@ -276,7 +313,7 @@ static void stage1_registration_seed(void){
 }
 static void stage1_create_http_world(int id){
     if(stage1_registration_enabled){
-        create_with_seed(id,"require getenv('TENSEI_BOOTSTRAP');",NULL,stage1_registration_seed);
+        create_with_seed(id,product_snapshot_profile?product_bootstrap_eval:"require getenv('TENSEI_BOOTSTRAP');",NULL,stage1_registration_seed);
         CHECK(!stage1_registration_target,"registration not closed");
         fprintf(stderr,"TENSEKAI_STAGE1_REGISTERED owner=%u world=%d\n",owner_rank,id);
     }else create_with_boot(id,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
@@ -287,9 +324,16 @@ int tensei_owner_init(uint32_t owner){
     owner_rank=owner;
     f0_profile=getenv("TENSEI_F0")&&!strcmp(getenv("TENSEI_F0"),"1");
     phase_enabled=!(getenv("TENSEI_PHASE_TELEMETRY")&&!strcmp(getenv("TENSEI_PHASE_TELEMETRY"),"0"));
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(product_snapshot_profile){f0_profile=false;phase_enabled=false;}
+#endif
     sample_seed=mix64(UINT64_C(0x20261215)^owner);
     (void)ts_resource(0);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *mode=product_snapshot_profile?"tracked":getenv("TENSEI_RESET_MODE");
+#else
     const char *mode=getenv("TENSEI_RESET_MODE");
+#endif
     http_mode=mode?mode:"cow";
     disposable=mode&&!strcmp(mode,"disposable");
     block_reset=mode&&!strcmp(mode,"resident-block");
@@ -297,7 +341,11 @@ int tensei_owner_init(uint32_t owner){
     light_verify=(block_reset||bulk_reset)&&getenv("TENSEI_GATE_ONLY")&&!strcmp(getenv("TENSEI_GATE_ONLY"),"1");
     tracked_reset=mode&&(!strcmp(mode,"tracked")||!strcmp(mode,"tracked-verified"));
     tracked_verify=mode&&!strcmp(mode,"tracked-verified");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *require_verified=product_snapshot_profile?NULL:getenv("TENSEI_REQUIRE_VERIFIED_FIXTURE");
+#else
     const char *require_verified=getenv("TENSEI_REQUIRE_VERIFIED_FIXTURE");
+#endif
     CHECK(!require_verified||!strcmp(require_verified,"1"),"invalid verified fixture setting");
     verified_fixture_required=require_verified!=NULL;
     verified_fixture_ready=false;
@@ -309,7 +357,11 @@ int tensei_owner_init(uint32_t owner){
     if(phase_enabled&&epoch_k){phases=calloc(64*epoch_k,sizeof(*phases));CHECK(phases,"phase telemetry allocation");}
     resident_reset=tracked_reset||block_reset||bulk_reset||(mode&&!strcmp(mode,"resident"));
     warm_diagnostic=mode&&!strcmp(mode,"warm-diagnostic");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    const char *diag=product_snapshot_profile?NULL:getenv("TENSEI_DIAG_COST");
+#else
     const char *diag=getenv("TENSEI_DIAG_COST");
+#endif
     if(diag){
         CHECK(warm_diagnostic&&(!strcmp(diag,"0")||!strcmp(diag,"1")||!strcmp(diag,"2")||!strcmp(diag,"3")),"diagnostic only");
         CHECK(getenv("TENSEI_NEUTRAL_CORPUS")&&!strcmp(getenv("TENSEI_NEUTRAL_CORPUS"),"1"),"diagnostic neutral only");
@@ -317,8 +369,8 @@ int tensei_owner_init(uint32_t owner){
     }
     CHECK(!mode||resident_reset||warm_diagnostic||disposable||!strcmp(mode,"cow"),"reset mode");
 #ifdef TENSEKAI_PRODUCT_PROBE
-    const char *stage1=getenv("TENSEI_REGISTERED_ADAPTER");
-    stage1_registration_enabled=stage1!=NULL;
+    const char *stage1=product_snapshot_profile?NULL:getenv("TENSEI_REGISTERED_ADAPTER");
+    stage1_registration_enabled=product_snapshot_profile||stage1!=NULL;
     CHECK(!stage1||(strcmp(stage1,"1")==0&&getenv("GITHUB_ACTIONS")&&strcmp(getenv("GITHUB_ACTIONS"),"true")==0&&tracked_reset&&epoch_k==128&&!disposable&&!warm_diagnostic&&!literal_plan_len),"native registration qualification only");
 #endif
     if(disposable){

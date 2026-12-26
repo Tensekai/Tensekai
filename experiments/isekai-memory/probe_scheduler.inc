@@ -30,11 +30,11 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
     CHECK(tensei_owner_init(owner)==1,"scheduler root");
     const char *historic=getenv("TENSEKAI_PROBE_HISTORIC_SCHEDULER");
-    CHECK(tracked_reset&&(tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
+    CHECK(tracked_reset&&(product_snapshot_profile||tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
           !phase_enabled&&!mm_census&&!mm_split&&!f0_profile&&!epoch_detail&&
           !literal_plan_len,"scheduler requires fully checked neutral K128");
     const char *ci=getenv("GITHUB_ACTIONS"),*stack_mode=getenv("TENSEKAI_CI_REUSE_FIBER_STACK");
-    sched_reuse_stacks=ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1");
+    sched_reuse_stacks=product_snapshot_profile||(ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1"));
     sched_width=width;
     for(unsigned i=0;i<width;i++){
         ZVAL_UNDEF(&sched_slots[i].fiber);

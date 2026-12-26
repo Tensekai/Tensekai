@@ -525,6 +525,8 @@ static NATIVE:RwLock<Option<NativeService>>=RwLock::new(None);
 // A synchronous checkout must never wait for a sibling suspended PHP
 // world on the same OS thread. Enabled only by the Fixed32 startup gate.
 static FIXED32_FAIL_FAST:AtomicBool=AtomicBool::new(false);
+static PRODUCT_SNAPSHOT_FIFO:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+pub fn enable_product_snapshot_fifo(){PRODUCT_SNAPSHOT_FIFO.store(true,std::sync::atomic::Ordering::Release);enable_fixed32_fail_fast();}
 pub fn enable_fixed32_fail_fast(){FIXED32_FAIL_FAST.store(true,Ordering::Release);}
 enum NativeIo { Duplex(tokio::io::DuplexStream), Physical(direct::Lease) }
 struct NativeStream {
@@ -579,7 +581,7 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    let async_reset=std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    let async_reset=PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"));
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}

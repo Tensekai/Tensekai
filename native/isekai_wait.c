@@ -142,12 +142,14 @@ int pr_isekai_wait_fd(int fd,uint64_t timeout_ms,int interest){
     return ok?1:-1;
 }
 
-/* Opt-in experiment; never suspend a normal Classic or nested PHP Fiber. */
+static int product_fifo_enabled;
+void pr_isekai_enable_product_fifo(void){product_fifo_enabled=1;}
+/* Qualified product or opt-in experiment; never suspend Classic or a nested PHP Fiber. */
 int pr_isekai_cooperative_acquire(void){
     static _Thread_local int enabled=-1;
     if(enabled<0){
         const char *ci=getenv("GITHUB_ACTIONS"),*mode=getenv("TENSEKAI_CI_COOPERATIVE_ACQUIRE");
-        enabled=ci&&!strcmp(ci,"true")&&mode&&!strcmp(mode,"1");
+        enabled=product_fifo_enabled||(ci&&!strcmp(ci,"true")&&mode&&!strcmp(mode,"1"));
     }
     return enabled&&pr_isekai_wait_active();
 }

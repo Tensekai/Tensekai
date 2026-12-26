@@ -106,6 +106,10 @@ impl SnapshotDeclaration {
             &&stamp(root,&self.manifest_path)==Some(self.manifest)
     }
 }
+pub(crate) fn snapshot_mode_requested(root:&File,mode_path:&Path)->Option<bool>{
+    let mode=stamp(root,mode_path)?;
+    Some(requested(&read_current(root,mode_path,mode,MODE_MAX)?))
+}
 pub(crate) fn discover_snapshot(root:&File,mode_path:&Path,script_path:&Path,php:&Path)->Option<SnapshotDeclaration>{
     if mode_path.file_name().and_then(|n|n.to_str())!=Some("Madosho"){return None}
     let mode=stamp(root,mode_path)?;

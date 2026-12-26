@@ -230,40 +230,40 @@ mod pressure_tests{
         assert_eq!(b,32);
     }
 }
-pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>){
+pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::SyncSender<()>,p:Arc<Persistent>,owner:usize,width:usize,wake:Option<Arc<crate::probe_wake::WakeHub>>,product:bool){
     struct FailClosed;
     impl Drop for FailClosed{fn drop(&mut self){if std::thread::panicking(){std::process::abort()}}}
     let _guard=FailClosed;
     let generation=p.generation().expect("probe scheduler generation");
     assert_eq!(unsafe{tensei_scheduler_owner_init(owner as u32,width as u32)},1);
     assert_eq!(p.generation().ok(),Some(generation));
-    let mode=std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").unwrap_or_else(|_|"tokio".to_owned());
+    let mode=if product{"reactor".to_owned()}else{std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").unwrap_or_else(|_|"tokio".to_owned())};
     let mut broker=match mode.as_str(){
         "tokio"=>{assert_eq!(broker::isekai_ready_init(),1);Waits::Tokio},
         "local"=>Waits::Local(local_wait::LocalWait::new(width)),
         "reactor"=>Waits::Local(local_wait::LocalWait::reactor(width,wake.as_ref().unwrap().fd(owner))),
         _=>panic!("invalid readiness backend")
     };
-    let profile=std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
+    let profile=!product&&std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let optimized=mode=="reactor";
-    let adaptive_grace=optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
-    let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
+    let adaptive_grace=!product&&optimized&&std::env::var("TENSEKAI_CI_READY_GRACE_ADAPTIVE").as_deref()==Ok("1");
+    let pressure=!product&&optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
     let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
-    let adaptive=matches!(mode.as_str(),"local"|"reactor")&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
-    let mut demand=std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
+    let adaptive=product||(matches!(mode.as_str(),"local"|"reactor")&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1"));
+    let mut demand=if product{Some(Demand::new(250_000))}else{std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
         assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
-    });
-    let metadata=std::env::var_os("TENSEI_REGISTERED_METADATA").is_some();
-    if metadata{assert!(std::env::var("TENSEI_REGISTERED_METADATA").as_deref()==Ok("1")&&std::env::var("TENSEI_REGISTERED_ADAPTER").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"),"registered metadata qualification only");}
-    let canonical_only=std::env::var_os("TENSEI_REGISTERED_CANONICAL_ONLY").is_some();
+    })};
+    let metadata=product||std::env::var_os("TENSEI_REGISTERED_METADATA").is_some();
+    if metadata&&!product{assert!(std::env::var("TENSEI_REGISTERED_METADATA").as_deref()==Ok("1")&&std::env::var("TENSEI_REGISTERED_ADAPTER").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"),"registered metadata qualification only");}
+    let canonical_only=!product&&std::env::var_os("TENSEI_REGISTERED_CANONICAL_ONLY").is_some();
     if canonical_only {assert!(metadata&&std::env::var("TENSEI_REGISTERED_CANONICAL_ONLY").as_deref()==Ok("1"),"canonical-aware adapter required");}
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
-    let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
+    let trace=!product&&std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
     let mut slots:Vec<Option<Box<Frame>>>=(0..width).map(|_|None).collect();
-    let reuse=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-        &&std::env::var("TENSEKAI_CI_REUSE_FRAMES").as_deref()==Ok("1");
+    let reuse=product||(std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        &&std::env::var("TENSEKAI_CI_REUSE_FRAMES").as_deref()==Ok("1"));
     let mut idle:Vec<Option<Box<Frame>>>=(0..width).map(|_|reuse.then(Frame::allocate)).collect();
     let mut reused=0u64;
     let mut seq=vec![0u64;width];let mut closed=false;
@@ -317,8 +317,9 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if p.generation().ok()!=Some(generation){
                 let _=job.reply.take().unwrap().send(plain(StatusCode::SERVICE_UNAVAILABLE,"Probe generation invalidated"));continue
             }
-            if job.body.len()>65536||!matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE"){
-                let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Unsupported fixture request"));continue
+            let method_ok=if product{matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE"|"PUT"|"PATCH"|"OPTIONS")}else{matches!(job.method.as_str(),"GET"|"HEAD"|"POST"|"DELETE")};
+            if job.body.len()>65536||!method_ok{
+                let _=job.reply.take().unwrap().send(plain(StatusCode::BAD_REQUEST,"Request outside buffered runtime limits"));continue
             }
             let mut f=match idle[id].take(){
                 Some(f)=>{reused+=1;f},None=>{assert!(!reuse);Frame::allocate()}

@@ -1052,7 +1052,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if args.iter().any(|x|x=="--help"||x=="-h"){
         println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
     }
-    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
+    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: mut inline_persistent,mut persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
     if handoff_sock.is_some()&&hosts.is_empty(){return Err("experimental handoff requires explicit site hosts".into())}
     let deploy_socket=std::env::var_os("TENSEKAI_DEPLOY_CONTROL_SOCKET").map(PathBuf::from);
@@ -1142,11 +1142,40 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }).collect();
     let default_script=scripts.get("/index.php").cloned();
     let mounts=routing::MountTable::from_entrypoints(scripts.iter().map(|(name,script)|(name.clone(),script.clone())));
+    // New snapshot admission is independent of fixture selectors. A local
+    // Madosho and a real official Composer front controller are both required.
+    // First production qualification is confined to one unprivileged app
+    // process; mixed mounts are left on Classic until separately qualified.
+    let mut snapshot_input=None;
+    if cfg!(feature="probe-owner-integration")&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none() {
+        if let Some(script)=default_script.as_ref(){
+            let root_fd=std::fs::File::open(&root)?;
+            if let Some(requested)=admission_watch::snapshot_mode_requested(&root_fd,&script.mode_path){
+                inline_persistent=false;persistent_auto=false;
+                if requested&&scripts.len()==1&&unsafe{libc::geteuid()}!=0{
+                    use std::os::unix::fs::MetadataExt;
+                    let executable=std::fs::canonicalize(std::env::current_exe()?)?;
+                    let cli=executable.parent().ok_or("runtime directory")?.join("php");
+                    let cli=std::fs::canonicalize(cli).ok().filter(|p|!p.starts_with(&root));
+                    if let Some(cli)=cli.filter(|p|std::fs::metadata(p).is_ok_and(|meta|
+                        meta.is_file()&&(meta.uid()==0||meta.uid()==unsafe{libc::geteuid()})&&meta.mode()&0o6022==0&&meta.mode()&0o111!=0)){
+                        let relative=Path::new(&script.filename).strip_prefix(&root)?;
+                        if let Some(declaration)=admission_watch::discover_snapshot(&root_fd,&script.mode_path,relative,&cli){
+                            println!("TENSEKAI_SNAPSHOT_DECLARED adapter={} entrypoint={}",declaration.adapter,script.name);
+                            inline_persistent=true;
+                            snapshot_input=Some((root_fd,declaration));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let legacy_persistent=std::env::var_os("PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").map(PathBuf::from);
     if persistent_bootstrap.is_some() && legacy_persistent.is_some(){
         return Err("set either php.persistent_bootstrap or the legacy environment variable, not both".into())
     }
     let legacy_path=persistent_bootstrap.or(legacy_persistent);
+    let legacy_configured=legacy_path.is_some();
     if persistent_auto&&legacy_path.is_some(){
         return Err("experimental automatic registration conflicts with legacy bootstrap".into())
     }
@@ -1196,7 +1225,21 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let core_transport=local.ip().is_loopback()&&!public_tls&&!public_http
         &&!pending_tls&&http3.is_none()
         &&(handoff_sock.is_none()||std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"));
-    let probe_owner=match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
+    let production_width=isekai.map_or(32,|v|v.count);
+    let production_snapshot=snapshot_input.is_some();
+    if production_snapshot&&(!core_transport||handoff_sock.is_some()||tls.is_some()||!php_enabled||
+        !(1..=4).contains(&threads)||!(2..=32).contains(&production_width)||
+        isekai.is_some_and(|v|v.prewarm_count()!=v.count)||inflight<threads*production_width||
+        !managed.is_empty()||proxy.is_some()||private_delivery.is_some()||!locked_ini.is_empty()||
+        !required_extensions.is_empty()||deploy_socket.is_some()||legacy_configured){
+        return Err("Snapshot profile requires the qualified isolated single-application buffered deployment".into())
+    }
+    if production_snapshot&&std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
+        k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
+        k.starts_with("SAKER_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))){
+        return Err("Snapshot profile rejects experimental runtime overrides".into())
+    }
+    let probe_owner=production_snapshot||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
         None=>false,
         Some(v) if v=="1"&&cfg!(feature="probe-owner-integration")
             &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1222,7 +1265,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if !probe_owner&&(restore_verify_interval!=1024||restore_verify_step!=1){
         return Err("restore verification tuning requires the original owner CI benchmark".into())
     }
-    let probe_mysql_scheduler=std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some()
+    let probe_mysql_scheduler=(production_snapshot||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some())
         &&std::env::var("PHRUNNER_MYSQL_POOL_COUNT").as_deref()==Ok("1");
     let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
         None=>false,
@@ -1303,7 +1346,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::set_var(key,value);
         }
         println!("TENSEKAI_CORE_DEFAULT_ACTIVE source=native-adapter");
-    }else if cfg!(feature="core-default")&&(inline_persistent||persistent_auto){
+    }else if !production_snapshot&&cfg!(feature="core-default")&&(inline_persistent||persistent_auto){
         eprintln!("TENSEKAI_CORE_DEFAULT_UNAVAILABLE source=unqualified-deployment-or-registration; retained existing lifecycle");
     }
     let http_k128=match std::env::var_os("TENSEKAI_HTTP_K128"){
@@ -1358,7 +1401,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let experimental_fixed32=match std::env::var_os("SAKER_EXPERIMENTAL_FIXED32"){
         None=>false,Some(v) if v=="1"=>true,Some(_)=>return Err("invalid Fixed32 opt-in".into())
     };
-    if isekai.is_some()&&!experimental_fixed32{
+    if isekai.is_some()&&!experimental_fixed32&&!production_snapshot{
         return Err("php.isekai currently requires SAKER_EXPERIMENTAL_FIXED32=1 in the experimental build".into())
     }
     let isekai_count=isekai.map_or(32,|v|v.count);
@@ -1442,8 +1485,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::set_var("SAKER_MYSQL_OWNER_RESET_EXPERIMENT","1");
             if probe_mysql_scheduler{std::env::set_var("PHRUNNER_NATIVE_MYSQL_FIBER_WAIT","1");}
         }
-        libpq_pool::enable_fixed32_fail_fast();
-        phrunner::mysql_wire::enable_fixed32_fail_fast();
+        if production_snapshot{
+            libpq_pool::enable_product_snapshot_fifo();
+            phrunner::mysql_wire::enable_product_snapshot_fifo();
+        }else{
+            libpq_pool::enable_fixed32_fail_fast();
+            phrunner::mysql_wire::enable_fixed32_fail_fast();
+        }
     }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{phrunner::mysql_wire::enable_fixed32_fail_fast();}
@@ -1571,12 +1619,21 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // installing mysqlnd hooks; PHP worker threads are still created later.
     #[cfg(feature="probe-owner-integration")]
     if probe_owner {
-        let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
-        if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
-            return Err("probe owner fixture path mismatch".into())
+        if production_snapshot {
+            let (fd,decl)=snapshot_input.as_ref().ok_or("missing snapshot admission")?;
+            if !decl.still_current(fd){return Err("Snapshot admission changed before activation".into())}
+            let p=persistent.as_ref().ok_or("missing snapshot entrypoint")?;
+            std::env::set_var("TENSEKAI_RUNTIME_MODE","isekai");
+            phrunner::mysql_wire::start_native_from_env()?;
+            probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step)?;
+        }else{
+            let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
+            if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
+                return Err("probe owner fixture path mismatch".into())
+            }
+            phrunner::mysql_wire::start_native_from_env()?;
+            probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?,restore_verify_interval,restore_verify_step)?;
         }
-        phrunner::mysql_wire::start_native_from_env()?;
-        probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?,restore_verify_interval,restore_verify_step)?;
     }
     if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
         phrunner::mysql_wire::start_native_from_env()?;
@@ -1610,7 +1667,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let (tx,rx)=crossbeam_channel::bounded::<Job>(http_admission_limit);
     #[cfg(feature="probe-owner-integration")]
-    let probe_wake=if probe_owner&&std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor"){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
+    let probe_wake=if probe_owner&&(production_snapshot||std::env::var("TENSEKAI_PROBE_WAIT_BACKEND").as_deref()==Ok("reactor")){Some(Arc::new(probe_wake::WakeHub::new(threads)?))}else{None};
     let admission=Arc::new(Semaphore::new(http_admission_limit));
     let profile=std::env::var("PHRUNNER_SAPI_PROFILE").as_deref()==Ok("1") || std::env::var("SAKER_ISEKAI_PHASE_PROFILE").as_deref()==Ok("1");
     let mut workers=Vec::new();
@@ -1626,7 +1683,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         workers.push(std::thread::Builder::new().name(format!("php-{i}")).spawn(move||{
             #[cfg(feature="probe-owner-integration")]
             if probe_owner {
-                probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i,owner_wake);
+                if production_snapshot{probe_owner::run_product(rx,fixed_ready_tx,persistent.expect("snapshot generation"),i,production_width,owner_wake);}
+                else{probe_owner::run(rx,fixed_ready_tx,persistent.expect("probe generation"),i,owner_wake);}
                 return
             }
             #[cfg(feature="experimental-fixed32")]
@@ -1657,6 +1715,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if experimental_fixed32||probe_owner {fixed_ready_rx.recv()?;}
     }
     drop(rx);
+    if let Some((fd,decl))=snapshot_input.as_ref(){
+        if !decl.still_current(fd){return Err("Snapshot declaration changed during bootstrap".into())}
+        println!("TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot owners={} worlds={} restore_interval={} restore_step={}",threads,production_width,restore_verify_interval,restore_verify_step);
+    }
     if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*32);}
     let (logging,log_writer,metrics_endpoint)=match logging{Some(settings)=>{let (log,writer,endpoint)=telemetry::start(settings)?;(Some(log),writer,endpoint)},None=>(None,None,None)};
     if private_delivery.as_ref().is_some_and(|p|p.ghosts_enabled()){if let Some(log)=&logging{ghost_delivery::install_audit(log.clone());}}

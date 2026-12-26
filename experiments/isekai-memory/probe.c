@@ -124,6 +124,10 @@ typedef struct {
 #define PROBE_WORLDS 4
 #endif
 static _Thread_local arena worlds[PROBE_WORLDS];
+#ifdef TENSEKAI_PRODUCT_PROBE
+static bool product_snapshot_profile;
+static char *product_bootstrap_eval;
+#endif
 static _Thread_local bool resident_reset,tracked_reset,tracked_verify;
 static _Thread_local unsigned epoch_k,owner_rank,scan_vec_limit,native_copy_mode;
 static _Thread_local bool native_census,scan_detail;
@@ -163,6 +167,9 @@ static _Thread_local bool epoch_detail, epoch_word_ranges;
 static _Thread_local uint64_t epoch_new,epoch_overlap,epoch_final_diff,epoch_final_same,epoch_rearms,epoch_verify_ns,epoch_profiled,epoch_peak,epoch_growth_bytes;
 static _Thread_local uint64_t step_ns[10],step_bytes[10],step_calls[10];
 static void epoch_config(void){
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(product_snapshot_profile){epoch_k=128;scan_vec_limit=128;prefix_mask=7;map_mode=256;return;}
+#endif
     epoch_word_ranges=getenv("TENSEI_Z2_WORD_RANGES")&&!strcmp(getenv("TENSEI_Z2_WORD_RANGES"),"1");
     const char *s=getenv("TENSEI_TRACKED_EPOCH");
     if(s){CHECK(!strcmp(s,"1")||!strcmp(s,"8")||!strcmp(s,"32")||!strcmp(s,"64")||!strcmp(s,"128"),"epoch K");epoch_k=(unsigned)atoi(s);}
@@ -826,7 +833,7 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
 #ifdef TENSEKAI_PRODUCT_PROBE
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
-    if(preborn&&!strcmp(preborn,"1")){
+    if(product_snapshot_profile||(preborn&&!strcmp(preborn,"1"))){
         CHECK(!Z_ISUNDEF(a->callable)&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);
@@ -839,7 +846,11 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
 #endif
     seal(a,id);
     if(mm_census||mm_split){a->mm_touched=calloc(CAPACITY/4096,1);a->mm_sealed=calloc(CAPACITY/4096,1);CHECK(a->mm_touched&&a->mm_sealed,"allocator census buffer");CHECK(tensei_mm_seal_pages(a->heap,a->base,CAPACITY,a->mm_sealed),"Z1 seal classifier");size_t counts[4]={0};for(size_t i=0;i<a->baseline/4096;i++)++counts[a->mm_sealed[i]];fprintf(stderr,"TENSEI_Z1_SEAL unknown=%zu metadata=%zu free=%zu allocated=%zu\n",counts[0],counts[1],counts[2],counts[3]);}
+    #ifdef TENSEKAI_PRODUCT_PROBE
+    if(!product_snapshot_profile&&prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){ 
+#else
     if(prefix_mask&&getenv("TENSEI_PREFIX_NEGATIVE")){
+#endif
         HashTable *ht=EG(zend_constants);
         zend_hash_extend(ht,ht->nTableSize*2,0);
         CHECK(false,"prefix forbidden resize unexpectedly returned");
