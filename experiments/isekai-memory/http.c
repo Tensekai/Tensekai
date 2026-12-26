@@ -294,6 +294,10 @@ int tensei_owner_verified_fixture_ready(void){
     return verified_fixture_required&&verified_fixture_ready;
 }
 static void span_string(zval *z,span s){ZVAL_STRINGL(z,(const char*)s.ptr,s.len);}
+/* Diagnostic-only: populated by the restricted direct metadata arm.
+ * No session, SAPI lifecycle or restore changes; never a production option. */
+static _Thread_local const http_header *diag_server_fields;
+static _Thread_local size_t diag_server_count;
 int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){
     CHECK(!verified_fixture_required||verified_fixture_ready,"verified fixture not admitted");
     CHECK(window<64,"window bounds");window_metrics *wm=&windows[window];
@@ -323,7 +327,8 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     if(sample)thread_usage(&before);
     uint64_t start=ns();
     mm_begin(a);
-    zval params[4],retval;
+    zval params[5],retval;
+    const int argc=diag_server_fields?5:4;
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
@@ -332,11 +337,18 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+    if(argc==5){
+        array_init_size(&params[4],diag_server_count);
+        for(size_t i=0;i<diag_server_count;i++){
+            zval value;span_string(&value,diag_server_fields[i].value);
+            zend_hash_str_update(Z_ARRVAL(params[4]),(const char *)diag_server_fields[i].name.ptr,diag_server_fields[i].name.len,&value);
+        }
+    }
     uint64_t execute_start=ns();
     http_prepare+=execute_start-start;
     ZVAL_UNDEF(&retval);volatile int ok=0;
     zend_first_try{
-        ok=call_user_function(EG(function_table),NULL,callable,&retval,4,params)==SUCCESS&&!EG(exception);
+        ok=call_user_function(EG(function_table),NULL,callable,&retval,argc,params)==SUCCESS&&!EG(exception);
     }zend_catch{ok=0;}zend_end_try();
     if(!ok&&EG(exception)){
         zend_object *ex=EG(exception);zval rv;
@@ -387,7 +399,7 @@ int tensei_http_request(span method,span uri,span body,const http_header *header
     }ZEND_HASH_FOREACH_END();
     }
     if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
-    for(int i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(int i=0;i<argc;i++)zval_ptr_dtor(&params[i]);
     mm_end(a);
     uint64_t dispatch_end=ns();
     http_marshal+=dispatch_end-marshal_start;

@@ -184,6 +184,14 @@ uint64_t tensei_scheduler_direct(span method,span uri,span body,const http_heade
     sched_db_scope(0);
     return wait;
 }
+uint64_t tensei_scheduler_direct_meta(span method,span uri,span body,const http_header *headers,size_t n,
+        const http_header *server,size_t server_n,http_reply *out,pr_wait_cancel_fn cancel,const void *context){
+    CHECK(server&&server_n&&!diag_server_fields,"diagnostic metadata boundary");
+    diag_server_fields=server;diag_server_count=server_n;
+    uint64_t wait=tensei_scheduler_direct(method,uri,body,headers,n,out,cancel,context);
+    diag_server_fields=NULL;diag_server_count=0;
+    return wait;
+}
 /* -1: client disconnected; 0: I/O failed with a live client; 1: ready. */
 int tensei_scheduler_resume(unsigned id,int readable){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];

@@ -50,6 +50,8 @@ extern "C" {
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
+    fn tensei_scheduler_direct_meta(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,server_n:usize,out:*mut Output,
+        cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
     fn pr_isekai_grace_owner_idle(idle:i32);
     fn pr_isekai_grace_stats(attempts:*mut u64,ready:*mut u64,elapsed:*mut u64);
     fn pr_isekai_wait_take(fd:*mut i32,ms:*mut u64,interest:*mut i32)->i32;
@@ -114,7 +116,7 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool,optimized:bool,diag_metadata:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
         let mut fields=Vec::new();let mut hs=Vec::new();
         if optimized{
@@ -144,8 +146,12 @@ impl Frame {
         let m=Span::of(job.method.as_bytes());let u=Span::of(job.uri.as_bytes());let b=Span::of(&job.body);
         let result=if direct{
             assert_eq!(id,0);
-            let wait=unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
-                direct_cancel,(job as *const Job).cast())};
+            let wait=if diag_metadata {
+                let server:Vec<_>=job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
+                unsafe{tensei_scheduler_direct_meta(m,u,b,hs.as_ptr(),hs.len(),server.as_ptr(),server.len(),&mut self.output,
+                    direct_cancel,(job as *const Job).cast())}
+            }else{unsafe{tensei_scheduler_direct(m,u,b,hs.as_ptr(),hs.len(),&mut self.output,
+                direct_cancel,(job as *const Job).cast())}};
             (0,wait)
         }else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
         self.spans.clear();self.names.fill(0);self.names.clear();result
@@ -232,6 +238,8 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
         assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
     });
+    let diag_metadata=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_DIAG_METADATA").as_deref()==Ok("1");
+    if diag_metadata{println!("TENSEKAI_DIAGNOSTIC_METADATA owner={owner} enabled=1");}
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
@@ -305,7 +313,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
-            let(start,wait_ns)=f.start(id,direct,optimized);
+            let(start,wait_ns)=f.start(id,direct,optimized,diag_metadata);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;
