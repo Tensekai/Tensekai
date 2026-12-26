@@ -13,4 +13,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: cargo test --manifest-path master/Cargo.toml --target-dir target/master handoff::tests:: -- --nocapture
+      - run: |
+          cargo test --manifest-path master/Cargo.toml --target-dir target/master 'handoff::tests::' -- --nocapture
