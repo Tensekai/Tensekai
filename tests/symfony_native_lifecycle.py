@@ -36,8 +36,6 @@ with tempfile.TemporaryDirectory(prefix='saker-symfony-native-') as td:
         packages=installed['packages'] if isinstance(installed,dict) else installed
         assert any(x['name']=='tensekai/adapter-symfony' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
         assert (vendor/'tensekai/adapter-symfony/src/SnapshotDispatcher.php').is_file()
-    else:
-        shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
     (app/'.phrunner-generation').write_text('fixture')
     (app/'Kernel.php').write_text(r'''<?php
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -240,16 +238,7 @@ if (getenv('TENSEKAI_COMPARE_SYMFONY_RUNTIME') === '1') {
     return static fn()=>new FixtureKernel(bin2hex(random_bytes(8)));
 }
 require_once dirname(__DIR__).'/compat.php';
-if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {
-    require_once dirname(__DIR__).'/vendor/autoload.php';
-    require_once dirname(__DIR__).'/Kernel.php';
-    require_once dirname(__DIR__).'/saker-callback/Http.php';
-    require_once dirname(__DIR__).'/saker-callback/Symfony.php';
-    require_once dirname(__DIR__).'/saker-callback/SymfonySandbox.php';
-    $id=bin2hex(random_bytes(8));
-    if (\Saker\Callback\Symfony::serve(static fn()=>new FixtureKernel($id),
-        warm:getenv('TENSEKAI_SYMFONY_LOCAL')!=='1', sandbox:getenv('TENSEKAI_COMPARE_SANDBOX')==='1')) return;
-}
+if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') throw new RuntimeException('Historical callback comparison archived with the released checkpoint; use an independent Maseki.');
 $warm=phrunner_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     require_once dirname(__DIR__).'/Kernel.php';
@@ -268,13 +257,6 @@ phrunner_on_request(static function() use($warm){
 },native_http:true);
 ''')
     if args.export_app:
-        if args.official_only:
-            entry=app/'public/index.php'; source=entry.read_text()
-            begin=source.index("if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {")
-            end=source.index("\n$warm=phrunner_run_once",begin)
-            entry.write_text(source[:begin]+source[end:])
-            assert not (app/'saker-callback').exists()
-            assert 'saker-callback' not in entry.read_text()
         shutil.copytree(app,args.export_app)
         raise SystemExit(0)
     results={}

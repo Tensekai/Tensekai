@@ -42,9 +42,6 @@ with tempfile.TemporaryDirectory(prefix='saker-laravel-native-') as td:
         packages=installed['packages'] if isinstance(installed,dict) else installed
         assert any(x['name']=='tensekai/adapter-laravel' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
         assert (vendor/'tensekai/adapter-laravel/src/SnapshotDispatcher.php').is_file()
-    else:
-        shutil.copytree(ROOT/'adapters/php/src',app/'saker-callback')
-        shutil.copyfile(ROOT/'tests/fixtures/laravel-cleanup-baseline.php',app/'saker-callback/LaravelBaseline.php')
     (app/'.phrunner-generation').write_text('fixture')
     for source,dest in [('laravel-database-config.php','config/database.php'),('laravel-database-routes.php','routes/database.php'),('laravel-database-author.php','routes/database-author.php')]:
         shutil.copyfile(ROOT/'tests/fixtures'/source,app/dest)
@@ -148,15 +145,7 @@ function fixture_application(string $autoload) {
     $app->scoped('fixture.scope',static fn()=>request()->header('X-Fixture-Identity'));
     return $app;
 }
-if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {
-    require_once dirname(__DIR__).'/vendor/autoload.php';
-    require_once dirname(__DIR__).'/saker-callback/Http.php';
-    require_once dirname(__DIR__).'/saker-callback/'.(getenv('TENSEKAI_FIXTURE_LEGACY_CLEANUP')==='1'?'LaravelBaseline.php':'Laravel.php');
-    require_once dirname(__DIR__).'/saker-callback/LaravelSandbox.php';
-    $id=bin2hex(random_bytes(8));
-    if (\Saker\Callback\Laravel::serve(static fn()=>fixture_application($id),
-        warm:getenv('TENSEKAI_FIXTURE_LOCAL_APP')!=='1', sandbox:getenv('TENSEKAI_COMPARE_SANDBOX')==='1')) return;
-}
+if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') throw new RuntimeException('Historical callback comparison archived with the released checkpoint; use an independent Maseki.');
 $warm=phrunner_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     $autoload=bin2hex(random_bytes(8));
@@ -175,13 +164,6 @@ phrunner_on_request(static function() use($warm) {
 '''
     (app/'public/index.php').write_text(front)
     if args.export_app:
-        if args.official_only:
-            entry=app/'public/index.php'; source=entry.read_text()
-            begin=source.index("if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') {")
-            end=source.index("\n$warm=phrunner_run_once",begin)
-            entry.write_text(source[:begin]+source[end:])
-            assert not (app/'saker-callback').exists()
-            assert 'saker-callback' not in entry.read_text()
         shutil.copytree(app,args.export_app)
         raise SystemExit(0)
     results={}

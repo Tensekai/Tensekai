@@ -12,6 +12,8 @@ Root README replaced with a concise product introduction, anime-inspired vocabul
 
 ## A. Remove duplicate application adapters correctly
 
+**Candidate implementation:** exact official-only PGO lifecycle [10/10](https://github.com/Tensekai/Tensekai/actions/runs/51965005034), matched RC [8/8](https://github.com/Tensekai/Tensekai/actions/runs/51968487181) and eight-repeat noisy Isekai recheck [2/2](https://github.com/Tensekai/Tensekai/actions/runs/51969103736) show equivalent throughput within 1%. Remove obsolete combined adapter, cleanup baseline and three historical workflows that consumed it. The immutable [v0.3.0-rc.1 tag](https://github.com/Tensekai/Tensekai/tree/v0.3.0-rc.1) retains their original sources and workflow history. New fixture exports cannot silently run that combined implementation; explicitly archived comparison must use the frozen tag. Repeat current lifecycle/PGO checks after the physical deletion.
+
 - Public Composer packages are the authoritative Maseki implementations: [Laravel](https://github.com/Tensekai/adapter-laravel), [Symfony](https://github.com/Tensekai/adapter-symfony), [PHP](https://github.com/Tensekai/adapter-php).
 - Core admission, the tokenizer, native registration ABI, PHP runtime, Madosho, observer and snapshot restoration remain core responsibilities. They are not framework adapters.
 - Current audit found obsolete combined package in adapters/php/composer.json and adapters/php/src/{Http,Laravel,LaravelSandbox,Symfony,SymfonySandbox}. These are not the actual production Composer implementation; they remain dependencies of historical fixture exporters and some PGO training/benchmark scripts. Do not remove files until callers have migrated.
