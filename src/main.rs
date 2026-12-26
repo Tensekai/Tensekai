@@ -144,7 +144,7 @@ struct Job {
     cache:Option<http_cache::Ticket>,
     telemetry:Option<(Arc<telemetry::Log>,Arc<str>)>,
     method: String, uri: String, query: String, content_type: String, cookie: String,
-    authorization: String, body: Bytes, snapshot_headers:Option<SnapshotHeaders>, vars: Vec<(std::borrow::Cow<'static,str>, String)>, proto_num:c_int, script:Arc<Script>,
+    authorization: String, body: Bytes, snapshot_headers:Option<SnapshotHeaders>, allow_streaming:bool, vars: Vec<(std::borrow::Cow<'static,str>, String)>, proto_num:c_int, script:Arc<Script>,
     queued_at:Option<Instant>,
     reply: Option<oneshot::Sender<Reply>>,
     // Hold admission until the job completes or is discarded, even if HTTP times out.
@@ -158,7 +158,7 @@ struct App {
     ci_snapshot_bridge:Option<Arc<CiSnapshotBridge>>,
     #[cfg(feature="experimental-ci-snapshot-bridge")]
     ci_wordpress_fixture:bool,
-    snapshot_headers:bool, persistent_php:bool, cache:Arc<http_cache::Cache>,rules:sakerfile_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
+    streaming_routes:std::collections::HashSet<(String,String)>, snapshot_headers:bool, persistent_php:bool, cache:Arc<http_cache::Cache>,rules:sakerfile_live::Snapshot, tx: crossbeam_channel::Sender<Job>, admission: Arc<Semaphore>, public: PathBuf, public_fd: Arc<std::fs::File>, static_policy:Arc<static_http::Policy>, access:Option<access::Policy>, requests:Option<Arc<connection_limit::Limit>>, basic_auth:Option<basic_auth::Policy>, response:Option<Arc<response_policy::Policy>>, hotlink:Option<hotlink::Policy>, bandwidth:Option<u64>, logging:Option<Arc<telemetry::Log>>, proxy:Option<reverse_proxy::Policy>, private_delivery:Option<Arc<private_delivery::Policy>>, scripts:HashMap<String,Arc<Script>>, mounts:routing::MountTable<Arc<Script>>, default_script:Option<Arc<Script>>, forward_authorization:bool, local: SocketAddr, profile:bool, tls:bool, hosts:Vec<String> }
 fn plain(status: StatusCode, msg: &'static str) -> Reply {
     Response::builder().status(status).header(header::CONTENT_TYPE,"text/plain; charset=utf-8")
         .body(Body::from(msg)).unwrap()
@@ -823,8 +823,9 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
         }
         headers.0.push(("content-length".into(),body.len().to_string()));
     }
+    let allow_streaming=app.snapshot_headers&&!app.streaming_routes.is_empty()&&app.streaming_routes.contains(&(method.clone(),uri.split('?').next().unwrap_or("").to_owned()));
     let (tx,rx)=oneshot::channel();
-    if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,snapshot_headers,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
+    if app.tx.try_send(Job{cache:if body.is_empty(){ticket}else{None},telemetry,method:method.clone(),uri,query,content_type,cookie,authorization,body,snapshot_headers,allow_streaming,vars,proto_num,script,queued_at:app.profile.then(Instant::now),reply:Some(tx),_admission:Arc::new(permit)}).is_err(){
         return plain(StatusCode::SERVICE_UNAVAILABLE,"PHP queue full");
     }
     #[cfg(feature="experimental-fixed32")]
@@ -1079,7 +1080,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if args.iter().any(|x|x=="--help"||x=="-h"){
         println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
     }
-    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: inline_persistent,persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
+    let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: mut inline_persistent,persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
     if handoff_sock.is_some()&&hosts.is_empty(){return Err("experimental handoff requires explicit site hosts".into())}
     let deploy_socket=std::env::var_os("TENSEKAI_DEPLOY_CONTROL_SOCKET").map(PathBuf::from);
@@ -1179,6 +1180,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if inline_persistent && legacy_path.is_some(){
         return Err("php.persistent cannot be combined with a legacy separate bootstrap".into())
+    }
+    let (madosho_mode,streaming_routes)=admission_watch::runtime_routes(&root,Path::new("Madosho"))?;
+    if std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none(){
+        if madosho_mode==Some(false)||(madosho_mode==Some(true)&&!snapshot_admission::supported(&root)){inline_persistent=false;}
+        else if madosho_mode==Some(true)&&snapshot_admission::supported(&root){inline_persistent=true;}
     }
     let persistent=if inline_persistent || legacy_path.is_some() {
         if scripts.len()!=1 || default_script.is_none(){return Err("persistent mode requires exactly one /index.php entrypoint".into())}
@@ -1734,7 +1740,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if production_snapshot{
         let script=default_script.as_ref().ok_or("missing buffered front controller")?;
-        for (key,value) in [("TENSEI_RESET_MODE","tracked-verified"),("TENSEI_TRACKED_EPOCH","128"),
+        for (key,value) in [("TENSEI_RESET_MODE","tracked"),("TENSEI_TRACKED_EPOCH","128"),
             ("TENSEI_NATIVE_PREFIX","all"),("TENSEI_SCAN_VEC","128"),("TENSEI_MAP_COPY","block256"),
             ("TENSEI_PHASE_TELEMETRY","0")]{
             std::env::set_var(key,value);
@@ -1845,7 +1851,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if experimental_fixed32||probe_owner {fixed_ready_rx.recv()?;}
     }
     drop(rx);
-    if production_snapshot{println!("TENSEKAI_CORE_DEFAULT_ACTIVE source=buffered-adapter contexts_per_owner={} k128=tracked-verified",production_width);}
+    if production_snapshot{println!("TENSEKAI_CORE_DEFAULT_ACTIVE source=buffered-adapter contexts_per_owner={} k128=tracked-stream-verified",production_width);}
     if managed_probe{println!("TENSEKAI_PROBE_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={threads}");}
     else if require_k128_deploy{println!("TENSEKAI_K128_DEPLOY_BOOTSTRAP_READY owners={threads} contexts={}",threads*(if production_snapshot{production_width}else{32}));}
     let (logging,log_writer,metrics_endpoint)=match logging{Some(settings)=>{let (log,writer,endpoint)=telemetry::start(settings)?;(Some(log),writer,endpoint)},None=>(None,None,None)};
@@ -1858,7 +1864,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         ci_snapshot_bridge,
         #[cfg(feature="experimental-ci-snapshot-bridge")]
         ci_wordpress_fixture,
-        snapshot_headers:probe_owner, persistent_php:persistent.is_some()||persistent_auto||experimental_fixed32,cache,rules:rules.snapshot.clone(),tx:tx.clone(),admission,public_fd,public,static_policy:Arc::new(static_policy),access,requests,basic_auth,response,hotlink,bandwidth,logging,proxy,private_delivery,scripts,mounts,default_script,forward_authorization,local,profile,tls:tls.is_some(),hosts});
+        streaming_routes, snapshot_headers:probe_owner, persistent_php:persistent.is_some()||persistent_auto||experimental_fixed32,cache,rules:rules.snapshot.clone(),tx:tx.clone(),admission,public_fd,public,static_policy:Arc::new(static_policy),access,requests,basic_auth,response,hotlink,bandwidth,logging,proxy,private_delivery,scripts,mounts,default_script,forward_authorization,local,profile,tls:tls.is_some(),hosts});
     let result=rt.block_on(async move{
         if let Some(proxy)=&app.proxy{proxy.start_reaper();}
         if let (Some(endpoint),Some(log))=(metrics_endpoint,app.logging.as_ref()){

@@ -45,7 +45,7 @@ fn summarize(v:&mut Vec<u64>)->String{
 extern "C" {
     fn tensei_scheduler_owner_init(owner:u32,width:u32)->i32;
     fn tensei_scheduler_owner_end();
-    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,server_n:usize,out:*mut Output,stream:*mut std::ffi::c_void,body_buffer:*mut std::ffi::c_void,header_buffer:*mut std::ffi::c_void)->i32;
+    fn tensei_scheduler_begin(id:u32,method:Span,uri:Span,body:Span,headers:*const Header,n:usize,server:*const Header,server_n:usize,out:*mut Output,stream:*mut std::ffi::c_void,body_buffer:*mut std::ffi::c_void,header_buffer:*mut std::ffi::c_void,stream_allowed:i32,direct:i32,cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void,wait_ns:*mut u64)->i32;
     fn tensei_scheduler_resume(id:u32,outcome:i32)->i32;
     fn tensei_scheduler_direct(method:Span,uri:Span,body:Span,headers:*const Header,n:usize,out:*mut Output,
         cancel:extern "C" fn(*const std::ffi::c_void)->i32,context:*const std::ffi::c_void)->u64;
@@ -129,12 +129,16 @@ impl Frame {
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
-    fn start(&mut self,id:usize,direct:bool,optimized:bool)->(i32,u64){
+    fn start(&mut self,id:usize,direct:bool,optimized:bool,production:bool)->(i32,u64){
         let job=self.job.as_ref().expect("bound scheduler frame");
-        if !direct{
+        if production||!direct{
             let server:Vec<_>=job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
             let headers:Vec<_>=job.snapshot_headers.as_ref().expect("buffered ingress headers").0.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}).collect();
-            return (unsafe{tensei_scheduler_begin(id as u32,Span::of(job.method.as_bytes()),Span::of(job.uri.as_bytes()),Span::of(&job.body),headers.as_ptr(),headers.len(),server.as_ptr(),server.len(),&mut self.output,(self.stream.as_mut().unwrap() as *mut streaming::cooperative::Stream).cast(),(&mut self.body as *mut Vec<u8>).cast(),(&mut self.headers as *mut Vec<u8>).cast())},0)
+            let mut waited=0;
+            let transport=(self.stream.as_mut().unwrap() as *mut streaming::cooperative::Stream).cast();
+            let result=unsafe{tensei_scheduler_begin(id as u32,Span::of(job.method.as_bytes()),Span::of(job.uri.as_bytes()),Span::of(&job.body),headers.as_ptr(),headers.len(),server.as_ptr(),server.len(),&mut self.output,transport,(&mut self.body as *mut Vec<u8>).cast(),(&mut self.headers as *mut Vec<u8>).cast(),i32::from(job.allow_streaming||!production),i32::from(direct),direct_cancel,transport,&mut waited)};
+            return (result,waited)
+
         }
         let mut fields=Vec::new();let mut hs=Vec::new();
         if optimized{
@@ -257,10 +261,10 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     let pressure=optimized&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("TENSEKAI_CI_REACTOR_PRESSURE").as_deref()==Ok("1");
     let(mut budget,mut min_budget,mut tick,mut throttled)=(width,width,0usize,0u64);
     let adaptive=production||matches!(mode.as_str(),"local"|"reactor")&&std::env::var("TENSEKAI_CI_ADAPTIVE_READY").as_deref()==Ok("1");
-    let mut demand=std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
+    let mut demand=if production{Some(Demand::new(250_000))}else{std::env::var("TENSEKAI_CI_DEMAND_IO_US").ok().map(|v|{
         assert!(matches!(mode.as_str(),"local"|"reactor"));let us:u64=v.parse().expect("valid demand threshold");
         assert!((1..=10000).contains(&us));Demand::new(us*1000)
-    });
+    })};
     let(mut direct_jobs,mut direct_wait_jobs,mut direct_wait_ns,mut fiber_jobs,mut fiber_suspended,mut direct_cancelled)=(0u64,0u64,0u64,0u64,0u64,0u64);
     let mut phases=Phases::default();
     let trace=std::env::var("TENSEKAI_PROBE_SCHEDULER_TRACE").as_deref()==Ok("1");
@@ -336,11 +340,11 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             // Only an entirely idle owner may execute on its root stack.
             // Never block sibling suspended worlds or retry a request.
             let idle_owner=id==0&&live_mask==0;
-            let direct=!streaming_enabled&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
+            let direct=(!streaming_enabled||(production&&!job.allow_streaming))&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
             f.bind(job);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
-            let(start,wait_ns)=f.start(id,direct,optimized);
+            let(start,wait_ns)=f.start(id,direct,optimized,production);
             if let Some((d,k))=demand.as_mut().zip(key){
                 if direct{
                     direct_jobs+=1;

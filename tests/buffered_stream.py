@@ -75,6 +75,12 @@ bootstrap=app/'public/index.php'
 source=f"<?php\ndeclare(strict_types=1);\n$root=dirname(__DIR__);\nrequire $root.'/vendor/autoload.php';\nrequire {json.dumps(str(fixture))};\n"+r'''register_shutdown_function(static function():void {if(isset($_GET['lifecycle']))echo '|boot:'.$_GET['lifecycle'];});'''+'\n'+registration+"\nunset($root);\n"
 bootstrap.write_text(source)
 (app/'.phrunner-generation').write_text('1\n')
+# Only explicitly declared dynamic streaming endpoints may start transport.
+streaming_routes=[{'method':'GET','path':path,'type':'stream'} for path in
+    ('/stream/slow','/stream/file','/stream/range','/stream/disconnect','/lifecycle/session-stream','/lifecycle/session-stream-ok')]
+(app/'Madosho').write_text('isekai=true\n[streaming]\nroutes=['+','.join(
+    '{method='+json.dumps(r['method'])+',path='+json.dumps(r['path'])+',type='+json.dumps(r['type'])+'}' for r in streaming_routes)+']\n')
+
 events=out/'events.log'
 events.write_text('')
 file=out/'download.bin'
@@ -259,6 +265,10 @@ with log.open('w') as stream:
             assert not pending.done(),'FD wait blocked the owner'
             pending.result(timeout=15)
         assert one('db','terminate')
+        conn,response=request('undeclared')
+        assert response.status==500;response.read();conn.close()
+        assert one('undeclared','handle') and one('undeclared','terminate') and not one('undeclared','content')
+        state()
         conn,response=request('slow',True)
         assert response.status==201 and response.getheader('X-Stream-Id')=='slow'
         assert [v for k,v in response.getheaders() if k.lower()=='x-multiple']==['first','second']
@@ -374,5 +384,7 @@ with log.open('w') as stream:
             assert process.wait(timeout=30)==0,log.read_text()[-8000:]
         assert second_rc==0,(out/'site-b-server.log').read_text()[-8000:]
 assert 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in log.read_text()
+assert 'TENSEKAI_STREAM_FULL_RESTORE' in log.read_text()
+assert 'TENSEKAI_PROBE_DEMAND' in log.read_text()
 assert 'rearmed=1' in log.read_text()
 assert 'TENSEKAI_PRODUCTION_BUFFERED_READY owner=0 worlds=32' in log.read_text()

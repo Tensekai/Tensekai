@@ -100,7 +100,7 @@ pub struct Config {
     pub proxy:Option<crate::reverse_proxy::Policy>,
     pub private_delivery:Option<std::sync::Arc<crate::private_delivery::Policy>>,
 }
-fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
+fn finish(base:&Path, mut raw:FileConfig, public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
     let hosts=raw.server.hosts.iter().map(|name|name.to_ascii_lowercase()).collect::<Vec<_>>();
     if hosts.len()>128 || hosts.iter().any(|name|name.is_empty() || name.len()>253 || !name.split('.').all(|part|!part.is_empty() && part.len()<=63 && !part.starts_with('-') && !part.ends_with('-') && part.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-'))){return Err("server.hosts must contain valid DNS names or IPv4 literals".into())}
     let http2_max_streams=raw.server.http2_max_streams;
@@ -112,6 +112,13 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         }
     }
     if http2_max_streams.is_some_and(|n|!(1..=1024).contains(&n)){return Err("server.http2_max_streams must be 1..1024".into())}
+    let runtime_root=std::fs::canonicalize(base.join(&raw.application.root))?;
+    if std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none(){
+        let (mode,_)=crate::admission_watch::runtime_routes(&runtime_root,Path::new("Madosho"))?;
+        if mode==Some(false)||(mode==Some(true)&&!crate::snapshot_admission::supported(&runtime_root)){
+            raw.php.persistent=false;raw.php.isekai=None;
+        }else if mode==Some(true){raw.php.persistent=true;}
+    }
     let threads=raw.server.php_threads.unwrap_or_else(||if raw.php.persistent{default_threads().min(4)}else{default_threads()});
     let listen=raw.server.listen;
     if listen.port()==0||(!public_tls&&!public_http&&!listen.ip().is_loopback())||

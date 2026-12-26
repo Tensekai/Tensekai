@@ -412,7 +412,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 assert len(drains)==workers and all(int(w)==32 and int(a)==int(c) and int(ab)==int(ca)==0 for _,w,a,c,ab,_,ca in drains),(arm,drains)
                 assert sum(int(waits) for _,_,_,_,_,waits,_ in drains)==0 if no_db else (latency_us==0 or sum(int(waits) for _,_,_,_,_,waits,_ in drains)>0),(arm,drains)
                 verification=re.findall(r'TENSEI_RESTORE_VERIFY owner=(\d+) interval=(\d+) step=(\d+) full_mode=(\d+) requests=(\d+) complete=(\d+) rearms=(\d+)',output)
-                assert len(verification)==workers and all(int(i)==1024 and int(s)==1 and int(f)==1 and int(n)==int(k) for _,i,s,f,n,k,_ in verification),(arm,verification)
+                assert len(verification)==workers and all(int(i)==1024 and int(s)==1 and int(f)==0 and 0<int(k)<=int(n) for _,i,s,f,n,k,_ in verification),(arm,verification)
                 worlds=re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+) rearmed=(\d+)',output)
                 assert len(worlds)==workers*32 and all(int(k)==int(n)//128 for _,_,n,k in worlds),(arm,worlds)
                 if not no_db:
@@ -691,7 +691,7 @@ if release_sweep:
     report['http_admission_budget_per_arm'].update({arm:512 if classic_sweep else arm_workers(arm)*32 for arm in arms[:2]})
     report['profile']={'php':'8.5.13-zts','opcache_jit':'tracing','realpath_cache_bytes':4194304,'k128':not classic_sweep,'fixed32':not classic_sweep}
     report['runtime_shas']={arm:(baseline_runtime if arm=='tensekai-release-baseline' or arm.endswith('-archive') else runtime).joinpath('core-sha.txt').read_text().strip() for arm in arms if arm.startswith('tensekai-')}
-    report['limitations']=['Archived historic Isekai uses sampled K128 verification; registered streaming currently requires full per-request verification. The additional verified checkpoint arm isolates that difference. Classic and each Isekai arm use identical source fixture, request mix, CPU affinity and pool limit.']
+    report['limitations']=['Archived historic and candidate use sampled K128 verification, with mandatory per-request restore. Declared dynamic streaming is qualified separately and receives full verification. The additional full-verified checkpoint arm is diagnostic.']
     pairs={(r['arm'],r['route'],r['c'],r['repeat']):r for r in rows}
     report['paired_candidate_over_baseline']={}
     for _,route,_ in cases:

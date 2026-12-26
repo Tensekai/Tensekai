@@ -30,8 +30,8 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
     CHECK(tensei_owner_init(owner)==1,"scheduler root");
     const char *historic=getenv("TENSEKAI_PROBE_HISTORIC_SCHEDULER");
-    CHECK(!snapshot_stream_enabled||tracked_verify,"streaming requires verified restore");
-    CHECK(tracked_reset&&(tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
+    CHECK(!snapshot_stream_enabled||tracked_verify||production_scheduler,"registered sampled restore requires normal production admission");
+    CHECK(tracked_reset&&(tracked_verify||production_scheduler||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
           !phase_enabled&&!mm_census&&!mm_split&&!f0_profile&&!epoch_detail&&
           !literal_plan_len,"scheduler requires fully checked neutral K128");
     const char *ci=getenv("GITHUB_ACTIONS"),*stack_mode=getenv("TENSEKAI_CI_REUSE_FIBER_STACK");
@@ -139,6 +139,8 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
     CHECK(!s->stream.active&&!s->stream.interruption,"stream unwind complete");
+    worlds[id].verify_stream_once=s->stream.fd>=0;
+    if(worlds[id].verify_stream_once)fprintf(stderr,"TENSEKAI_STREAM_FULL_RESTORE owner=%u slot=%u\n",owner_rank,id);
     memset(&s->stream,0,sizeof(s->stream));
     s->out=NULL;s->body_buffer=NULL;s->header_buffer=NULL;s->live=0;
     restore_world(id);
@@ -150,11 +152,12 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,const http_header *server,size_t server_n,http_reply *out,void *transport,void *body_buffer,void *header_buffer){
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,const http_header *server,size_t server_n,http_reply *out,void *transport,void *body_buffer,void *header_buffer,int stream_allowed,int direct,pr_wait_cancel_fn cancel,const void *context,uint64_t *wait_ns){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
     s->live=1;s->out=out;s->body_buffer=body_buffer;s->header_buffer=header_buffer;
-    s->stream=(snapshot_stream){.transport=transport,.fd=-1};
+    s->stream=(snapshot_stream){.transport=transport,.fd=-1,.stream_allowed=stream_allowed,.direct=direct};
+    *wait_ns=0;
     zval params[5],ignored,result;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
@@ -171,6 +174,35 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zend_hash_str_update(Z_ARRVAL(params[4]),(const char *)server[i].name.ptr,server[i].name.len,&value);
     }
     if(snapshot_stream_enabled)snapshot_input_begin(&s->stream,body,params);
+    if(direct){
+        CHECK(snapshot_stream_enabled&&id==0&&!stream_allowed,"registered direct dispatch boundary");
+        for(unsigned i=1;i<sched_width;i++)CHECK(!sched_slots[i].live,"direct owner idle");
+        zval invoke;ZVAL_STRING(&invoke,"tensekai_snapshot_invoke");
+        pr_isekai_direct_begin(cancel,context);
+        selected_stream=&s->stream;
+        zend_first_try{
+            CHECK(call_user_function(EG(function_table),NULL,&invoke,&result,5,params)==SUCCESS&&!EG(exception),"registered direct dispatch");
+        }zend_catch{CHECK(false,"registered direct bailout");}zend_end_try();
+        selected_stream=NULL;
+        bool cancelled=pr_isekai_direct_cancelled();
+        *wait_ns=pr_isekai_direct_end();
+        zval_ptr_dtor(&invoke);
+        for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
+        snapshot_input_end(&s->stream);
+        CHECK(!EG(exception)&&s->stream.fd<0&&!s->stream.active&&!s->stream.interruption,"direct lifecycle boundary");
+        if(!cancelled){
+            if(s->stream.failed){out->status=500;out->body_len=out->header_len=0;}
+            else sched_marshal(&result,out,body_buffer,header_buffer);
+        }
+        zval_ptr_dtor(&result);
+        memset(&s->stream,0,sizeof(s->stream));
+        s->out=NULL;s->body_buffer=NULL;s->header_buffer=NULL;s->live=0;
+        restore_world(id);
+        CHECK(((zend_fiber *)Z_OBJ(worlds[id].standby_fiber))->context.status==ZEND_FIBER_STATUS_INIT,"direct preborn boundary");
+        ++http_requests;
+        sched_root();
+        return 0;
+    }
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
             /* Borrow the single baseline reference. Ordinary destruction

@@ -104,7 +104,7 @@ typedef struct {
     size_t epoch_words;
     unsigned epoch_pos;
     uint64_t epoch_generation,restore_seq,verify_seed;
-    bool verify_this;
+    bool verify_this,verify_stream_once;
     unsigned char *mm_touched,*mm_sealed;
     uint64_t mm_alloc[32],mm_free[32],mm_bytes[32],mm_slow[32],mm_realloc,mm_outside;
     void *tsrm_image;
@@ -838,7 +838,7 @@ static void create_with_seed_ex(int id,const char *bootstrap,const char *functio
     ZVAL_UNDEF(&a->standby_fiber);
     const char *preborn=getenv("TENSEKAI_CI_PREBORN_FIBER");
     if(registered_scheduler||(preborn&&!strcmp(preborn,"1"))){
-        CHECK((function||(registered_scheduler&&tracked_reset&&tracked_verify))&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
+        CHECK((function||(registered_scheduler&&tracked_reset&&epoch_k==128))&&!EG(active_fiber),"preborn Fiber requires neutral callback owner");
         zval ignored;ZVAL_UNDEF(&ignored);
         object_init_ex(&a->standby_fiber,zend_ce_fiber);
         zval invoke;ZVAL_UNDEF(&invoke);
@@ -908,7 +908,8 @@ static void restore_world(int id){
 #endif
     arena *a=&worlds[id];
     CHECK(!EG(current_execute_data)&&!EG(exception),"idle discard");
-    a->verify_this=tracked_verify||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
+    a->verify_this=tracked_verify||a->verify_stream_once||a->restore_seq==0||restore_verify_pick(a->restore_seq,a->verify_seed);
+    a->verify_stream_once=false;
     ++a->restore_seq;
     uint64_t phase=restore_sample?ns():0,detail=phase;
     HashTable pcre_cache;

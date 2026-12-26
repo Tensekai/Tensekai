@@ -25,7 +25,7 @@ typedef struct {
     unsigned char neutral_headers_sent;
     smart_str shutdown_output;
     zval cleanup;
-    bool input_open,body_parsed,upload_progress,invoked,finished,finishing,cancelled;
+    bool input_open,body_parsed,upload_progress,invoked,finished,finishing,cancelled,direct,stream_allowed;
 
 } snapshot_stream;
 static _Thread_local snapshot_stream *selected_stream;
@@ -188,6 +188,7 @@ PHP_FUNCTION(tensekai_snapshot_stream){
         Z_PARAM_ZVAL(content)
     ZEND_PARSE_PARAMETERS_END();
     snapshot_stream *s=selected_stream;
+    if(s&&!s->stream_allowed){s->failed=1;RETURN_FALSE;}
     if(!s||!s->transport||s->active||s->failed||s->fd>=0||
        !pr_isekai_wait_active()||php_output_get_level()!=0||
        status<200||status>599||status==204||status==205||status==304||
@@ -274,7 +275,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
         Z_PARAM_ZVAL(args[4])
     ZEND_PARSE_PARAMETERS_END();
     snapshot_stream *s=selected_stream;
-    if(!s||!s->input_open||s->invoked||!pr_isekai_wait_active()){
+    if(!s||!s->input_open||s->invoked||(!pr_isekai_wait_active()&&!(s->direct&&!EG(active_fiber)))){
         zend_throw_error(NULL,"Snapshot invocation unavailable");RETURN_THROWS();
     }
     s->invoked=true;
@@ -324,6 +325,7 @@ PHP_FUNCTION(tensekai_snapshot_invoke){
         if(EG(exception))OBJ_RELEASE(shutdown_error);
         else EG(exception)=shutdown_error;
     }
+    if(s->direct&&pr_isekai_direct_cancelled())s->cancelled=true;
     bool live=!application_error&&!s->cancelled&&!s->failed&&!EG(exception);
     bool headers_sent=SG(headers_sent);
     // Session save/abort runs after shutdown callbacks and exactly once.

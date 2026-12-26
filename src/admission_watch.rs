@@ -87,6 +87,44 @@ fn requested(bytes: &[u8]) -> bool {
     })
 }
 
+#[derive(Default,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamingConfig {#[serde(default)] routes:Vec<StreamingRoute>}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamingRoute {method:String,path:String,#[serde(rename="type")] kind:String}
+
+pub(crate) fn runtime_routes(root:&Path,mode_path:&Path)->io::Result<(Option<bool>,std::collections::HashSet<(String,String)>)>{
+    let root=File::open(root)?;
+    let pinned=match open_file(&root,mode_path){
+        Ok(file)=>file,
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((None,Default::default())),
+        Err(e)=>return Err(e)
+    };
+    let id=identity(&pinned)?;
+    let bytes=read_current(&root,mode_path,id,64*1024).ok_or_else(||io::Error::other("unstable Madosho"))?;
+    let text=std::str::from_utf8(&bytes).map_err(|_|io::Error::other("invalid Madosho encoding"))?;
+    let mode=crate::observer_scope::parse(text)?.isekai;
+    let mut routes=std::collections::HashSet::new();
+    if let Ok(table)=text.parse::<toml::Table>(){
+        if let Some(raw)=table.get("streaming"){
+            let config:StreamingConfig=raw.clone().try_into().map_err(|_|io::Error::other("invalid streaming routes"))?;
+            if config.routes.len()>128||mode!=Some(true){return Err(io::Error::other("streaming requires isekai=true and bounded routes"))}
+            for route in config.routes{
+                if !matches!(route.method.as_str(),"GET"|"HEAD"|"POST"|"PUT"|"PATCH"|"DELETE"|"OPTIONS")||
+                    !matches!(route.kind.as_str(),"sse"|"stream"|"file")||
+                    !route.path.starts_with('/')||route.path.contains('?')||crate::routing::normalize(&route.path).as_deref()!=Some(route.path.as_str())||
+                    !routes.insert((route.method,route.path)){
+                    return Err(io::Error::other("invalid or duplicate streaming route"))
+                }
+            }
+        }
+    }else if text.lines().any(|line|line.trim_start().starts_with("[streaming")){
+        return Err(io::Error::other("invalid streaming Madosho"))
+    }
+    Ok((mode,routes))
+}
+
 // Approval only supplies expected identities. This is an immutable input
 // bundle, never a readiness proof or permission to execute its contents.
 pub(crate) struct VerifiedInputs {

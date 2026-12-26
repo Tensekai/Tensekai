@@ -1,7 +1,7 @@
 name: Production buffered checkpoint qualification
 on:
   push:
-    branches: [integration/957c3e1-production]
+    branches: [integration/fast-production-a]
   workflow_dispatch:
 permissions:
   contents: read
