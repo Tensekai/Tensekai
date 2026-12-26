@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-laravel
-          ref: 1994be5f248827a825b3e64a6b97bc4382b00ed5
+          ref: 76acdf17a068a83a407c285335a0340a0b44f7ec
           path: _optimized_adapter
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -97,7 +97,7 @@ jobs:
       - name: Exact old and optimized adapter request equivalence
         run: |
           set -euo pipefail
-          test "$(git -C _optimized_adapter rev-parse HEAD)" = "1994be5f248827a825b3e64a6b97bc4382b00ed5"
+          test "$(git -C _optimized_adapter rev-parse HEAD)" = "76acdf17a068a83a407c285335a0340a0b44f7ec"
           runtime/php -n tests/stage2-single-metadata-equivalence.php "$RUNNER_TEMP/framework-app/vendor/autoload.php" "$PWD/_official_adapter/src/SnapshotDispatcher.php" "$PWD/_optimized_adapter/src/SnapshotDispatcher.php" | tee results/adapter-equivalence.log
       - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
         run: |
