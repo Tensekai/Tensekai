@@ -32,7 +32,7 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | **Maseki** (魔石) | Official PHP application adapters, the magic stones that connect frameworks to Isekai |
 | **Kage** (影) | Read-only shared shadow restoration pages, with writable state kept private |
 
-[Read the runtime glossary and architecture](docs/manual/runtime-glossary.md).
+[Runtime glossary](docs/manual/runtime-glossary.md) · [How Tensekai works](docs/manual/runtime-architecture.md).
 
 ## Choose your mode
 

@@ -1,6 +1,6 @@
 # Tensekai runtime glossary
 
-Use this vocabulary consistently in product documentation and on the website. Implementation claims below distinguish the currently qualified unified runtime from experimental or future features.
+See [How Tensekai works](runtime-architecture.md) for a visual walkthrough. Use this vocabulary consistently in product documentation and on the website. Implementation claims below distinguish the currently qualified unified runtime from experimental or future features.
 
 | Name | Japanese | Meaning in Tensekai |
 |---|---|---|
