@@ -58,7 +58,7 @@ while(frankenphp_handle_request(static function()use($state,$handler){
 """
 arms=['rc-classic','tensekai-classic','nginx-fpm','apache-classic','franken-classic','tensekai-isekai','franken-worker']
 def command(*args):return sp.check_output(args,text=True,stderr=sp.STDOUT,timeout=120).strip()
-def http(path):
+def request_http(path):
     c=http.client.HTTPConnection('127.0.0.1',18080,timeout=5)
     try:
         c.request('GET',path);r=c.getresponse();return r.status,r.read(),{k.lower():v for k,v in r.getheaders()}
@@ -114,14 +114,14 @@ def run(arm,rep):
         while time.monotonic()<end:
             if proc:assert proc.poll() is None,(arm,(folder/'runtime.log').read_text()[-4000:])
             try:
-                st,b,h=http('/probe')
+                st,b,h=request_http('/probe')
                 if st==200 and b==b'ready':break
             except (OSError,http.client.HTTPException):pass
             time.sleep(.2)
         else:raise AssertionError(('not ready',arm))
         assert ('x-tensei-world' in h)==(arm=='tensekai-isekai'),(arm,h)
         path,expected=('/sql','sql-42') if sql else ('/ping','plain-127')
-        assert http(path)[:2]==(200,expected.encode())
+        assert request_http(path)[:2]==(200,expected.encode())
         bench(path,expected,2)
         before=snapshot(pids())
         d=bench(path,expected,5)
