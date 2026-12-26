@@ -130,10 +130,17 @@ jobs:
         with:
           name: php-runtime-matched-gate
           path: patch-results
+  performance-framework:
+    needs: [discover, qualify]
+    if: needs.discover.outputs.found == 'true' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/php-upstream-framework-performance.yml
+    with:
+      baseline_tag: ${{ needs.discover.outputs.baseline }}
+      candidate_sha: ${{ github.sha }}
   publish:
     # Only default-branch, fully qualified patches publish. The branch canary never publishes.
-    needs: [discover, verify, qualify, performance]
-    if: github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.discover.outputs.already_published == 'false' && needs.performance.result == 'success'
+    needs: [discover, verify, qualify, performance, performance-framework]
+    if: github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.discover.outputs.already_published == 'false' && needs.performance.result == 'success' && needs.performance-framework.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -157,6 +164,10 @@ jobs:
         with:
           name: php-runtime-matched-gate
           path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: php-framework-patch-*
+          path: frameworks
       - name: Assemble verified packages and check exact provenance
         env:
           PHP_VERSION: ${{ needs.discover.outputs.version }}
@@ -169,9 +180,25 @@ jobs:
           test "$(cat runtime/php-source-sha256.txt)" = "$PHP_SHA256"
           test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
           jq -e '(.cases|length)==4 and ([.cases[]|[.mode,.route]]|sort)==([["classic","/lookup"],["classic","/probe"],["isekai","/lookup"],["isekai","/probe"]]|sort) and all(.cases[]; .passed == true and (.candidate|length)==4 and (.baseline|length)==4)' evidence/patch-matched.json
+          python3 - <<'PY'
+          import json,os,pathlib
+          expected={(f,m) for f in ("laravel","symfony") for m in ("classic","isekai")}
+          rows=[json.loads(p.read_text()) for p in pathlib.Path("frameworks").rglob("framework-patch-matched.json")]
+          assert len(rows)==4 and {(r["framework"],r["mode"]) for r in rows}==expected
+          pure=json.loads(pathlib.Path("evidence/patch-matched.json").read_text())
+          for row in rows:
+              assert row["baseline_php"]==pure["baseline"] and row["candidate_php"]==pure["candidate"]==os.environ["PHP_VERSION"]
+              assert len(row["cases"])==2 and {c["route"] for c in row["cases"]}=={"/probe?bench=1","/db/user"}
+              for c in row["cases"]:
+                  assert (c["framework"],c["mode"])==(row["framework"],row["mode"])
+                  assert c["passed"] is True and c["rps_ratio"]>=.99 and c["p99_ratio"]<=1.10
+                  for arm in ("baseline","candidate"):
+                      assert len(c[arm])==4 and all(v["bad"]==0 and v["requests"]==v["checked"] and v["requests"]>0 for v in c[arm])
+          pathlib.Path("framework-patch-evidence.json").write_text(json.dumps(rows,indent=2))
+          PY
           mkdir -p publish
           cp release/* publish/
-          cp evidence/patch-matched.json publish/
+          cp evidence/patch-matched.json framework-patch-evidence.json publish/
           TENSEKAI_CORE_ARTIFACT="$PWD/runtime" bash scripts/package-runtime.sh "$PHP_VERSION"
           tar -C dist -czf "publish/runtime-php-$PHP_VERSION-linux-x86_64.tar.gz" "runtime-php-$PHP_VERSION-linux-x86_64"
           (cd publish; sha256sum "runtime-php-$PHP_VERSION-linux-x86_64.tar.gz" > "runtime-php-$PHP_VERSION-linux-x86_64.tar.gz.sha256")
@@ -189,15 +216,15 @@ jobs:
             echo "Release already exists; never overwrite"
             exit 1
           fi
-          gh release create "$PHP_TAG" publish/* --target "$GITHUB_SHA" --title "Tensekai PHP runtime $PHP_VERSION" --notes "Official PHP source verified; exact Tensekai core $GITHUB_SHA. Full runtime and compatibility gates plus matched patch benchmark passed. Includes standalone package and Kami runtime package. Verify checksums and attestations before installation." --latest=false --draft
+          gh release create "$PHP_TAG" publish/* --target "$GITHUB_SHA" --title "Tensekai PHP runtime $PHP_VERSION" --notes "Official PHP source verified; exact Tensekai core $GITHUB_SHA. Full runtime and compatibility gates plus matched pure PHP, Laravel and Symfony patch benchmarks passed. Includes standalone package and Kami runtime package. Verify checksums and attestations before installation." --latest=false --draft
           gh release edit "$PHP_TAG" --draft=false
 
   mark-failed-candidate:
-    needs: [discover, verify, qualify, performance, publish]
+    needs: [discover, verify, qualify, performance, performance-framework, publish]
     if: >-
       always() && needs.discover.outputs.found == 'true' &&
       (needs.verify.result == 'failure' || needs.qualify.result == 'failure' ||
-       needs.performance.result == 'failure' || needs.publish.result == 'failure')
+       needs.performance.result == 'failure' || needs.performance-framework.result == 'failure' || needs.publish.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -208,11 +235,12 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
           QUALIFY: ${{ needs.qualify.result }}
           PERFORMANCE: ${{ needs.performance.result }}
+          FRAMEWORK_PERFORMANCE: ${{ needs.performance-framework.result }}
           PUBLISH: ${{ needs.publish.result }}
         run: |
           python3 - <<'PY'
           import json,os,pathlib
-          keys=("PHP_VERSION","PHP_SHA256","GITHUB_SHA","GITHUB_RUN_ID","VERIFY","QUALIFY","PERFORMANCE","PUBLISH")
+          keys=("PHP_VERSION","PHP_SHA256","GITHUB_SHA","GITHUB_RUN_ID","VERIFY","QUALIFY","PERFORMANCE","FRAMEWORK_PERFORMANCE","PUBLISH")
           pathlib.Path("rejected-candidate.json").write_text(json.dumps({k:os.environ[k] for k in keys},indent=2))
           PY
       - uses: actions/upload-artifact@v4
