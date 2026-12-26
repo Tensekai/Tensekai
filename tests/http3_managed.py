@@ -6,21 +6,21 @@ from aioquic.h3.connection import H3_ALPN
 from aioquic.quic.configuration import QuicConfiguration
 from http3_ingress import Client
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
     probe.connect(('192.0.2.1',80));ADDRESS=probe.getsockname()[0]
 assert not ADDRESS.startswith('127.')
 with socket.socket() as probe:
     probe.bind((ADDRESS,0));PORT=probe.getsockname()[1]
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-http3-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-http3-{os.getpid()}'
 parent.mkdir()
 def quoted(v):return json.dumps(str(v))
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-http3-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-http3-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
         def certificate(label,host,days=2):
             cert=base/(label+'.crt');key=base/(label+'.key')

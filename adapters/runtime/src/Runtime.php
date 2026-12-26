@@ -47,7 +47,7 @@ final class Runtime
     /** Native entrypoint availability is not equivalent to registration eligibility. */
     private static function nativeApi(): ?array
     {
-        foreach ([['tensekai_once','tensekai_request'],['phrunner_run_once','phrunner_on_request']] as [$once,$request]) {
+        foreach ([['tensekai_once','tensekai_request'],['tensekai_run_once','tensekai_on_request']] as [$once,$request]) {
             if (function_exists($once) && function_exists($request) &&
                 (new \ReflectionFunction($once))->isInternal() &&
                 (new \ReflectionFunction($request))->isInternal()) {

@@ -1,0 +1,22 @@
+[Unit]
+Description=Tensekai virtual host edge
+After=network.target
+
+[Service]
+Type=simple
+User=tensekai-runtime-edge
+Group=tensekai-runtime-edge
+ExecStartPre=/opt/tensekai-runtime/tensekai-runtime check-sites --config /etc/tensekai-runtime/tensekai.toml
+ExecStart=/opt/tensekai-runtime/tensekai-runtime serve --config /etc/tensekai-runtime/tensekai.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0027
+TimeoutStopSec=35
+
+[Install]
+WantedBy=multi-user.target

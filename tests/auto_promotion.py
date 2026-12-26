@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     logdir=app/'storage/logs';logdir.mkdir(parents=True)
     script=pub/'index.php'
     source=r'''<?php
-saker_on_request(static function(){
+tensekai_on_request(static function(){
     $token=$_POST['token']??'';
     if($token!=='')file_put_contents(dirname(__DIR__).'/storage/logs/effects.txt',$token."\n",FILE_APPEND|LOCK_EX);
     header('Content-Type: application/json');
@@ -21,11 +21,11 @@ saker_on_request(static function(){
     (pub/'conditional.php').write_text(r'''<?php
 if(isset($_GET['register'])){
     $captured=$_SERVER['HTTP_AUTHORIZATION']??null;
-    saker_on_request(static function() use($captured){echo json_encode(['captured'=>$captured]);},true);
+    tensekai_on_request(static function() use($captured){echo json_encode(['captured'=>$captured]);},true);
 }else echo '{"mode":"classic"}';
 ''')
     (pub/'redirect.php').write_text(r"""<?php
-saker_on_request(static function(){
+tensekai_on_request(static function(){
     $token=$_POST['token']??'';
     file_put_contents(dirname(__DIR__).'/storage/logs/redirect-effects.txt',$token."\n",FILE_APPEND|LOCK_EX);
     header('Content-Type: application/json');
@@ -40,7 +40,7 @@ saker_on_request(static function(){
     env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     logfile=OUT/'promotion.log'
     with logfile.open('wb') as log:
-        proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         def req(path,token=None,auth=None,status=200):
             c=http.client.HTTPConnection('127.0.0.1',18135,timeout=15)
             try:

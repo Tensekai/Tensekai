@@ -349,13 +349,13 @@ static PGconn *cooperative_connect(const char *info,int64_t deadline){
     __real_PQfinish(conn);
     /* A deliberately invalid option returns a normal libpq error handle
      * without a network attempt, preserving PDO's synchronous error API. */
-    return __real_PQconnectdb("phrunner_pool_connect_cancelled=1");
+    return __real_PQconnectdb("tensekai_pool_connect_cancelled=1");
 }
 PGconn *__wrap_PQconnectdb(const char *info) {
     COUNT(sync_calls);
     int selected=matches_pool(info);
     if(!selected)return __real_PQconnectdb(info);
-    if(selected<0)return __real_PQconnectdb("phrunner_pool_invalid_credentials=1");
+    if(selected<0)return __real_PQconnectdb("tensekai_pool_invalid_credentials=1");
     size_t id=(size_t)selected;
     int cooperative=pr_isekai_cooperative_acquire();
     int64_t deadline=monotonic_ms()+3000;
@@ -364,18 +364,18 @@ PGconn *__wrap_PQconnectdb(const char *info) {
         if(kind==3){
             uint64_t ticket=0;
             int fd=pr_pg_waiter_register(id,&ticket);
-            if(fd<0){pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");}
+            if(fd<0){pr_pg_note_saturated(id);return __real_PQconnectdb("tensekai_pool_saturated=1");}
             do{
                 int64_t now=monotonic_ms();
                 if(now<0||now>=deadline||pr_isekai_wait_fd(fd,(uint64_t)(deadline-now),PR_WAIT_READ)!=1){
                     pr_pg_waiter_cancel(id,ticket);
-                    pr_pg_note_saturated(id);return __real_PQconnectdb("phrunner_pool_saturated=1");
+                    pr_pg_note_saturated(id);return __real_PQconnectdb("tensekai_pool_saturated=1");
                 }
                 kind=pr_pg_waiter_checkout(id,ticket,&ptr);
             }while(kind==3);
             if(!kind)pr_pg_waiter_cancel(id,ticket);
         }
-        if(!kind)return __real_PQconnectdb("phrunner_pool_saturated=1");
+        if(!kind)return __real_PQconnectdb("tensekai_pool_saturated=1");
         if(kind==1){
             PGconn *conn=cooperative?cooperative_connect(info,deadline):__real_PQconnectdb(info);
             if(!conn||PQstatus(conn)!=CONNECTION_OK){pr_pg_new_done(id,0);return conn;}
@@ -383,7 +383,7 @@ PGconn *__wrap_PQconnectdb(const char *info) {
             // that did not actually verify the configured password.
             const char *addr=PQhostaddr(conn);
             if(!addr||(strcmp(addr,"127.0.0.1")&&strcmp(addr,"::1"))||PQsslInUse(conn)||!utf8(conn)||!PQconnectionUsedPassword(conn)){
-                __real_PQfinish(conn);pr_pg_new_done(id,0);return __real_PQconnectdb("phrunner_pool_unsupported_connection=1");
+                __real_PQfinish(conn);pr_pg_new_done(id,0);return __real_PQconnectdb("tensekai_pool_unsupported_connection=1");
             }
             PQnoticeProcessor previous=__real_PQsetNoticeProcessor(conn,NULL,NULL),empty=NULL;
             atomic_compare_exchange_strong(&original_processor,&empty,previous);
@@ -399,7 +399,7 @@ PGconn *__wrap_PQconnectdb(const char *info) {
         }
         pr_pg_begin_release(ptr);__real_PQfinish(conn);pr_pg_return(id,0);
     }
-    return __real_PQconnectdb("phrunner_pool_unavailable=1");
+    return __real_PQconnectdb("tensekai_pool_unavailable=1");
 }
 PGconn *__real_PQconnectdbParams(const char *const *,const char *const *,int);
 PGconn *__wrap_PQconnectdbParams(const char *const *keys,const char *const *values,int expand) {

@@ -14,14 +14,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / 'benchmark-results/mysql/native-recovery'
 OUT.mkdir(parents=True, exist_ok=True)
 # Explicitly restrict the destructive test to the CI container and database.
-assert os.environ.get('TENSEKAI_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
+assert os.environ.get('TENSEKAI_BENCH_DSN') == 'mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4'
 assert os.environ.get('TENSEKAI_PROXY_UPSTREAM') == '127.0.0.1:13306'
-assert os.environ.get('TENSEKAI_PROXY_DB') == 'phrunner_ci'
+assert os.environ.get('TENSEKAI_PROXY_DB') == 'tensekai_ci'
 
 def sql(statement):
     result = subprocess.run(
-        ['docker', 'exec', 'phrunner-ci-mysql', 'sh', '-c',
-         'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B phrunner_ci -e "$1"',
+        ['docker', 'exec', 'tensekai-runtime-ci-mysql', 'sh', '-c',
+         'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B tensekai_ci -e "$1"',
          'mysql-control', statement],
         capture_output=True, text=True, check=True, timeout=10)
     return result.stdout.strip()
@@ -37,14 +37,14 @@ def exercise(physical):
                TENSEKAI_NATIVE_PHYSICAL=str(int(physical)), TENSEKAI_PROXY_MAX='1')
     path = OUT / f'{transport}.log'
     with path.open('wb') as log:
-        proc = subprocess.Popen([str(ROOT/'target/release/phrunner'),
+        proc = subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),
                                  str(ROOT/'applications/native-mysql-test'),
                                  '18087', '1', '128'], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
             for _ in range(100):
                 if proc.poll() is not None:
                     raise RuntimeError('recovery server exited')
-                if 'PHrunner listening' in path.read_text(errors='replace'):
+                if 'Tensekai listening' in path.read_text(errors='replace'):
                     break
                 time.sleep(.1)
             else:
@@ -68,7 +68,7 @@ def exercise(physical):
                 failed = future.result(timeout=25)
                 assert failed == {'id': original, 'failed': True}, failed
             # Independent real MySQL connection verifies no uncertain write was committed.
-            assert sql('SELECT COUNT(*) FROM phrunner_native_fault') == '0'
+            assert sql('SELECT COUNT(*) FROM tensekai_native_fault') == '0'
             recovered = get('/fault-recover')
             fresh = int(recovered['id'])
             assert fresh != original and recovered['ok'] is True, recovered
@@ -98,4 +98,4 @@ try:
     for physical in (True, False):
         exercise(physical)
 finally:
-    sql('DROP TABLE IF EXISTS phrunner_native_fault')
+    sql('DROP TABLE IF EXISTS tensekai_native_fault')

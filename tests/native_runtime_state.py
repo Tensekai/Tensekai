@@ -5,13 +5,13 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/native-runtime';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
-    shutil.copy(ROOT/'compat/phrunner.php',app/'compat.php')
-    (app/'.phrunner-generation').write_text('one')
+    shutil.copy(ROOT/'compat/tensekai.php',app/'compat.php')
+    (app/'.tensekai-generation').write_text('one')
     db=base/'state.sqlite'
     with sqlite3.connect(db) as conn:conn.execute('CREATE TABLE fixture(value TEXT)')
     (app/'public/index.php').write_text(r'''<?php
 require_once dirname(__DIR__).'/compat.php';
-$catalog=phrunner_run_once(static fn()=>['route'=>'original']);
+$catalog=tensekai_run_once(static fn()=>['route'=>'original']);
 function fixture_counter(bool $increment=false):int {
     static $count=0;
     if($increment)++$count;
@@ -40,16 +40,16 @@ class FixtureState {
         return $count;
     }
 }
-$state=phrunner_run_once(static fn()=>new FixtureState());
-$opaque=phrunner_run_once(static fn()=>getenv('TENSEKAI_OPAQUE_FIXTURE')==='1' ? new DateTime('2020-01-01',new DateTimeZone('UTC')) : null);
-$nested=phrunner_run_once(static function(){
+$state=tensekai_run_once(static fn()=>new FixtureState());
+$opaque=tensekai_run_once(static fn()=>getenv('TENSEKAI_OPAQUE_FIXTURE')==='1' ? new DateTime('2020-01-01',new DateTimeZone('UTC')) : null);
+$nested=tensekai_run_once(static function(){
     $child=(object)['value'=>'original'];
     $root=(object)['child'=>$child,'second'=>$child];
     $child->parent=$root;
     return $root;
 });
-$peer=phrunner_run_once(static fn()=>new FixtureState());
-$closures=phrunner_run_once(static function(){
+$peer=tensekai_run_once(static fn()=>new FixtureState());
+$closures=tensekai_run_once(static function(){
     $shared='original';
     return [
         static function(bool $increment=false):int {
@@ -64,18 +64,18 @@ $closures=phrunner_run_once(static function(){
         static function() use(&$shared):string {return $shared;},
     ];
 });
-phrunner_run_once(static function(){
+tensekai_run_once(static function(){
     FixtureState::$staticIdentity=null;
     FixtureState::$staticRoutes=['original'];
     fixture_counter();
     FixtureState::counter();
 });
-$boot=phrunner_run_once(static function(){
+$boot=tensekai_run_once(static function(){
     ini_set('precision','12');
     date_default_timezone_set('UTC');
     return bin2hex(random_bytes(8));
 });
-phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$opaque){
+tensekai_on_request(static function() use($boot,$state,$nested,$peer,$closures,$opaque){
     header('Content-Type: application/json');
     $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
     if($path==='/mutate'){
@@ -185,7 +185,7 @@ phrunner_on_request(static function() use($boot,$state,$nested,$peer,$closures,$
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode!="classic").lower()}\n')
         with (OUT/(mode+'.log')).open('wb') as log:
-            proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             def req(path):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 try:

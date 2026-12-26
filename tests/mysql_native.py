@@ -8,11 +8,11 @@ def run(threads,fn,stop_signal):
     env=dict(os.environ,TENSEKAI_PROXY_MAX=str(threads),TENSEKAI_NATIVE_MYSQL='1')
     path=OUT/f'compat-{threads}.log'
     with path.open('wb') as log:
-        proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(ROOT/'applications/native-mysql-test'),'18084',str(threads),'128'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),str(ROOT/'applications/native-mysql-test'),'18084',str(threads),'128'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
             for _ in range(100):
                 if proc.poll() is not None:raise RuntimeError('native startup failed')
-                if 'PHrunner listening' in path.read_text(errors='replace'):break
+                if 'Tensekai listening' in path.read_text(errors='replace'):break
                 time.sleep(.1)
             else:raise RuntimeError('native server not ready')
             def get(path):
@@ -38,8 +38,8 @@ def run(threads,fn,stop_signal):
             if proc.returncode is not None and proc.returncode<0:
                 print(f'MYSQL_NATIVE_PROCESS_SIGNAL {signal.Signals(-proc.returncode).name}',flush=True)
             print(path.read_text(errors='replace'),flush=True)
-    assert proc.returncode==0, f'PHrunner exited with status {proc.returncode}'
-    assert 'PHrunner graceful shutdown requested' in path.read_text(), 'shutdown event not observed'
+    assert proc.returncode==0, f'Tensekai exited with status {proc.returncode}'
+    assert 'Tensekai graceful shutdown requested' in path.read_text(), 'shutdown event not observed'
     m=re.search(r'MYSQL_NATIVE_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+) drained=true',path.read_text())
     assert m and int(m[1])==threads and int(m[2])>0 and int(m[4])==0, 'native reuse/reset proof missing'
     auth=re.search(r'MYSQL_NATIVE_DIRECT_AUTH authenticated=(\d+)',path.read_text())

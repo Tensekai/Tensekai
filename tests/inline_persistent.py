@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Same public index on persistent PHrunner, classic PHrunner and stock PHP."""
+"""Same public index on persistent Tensekai, classic Tensekai and stock PHP."""
 import pathlib,tempfile,subprocess,time,http.client,json,os,signal,shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/inline-persistent';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
-    shutil.copy(ROOT/'compat/phrunner.php',app/'compat.php')
-    marker=app/'.phrunner-generation';marker.write_text('one')
+    shutil.copy(ROOT/'compat/tensekai.php',app/'compat.php')
+    marker=app/'.tensekai-generation';marker.write_text('one')
     (app/'public/index.php').write_text(r'''<?php
 require_once dirname(__DIR__).'/compat.php';
-$state=phrunner_run_once(static fn()=>[
+$state=tensekai_run_once(static fn()=>[
     'boot'=>bin2hex(random_bytes(8)),
-    'generation'=>file_get_contents(dirname(__DIR__).'/.phrunner-generation'),
+    'generation'=>file_get_contents(dirname(__DIR__).'/.tensekai-generation'),
 ]);
-phrunner_on_request(static function(array $r) use ($state):array {
+tensekai_on_request(static function(array $r) use ($state):array {
     if ($r['uri']==='/failure') throw new RuntimeException('expected');
     $q=[];parse_str($r['query'],$q);
     return ['status'=>200,'headers'=>['Content-Type: application/json','X-Request: '.($r['server']['HTTP_X_REQUEST']??'none')],
@@ -25,7 +25,7 @@ phrunner_on_request(static function(array $r) use ($state):array {
     for mode,port in [('inline',18094),('classic',18095),('stock',18096)]:
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode=="inline").lower()}\n')
-        args=[str(ROOT/'target/release/phrunner'),'--config',str(cfg)]
+        args=[str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)]
         if mode=='stock':
             args=[str(ROOT/'.build/php/bin/php'),'-n','-S',f'127.0.0.1:{port}','-t',str(app/'public'),str(app/'public/index.php')]
         with (OUT/(mode+'.log')).open('wb') as log:

@@ -29,11 +29,11 @@ def wait(p,path,value,proc,seconds=60):
 def start(root,p,ini,log,name,threads):
     cfg=out/(name+'.toml')
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads={threads}\nmax_inflight={threads*32}\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
-    return sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+    return sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
 with tempfile.TemporaryDirectory(prefix='stage8-input-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     (app/'public/index.php').write_text(FRONT)
     routes=app/'bootstrap/app.php';src=routes.read_text()
     anchor="        // Dedicated correctness probes; excluded from timed routing workload."
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='stage8-input-',dir=os.environ['RUNNER_T
     routes.write_text(src.replace(anchor,extra+anchor))
     ini=work/'php.ini';ini.write_text(INI)
     sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env={**env,'GITHUB_ACTIONS':'true','TENSEI_APP':str(app),'TENSEI_BOOTSTRAP':str(bootstrap)},check=True,timeout=90)
-    assert not (app/'.phrunner-generation').exists()
+    assert not (app/'.tensekai-generation').exists()
     p=port();logpath=out/'input.log'
     with logpath.open('wb') as log:
         proc=start(app,p,ini,log,'input',4)

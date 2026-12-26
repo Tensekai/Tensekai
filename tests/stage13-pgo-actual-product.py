@@ -9,7 +9,7 @@ env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_
 env.update(APP_ENV='prod',APP_DEBUG='0',TENSEKAI_FIXTURE_DB='0',TENSEKAI_FIXTURE_DB_ENGINE='none',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',
            TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',
            TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
-           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
+           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
 ROUTES=r"""
         $routes->add('train_json','/__pgo_train/json')->controller([$this,'pgoTrain'])->methods(['GET','POST']);
         $routes->add('train_sql','/__pgo_train/sql')->controller([$this,'pgoSql'])->methods(['GET']);
@@ -21,7 +21,7 @@ METHODS=r"""
         return new JsonResponse(['tag'=>$tag,'v'=>$data,'body'=>$request->getContent(),'cookie'=>$request->cookies->get('train')]);
     }
     public function pgoSql():JsonResponse{
-        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
+        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
         $pdo->query('SELECT pg_sleep(0.002)')->fetchColumn();
         $stmt=$pdo->prepare('SELECT CAST(? AS INTEGER)+1');$stmt->execute([23]);
         return new JsonResponse(['n'=>(int)$stmt->fetchColumn()]);
@@ -49,7 +49,7 @@ INI="max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\nrequest_orde
 with tempfile.TemporaryDirectory(prefix='actual-pgo-training-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     kernel=app/'Kernel.php';src=kernel.read_text()
     anchor="        $routes->add('jit','/__jit')->controller([$this,'jit'])->methods(['GET']);"
     assert src.count(anchor)==1
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='actual-pgo-training-',dir=os.environ['R
         try:
             end=time.monotonic()+180
             while 'TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot' not in logpath.read_text():
-                assert proc.poll() is None and time.monotonic()<end and 'PHrunner listening on' not in logpath.read_text(),logpath.read_text()[-5000:]
+                assert proc.poll() is None and time.monotonic()<end and 'Tensekai listening on' not in logpath.read_text(),logpath.read_text()[-5000:]
                 time.sleep(.15)
             end=time.monotonic()+30
             while True:

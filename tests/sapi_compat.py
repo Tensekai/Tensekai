@@ -36,7 +36,7 @@ def data(method,path,body=None,headers=(),version10=False):
     return h,json.loads(b)
 
 def multipart(payload):
-    boundary='PHrunnerFixtureBoundary012345'
+    boundary='TensekaiFixtureBoundary012345'
     body=(f'--{boundary}\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n'
           f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="test.bin"\r\n'
           'Content-Type: application/octet-stream\r\n\r\n').encode()+payload+f'\r\n--{boundary}--\r\n'.encode()
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as temp:
     import os
     os.mkfifo(app/'public'/'fifo.css')
     with (OUT/'server.log').open('wb') as log:
-        proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],
+        proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],
                               cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
         try:
             for _ in range(100):
@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory() as temp:
                          '/a%2fb.css','/a%5cb.css','/a%00b.css','/a%ff.css','/a%25b.css',
                          '/a//b.css','//other/path','/secret.php.css','/secret%2ephp.css',
                          '/vendor/private.css','/%76endor/private.css','/escape.css','/alias.css',
-                         '/ordinary-link.css','/big.css','/fifo.css','/PHrunnerFile','/PHrunnerFile.errors.log']:
+                         '/ordinary-link.css','/big.css','/fifo.css','/TensekaiFile','/TensekaiFile.errors.log']:
                 status,_,_=request('GET',path)
                 assert status==404,(path,status)
             code,h,b=request('HEAD','/at-limit.css')

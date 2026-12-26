@@ -2,8 +2,8 @@
 """Real master SIGKILL/restart acceptance in a disposable isolated cgroup."""
 import hashlib,http.client,json,os,pathlib,shutil,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-RUNTIME=ROOT/'target/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 assert os.geteuid()==0
 UID=24671
 HOST='crash.test'
@@ -19,10 +19,10 @@ def wait(fn,seconds=25):
     raise AssertionError('master crash recovery condition timed out')
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-crash-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     runtime=base/'runtime';shutil.copyfile(RUNTIME,runtime);runtime.chmod(0o755)
-    php_cli=base/'php-cli';shutil.copyfile(ROOT/'dist/phrunner-linux-x86_64/php-cli',php_cli);php_cli.chmod(0o555)
+    php_cli=base/'php-cli';shutil.copyfile(ROOT/'dist/tensekai-linux-x86_64/php-cli',php_cli);php_cli.chmod(0o555)
     cli_sha=hashlib.sha256(php_cli.read_bytes()).hexdigest()
     ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
     app=base/'app';public=app/'public';public.mkdir(parents=True)
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
     worker.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=2\nmax_inflight=8\nhosts=["{HOST}"]\n[application]\nroot={quote(app)}\n[php]\nini={quote(ini)}\n')
     os.chown(worker,0,UID);worker.chmod(0o640)
     marker=base/'worker.marker';marker.write_text(worker.name+'\n');marker.chmod(0o600)
-    parent=pathlib.Path('/sys/fs/cgroup')/f'saker-crash-ci-{os.getpid()}';parent.mkdir()
+    parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-crash-ci-{os.getpid()}';parent.mkdir()
     cfg=base/'master.toml';log=base/'master.log'
     proc=None
     def request():
@@ -72,8 +72,8 @@ with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
         cli('stop','--site',HOST,'--name','stop')
         wait(lambda:status('stop')['state']['phase']=='stopped')
         cli('save')
-        old=groups();assert any(x.startswith('saker-http-') for x in old)
-        assert any(x.startswith(f'saker-process-{UID}-keep-') for x in old)
+        old=groups();assert any(x.startswith('tensekai-http-') for x in old)
+        assert any(x.startswith(f'tensekai-process-{UID}-keep-') for x in old)
         proc.kill();proc.wait(timeout=10);proc=None
         # A partial event append represents an interrupted journal write.
         with (state/f'site-{UID}-keep/events.jsonl').open('ab') as file:file.write(b'{"incomplete"')
@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='saker-crash-',dir='/var/lib') as td:
         assert status('stop')['state']['phase']=='stopped'
         assert status('php-probe')['state']['phase']=='completed'
         assert not old.intersection(groups()), 'old cgroup ownership not cleaned'
-        assert len([x for x in groups() if x.startswith(f'saker-process-{UID}-keep-')])==1
+        assert len([x for x in groups() if x.startswith(f'tensekai-process-{UID}-keep-')])==1
         print('TENSEKAI_MASTER_CRASH_RESTORE_OK',flush=True)
         proc.send_signal(signal.SIGTERM);proc.wait(timeout=35);proc=None
         wait(lambda:not groups())

@@ -29,11 +29,11 @@ def wait(p,path,value,proc,seconds=60):
 def start(root,p,ini,log,name,threads):
     cfg=out/(name+'.toml')
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads={threads}\nmax_inflight={threads*32}\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\nentrypoints=["/app2.php"]\n')
-    return sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+    return sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
 with tempfile.TemporaryDirectory(prefix='stage9-entry-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\nkage=false\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     (app/'public/app2.php').write_text(FRONT)
     (app/'public/index.php').write_text("<?php throw new RuntimeException('unapproved entrypoint executed');")
     routes=app/'bootstrap/app.php';src=routes.read_text()

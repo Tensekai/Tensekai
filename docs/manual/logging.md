@@ -24,12 +24,12 @@ Optional, per worker generation; omit the entire logging table to retain the ori
 Create a dedicated directory outside the application root, owned by the actual satellite UID, mode 0700; administrator-controlled parent directories. Do not share it between tenants. Example (replace paths and user with deployed values):
 
 ```sh
-install -d -m 0700 -o siteuser /var/log/saker/example-site
+install -d -m 0700 -o siteuser /var/log/tensekai/example-site
 ```
 
 ```toml
 [logging]
-directory = "/var/log/saker/example-site"
+directory = "/var/log/tensekai/example-site"
 access_log = true
 metrics = true
 queue_capacity = 4096
@@ -61,10 +61,10 @@ With logging enabled, default redact_php_diagnostics=true counts request-scoped 
 Set access_log=false with metrics=true to collect counters and request IDs without JSONL or writer thread. One private Unix socket m-PID-random.sock mode 0600 per generation, accessible to worker UID/root; not a public HTTP route. Select live socket, e.g.:
 
 ```sh
-curl --unix-socket /var/log/saker/example-site/m-PID-RANDOM.sock http://localhost/metrics
+curl --unix-socket /var/log/tensekai/example-site/m-PID-RANDOM.sock http://localhost/metrics
 ```
 
-Socket example placeholder must be replaced. Only GET /metrics HTTP/1.0 or 1.1, 4096-byte request cap, 16 concurrent scrapes, 2s deadline. No public listener; use separately authorized local collection. Removed at graceful runtime drop, crash can leave stale file. Fixed-cardinality Prometheus counters (prefix saker_): requests_started_total, requests_finished_total, requests_cancelled_total, response_body_errors_total, response_body_bytes_total, log_records_dropped_total, log_write_errors_total, slow_requests_total, runtime_failures_total, php_diagnostics_total, responses_total{class="2xx|3xx|4xx|5xx"}. Gauges requests_active and native_admission_used. Histogram request_duration_seconds with buckets 0.001,0.005,0.01,0.025,0.05,0.1,0.25,1,5,30,+Inf, count and sum. Nontransactional atomic snapshot, counters reset across generations; no per-IP/path/ID labels.
+Socket example placeholder must be replaced. Only GET /metrics HTTP/1.0 or 1.1, 4096-byte request cap, 16 concurrent scrapes, 2s deadline. No public listener; use separately authorized local collection. Removed at graceful runtime drop, crash can leave stale file. Fixed-cardinality Prometheus counters (prefix tensekai_): requests_started_total, requests_finished_total, requests_cancelled_total, response_body_errors_total, response_body_bytes_total, log_records_dropped_total, log_write_errors_total, slow_requests_total, runtime_failures_total, php_diagnostics_total, responses_total{class="2xx|3xx|4xx|5xx"}. Gauges requests_active and native_admission_used. Histogram request_duration_seconds with buckets 0.001,0.005,0.01,0.025,0.05,0.1,0.25,1,5,30,+Inf, count and sum. Nontransactional atomic snapshot, counters reset across generations; no per-IP/path/ID labels.
 
 ## Master audit
 

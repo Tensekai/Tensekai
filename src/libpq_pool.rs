@@ -9,7 +9,7 @@ struct State {
     reset_pending:VecDeque<usize>,reset_inflight:usize,async_submitted:u64,async_completed:u64,reset_pending_peak:usize,
     waiters:VecDeque<Waiter>,next_waiter:u64,waiter_peak:usize,waiter_grants:u64,waiter_cancels:u64,
 }
-struct Pool{max:usize,ttl:Duration,keepalive:Option<phrunner::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,fifo_enabled:bool}
+struct Pool{max:usize,ttl:Duration,keepalive:Option<tensekai_runtime::db_profiles::KeepAlive>,state:Mutex<State>,ready:Condvar,reset_ready:Condvar,async_reset:bool,fifo_enabled:bool}
 static POOLS:OnceLock<RwLock<Vec<Arc<Pool>>>>=OnceLock::new();
 static STOP:AtomicBool=AtomicBool::new(false);
 // Fixed32 can suspend with a live lease on this same OS thread. Never
@@ -134,8 +134,8 @@ fn all()->Vec<Arc<Pool>>{POOLS.get().and_then(|p|p.read().ok().map(|v|v.clone())
     if !(1..=16).contains(&id)||!(1..=256).contains(&max)||!(1..=3600).contains(&idle_seconds){return 0}
     let Ok(mut pools)=registry().write()else{return 0};
     if id!=pools.len()+1{return 0}
-    let index=phrunner::db_profiles::multi().then_some(id);
-    let Ok(keepalive)=phrunner::db_profiles::pg_keepalive(index,max)else{return 0};
+    let index=tensekai_runtime::db_profiles::multi().then_some(id);
+    let Ok(keepalive)=tensekai_runtime::db_profiles::pg_keepalive(index,max)else{return 0};
     let fifo_enabled=fifo_enabled();
     pools.push(Arc::new(Pool{max,ttl:Duration::from_secs(idle_seconds as u64),keepalive,state:Mutex::new(State::default()),ready:Condvar::new(),reset_ready:Condvar::new(),async_reset:async_reset_enabled(),fifo_enabled}));1
 }
@@ -164,7 +164,7 @@ fn expire(p:&Pool,s:&mut State){
 fn remaining_ms(deadline:Instant)->u64{
     deadline.saturating_duration_since(Instant::now()).as_millis() as u64
 }
-fn keepalive_tick(id:usize,p:&Pool,policy:phrunner::db_profiles::KeepAlive){
+fn keepalive_tick(id:usize,p:&Pool,policy:tensekai_runtime::db_profiles::KeepAlive){
     let tick=Instant::now();
     let deadline=tick+policy.deadline;
     for _ in 0..p.max{
@@ -258,14 +258,14 @@ fn start_resetters(pools:&[Arc<Pool>])->std::io::Result<()>{
 }
 pub fn start_reaper()->std::io::Result<()>{
     let pools=all();if pools.is_empty(){return Ok(())}
-    let indexed=phrunner::db_profiles::multi();
+    let indexed=tensekai_runtime::db_profiles::multi();
     let mut threads=REAPER.lock().map_err(|_|std::io::Error::other("PG reaper lock"))?;
     if !threads.is_empty(){return Err(std::io::Error::other("PG reaper already started"))}
     STOP.store(false,Ordering::Release);
     start_resetters(&pools)?;
     for (index,p) in pools.into_iter().enumerate(){
         if !indexed&&p.keepalive.is_none(){continue}
-        let result=thread::Builder::new().name(format!("saker-pg-idle-{}",index+1)).spawn(move||{
+        let result=thread::Builder::new().name(format!("tensekai-pg-idle-{}",index+1)).spawn(move||{
             let mut next=p.keepalive.map(|policy|Instant::now()+policy.interval);
             while !STOP.load(Ordering::Acquire){
                 let delay=next.map_or(Duration::from_secs(1),|at|at.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)));
@@ -383,7 +383,7 @@ pub fn shutdown(){
         assert!(s.waiters.is_empty(),"PG waiter queue was not drained");
         let idle=std::mem::take(&mut s.idle);
         for (conn,_,_) in idle{unsafe{pr_pg_close_physical(conn)};s.total-=1;}
-        if phrunner::db_profiles::multi(){eprintln!("POSTGRES_LIBPQ_POOL_PROFILE index={}",i+1);}
+        if tensekai_runtime::db_profiles::multi(){eprintln!("POSTGRES_LIBPQ_POOL_PROFILE index={}",i+1);}
         eprintln!("POSTGRES_ASYNC_RESET submitted={} completed={}",s.async_submitted,s.async_completed);
         eprintln!("POSTGRES_ASYNC_RESET_PENDING_PEAK {}",s.reset_pending_peak);
         eprintln!("POSTGRES_FIFO_WAITERS peak={} grants={} cancelled={} remaining={}",s.waiter_peak,s.waiter_grants,s.waiter_cancels,s.waiters.len());

@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as td:
                     finally:c.close()
                 try:
                     until=time.monotonic()+100
-                    marker='PHrunner listening on' if arm in product_arms else 'TENSEI_HTTP_READY'
+                    marker='Tensekai listening on' if arm in product_arms else 'TENSEI_HTTP_READY'
                     while marker not in log.read_text():
                         assert p.poll() is None and time.monotonic()<until, log.read_text()[-8000:]
                         time.sleep(.1)

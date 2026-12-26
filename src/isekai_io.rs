@@ -139,17 +139,17 @@ pub extern "C" fn pr_isekai_io_cancel(id:u64)->i32{i32::from(cancel(id))}
 // Both existing connection managers retain their own reset/discard policy.
 #[derive(Clone)]
 pub struct DbPools {
-    mysql:Option<phrunner::mysql::ConnectionManager>,
-    pg:Option<phrunner::postgres::Pool>,
+    mysql:Option<tensekai_runtime::mysql::ConnectionManager>,
+    pg:Option<tensekai_runtime::postgres::Pool>,
 }
 impl DbPools {
     pub fn from_env()->Result<Option<Self>,Box<dyn std::error::Error>>{
         let mysql=match std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_MYSQL_URL"){
-            Ok(url)=>Some(phrunner::mysql::ConnectionManager::new(&url,phrunner::mysql::PoolConfig{min:0,max:4,acquire_timeout:Duration::from_secs(2),idle_ttl:Duration::from_secs(30)})?),
+            Ok(url)=>Some(tensekai_runtime::mysql::ConnectionManager::new(&url,tensekai_runtime::mysql::PoolConfig{min:0,max:4,acquire_timeout:Duration::from_secs(2),idle_ttl:Duration::from_secs(30)})?),
             Err(std::env::VarError::NotPresent)=>None,Err(e)=>return Err(e.into())
         };
         let pg=match std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_ADDR"){
-            Ok(addr)=>Some(phrunner::postgres::Pool::new(addr.parse()?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_USER")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_PASSWORD")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_DATABASE")?,4,Duration::from_secs(2))?),
+            Ok(addr)=>Some(tensekai_runtime::postgres::Pool::new(addr.parse()?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_USER")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_PASSWORD")?,&std::env::var("TENSEKAI_EXPERIMENTAL_ISEKAI_PG_DATABASE")?,4,Duration::from_secs(2))?),
             Err(std::env::VarError::NotPresent)=>None,Err(e)=>return Err(e.into())
         };
         if mysql.is_none()&&pg.is_none(){Ok(None)}else{Ok(Some(Self{mysql,pg}))}

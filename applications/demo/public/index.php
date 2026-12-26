@@ -17,11 +17,11 @@ if ($path === '/ping') {
     echo json_encode(['method' => $_SERVER['REQUEST_METHOD'], 'query' => $_GET, 'body' => file_get_contents('php://input'), 'post' => $_POST, 'cookie' => $_COOKIE['test'] ?? null, 'authorization' => $_SERVER['HTTP_AUTHORIZATION'] ?? null]);
 } elseif ($path === '/headers') {
     http_response_code(201);
-    header('X-Demo: PHrunner');
+    header('X-Demo: Tensekai');
     setcookie('one','a'); setcookie('two','b');
     echo '{"ok":true}';
 } elseif ($path === '/version') {
     echo json_encode(['php' => PHP_VERSION, 'zts' => (bool)PHP_ZTS, 'sapi' => PHP_SAPI, 'opcache' => function_exists('opcache_get_status') && (bool)opcache_get_status(false)]);
 } else {
-    echo json_encode(['app' => 'PHrunner demo', 'try' => ['/ping','/echo','/isolation','/headers','/version']]);
+    echo json_encode(['app' => 'Tensekai demo', 'try' => ['/ping','/echo','/isolation','/headers','/version']]);
 }

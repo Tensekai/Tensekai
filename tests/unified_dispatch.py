@@ -2,7 +2,7 @@
 """Unified static/PHP dispatch; no mandatory static mode or root PHP index."""
 import http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 OUT=ROOT/'benchmark-results/sapi-compat'
 OUT.mkdir(parents=True,exist_ok=True)
 

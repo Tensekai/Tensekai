@@ -2,7 +2,7 @@
 """Compare management-only directive discovery to the actual embedded SAPI."""
 import http.client,json,os,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BINARIES=[(ROOT/'target/php84/release/phrunner','8.4.28'),(ROOT/'target/release/phrunner','8.5.13')]
+BINARIES=[(ROOT/'target/php84/release/tensekai-runtime','8.4.28'),(ROOT/'target/release/tensekai-runtime','8.5.13')]
 assert os.geteuid()!=0
 for binary,version in BINARIES:
     def command(*args,**kwargs):

@@ -41,7 +41,7 @@ else:
 with tempfile.TemporaryDirectory() as tmp:
     tmp=pathlib.Path(tmp);app=tmp/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected Classic dispatch");')
-    (app/'.phrunner-generation').write_text('1\n')
+    (app/'.tensekai-generation').write_text('1\n')
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
     ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 return int(r.getheader('X-Tensei-World')),data
             finally:c.close()
         try:
-            wait(lambda s:'PHrunner listening on' in s,240 if config_width else 100)
+            wait(lambda s:'Tensekai listening on' in s,240 if config_width else 100)
             prewarm=re.findall(r'TENSEKAI_PROBE_PREWARMED owner=(\d+) worlds=(\d+) preborn=(\d+)',log.read_text())
             assert len(prewarm)==owners and {(int(o),int(w)) for o,w,_ in prewarm}=={(o,width) for o in range(owners)},prewarm
             def dirty_wait(path):

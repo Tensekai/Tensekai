@@ -5,7 +5,7 @@ binary=str(pathlib.Path(sys.argv[1]).resolve())
 runtime=(pathlib.Path(__file__).resolve().parents[1]/"adapters/runtime/src/Runtime.php")
 with tempfile.TemporaryDirectory() as td:
     root=pathlib.Path(td);app=root/"app";(app/"public").mkdir(parents=True)
-    (app/".phrunner-generation").write_text("one")
+    (app/".tensekai-generation").write_text("one")
     (app/"public/index.php").write_text("""<?php
 require """+json.dumps(str(runtime))+""";
 if (!function_exists('tensekai_buffered_dispatch')) throw new RuntimeException('Missing native dispatch');
@@ -33,7 +33,7 @@ if (!function_exists('tensekai_buffered_dispatch')) throw new RuntimeException('
         try:
             for _ in range(600):
                 assert proc.poll() is None,log.read_text()
-                if "PHrunner listening on" in log.read_text():break
+                if "Tensekai listening on" in log.read_text():break
                 time.sleep(.05)
             else:raise AssertionError(log.read_text())
             for i in range(260):

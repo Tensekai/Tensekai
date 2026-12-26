@@ -265,10 +265,10 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
 pub fn load(args:&[String])->Result<Config> {load_mode(args,false,false,false)}
 pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
     if args.first().map(String::as_str)==Some("--config") {
-        if args.len()!=2 {return Err("usage: phrunner --config PATH".into());}
+        if args.len()!=2 {return Err("usage: tensekai-runtime --config PATH".into());}
         let path=std::fs::canonicalize(&args[1])?;
         let raw:FileConfig=toml::from_str(&std::fs::read_to_string(&path)?)
-            .map_err(|_| "invalid PHrunner TOML (unknown/missing fields or invalid values)")?;
+            .map_err(|_| "invalid Tensekai TOML (unknown/missing fields or invalid values)")?;
         return finish(path.parent().ok_or("configuration directory missing")?,raw,public_tls,public_http,pending_tls);
     }
     if public_tls||public_http{return Err("public handoff requires explicit worker configuration".into())}

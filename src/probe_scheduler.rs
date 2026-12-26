@@ -392,7 +392,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
     loop{
         tick=tick.wrapping_add(1);
         if pressure&&tick%32==0{
-            let pending=crate::libpq_pool::waiting_pressure()+phrunner::mysql_wire::pending_acquisitions();
+            let pending=crate::libpq_pool::waiting_pressure()+tensekai_runtime::mysql_wire::pending_acquisitions();
             budget=pressure_budget(width,budget,pending);
             min_budget=min_budget.min(budget);
         }

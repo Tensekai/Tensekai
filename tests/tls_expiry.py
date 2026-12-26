@@ -2,11 +2,11 @@
 """Real unverified TLS clients: default compatibility and opt-in expiry guard."""
 import http.client,json,pathlib,signal,socket,ssl,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-RUNTIME=ROOT/'target/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18161
 DIRECT=18162
-with tempfile.TemporaryDirectory(prefix='saker-tls-expiry-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-tls-expiry-') as td:
     base=pathlib.Path(td)
     def pair(host,expired):
         cert=base/(host+'.pem');key=base/(host+'.key')

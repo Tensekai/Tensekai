@@ -11,4 +11,4 @@ TimeoutStartSec=15min
 # Administrator must configure a certonly lineage using a compatible
 # authenticator (e.g. DNS-01). No automatic web-server installer.
 ExecStart=/usr/bin/certbot renew --cert-name example.com --non-interactive --no-directory-hooks
-ExecStart=/opt/sakerphp/bin/sakerphp tls reconcile /etc/sakerphp/master.toml example.com /etc/letsencrypt/live/example.com/fullchain.pem /etc/letsencrypt/live/example.com/privkey.pem /etc/ssl/certs/ca-certificates.crt
+ExecStart=/opt/tensekai/bin/tensekai tls reconcile /etc/tensekai/master.toml example.com /etc/letsencrypt/live/example.com/fullchain.pem /etc/letsencrypt/live/example.com/privkey.pem /etc/ssl/certs/ca-certificates.crt

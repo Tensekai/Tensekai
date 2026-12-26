@@ -2,9 +2,9 @@
 """TCP leases survive keepalive and TLS handshake; release on close/failure."""
 import http.client,json,pathlib,signal,socket,ssl,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-RUNTIME=ROOT/'target/release/phrunner'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18196
-with tempfile.TemporaryDirectory(prefix='saker-tcp-limit-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-tcp-limit-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
     (pub/'index.html').write_text('public')
     cfg=base/'worker.toml';cert=base/'cert.pem';key=base/'key.pem'

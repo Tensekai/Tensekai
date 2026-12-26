@@ -29,7 +29,7 @@ def request(port, value, method="POST", path="/api/work"):
         data = json.loads(body)
         assert data["q"] == str(value) and data["cookie"] == str(value), data
         assert data["value"] == (value if payload else -1), data
-        assert data["sum"] == 4950 + value and data["sapi"] == "phrunner", data
+        assert data["sum"] == 4950 + value and data["sapi"] == "tensekai", data
         assert data["script"] == "/api/index.php", data
         assert data["opcache"] and data["jit"]["on"] and data["jit"]["kind"] == 5, data
     finally:

@@ -28,7 +28,7 @@ struct Observer {
 // Reject aliases before normalizing: duplicate names must not silently merge.
 fn extra_path(s: &str) -> io::Result<PathBuf> {
     if s.is_empty() || s.len() > 1024 || s.split('/').count() > 32
-        || s.split('/').any(|part| matches!(part, "" | "." | ".." | MADOSHO | ".phrunner-generation"))
+        || s.split('/').any(|part| matches!(part, "" | "." | ".." | MADOSHO | ".tensekai-generation"))
         || s.bytes().any(|b| b.is_ascii_control() || b == b'\\')
     {
         return Err(invalid("invalid observer extra file"));

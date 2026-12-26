@@ -42,28 +42,28 @@ fn main() {
     assert!(pg_include.status.success(), "pg_config failed");
     builder.include(String::from_utf8(pg_include.stdout).unwrap().trim());
     // Explicitly link the C archive to the executable, not the Rust library.
-    builder.cargo_metadata(false).compile("phrunner_bridge");
-    let bridge = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("libphrunner_bridge.a");
+    builder.cargo_metadata(false).compile("tensekai_bridge");
+    let bridge = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("libtensekai_bridge.a");
     assert!(bridge.is_file(), "native bridge archive missing");
     let prefix = PathBuf::from(config(&cfg, "--prefix").trim());
     let lib = [prefix.join("lib/libphp.a"), prefix.join("lib64/libphp.a")].into_iter()
         .find(|p| p.is_file()).expect("static libphp.a missing");
-    println!("cargo:rustc-link-arg-bin=phrunner=-Wl,--export-dynamic");
+    println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--export-dynamic");
     for symbol in ["PQconnectdb","PQconnectdbParams","PQconnectStart","PQconnectStartParams","PQfinish","PQreset","PQresetStart","PQtrace","PQsetNoticeProcessor","PQsetNoticeReceiver","PQexec","PQexecParams","PQprepare","PQexecPrepared"] {
-        println!("cargo:rustc-link-arg-bin=phrunner=-Wl,--wrap={symbol}");
+        println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--wrap={symbol}");
     }
-    println!("cargo:rustc-link-arg-bin=phrunner=-Wl,--start-group");
-    println!("cargo:rustc-link-arg-bin=phrunner={}", bridge.display());
-    println!("cargo:rustc-link-arg-bin=phrunner={}", lib.display());
+    println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--start-group");
+    println!("cargo:rustc-link-arg-bin=tensekai-runtime={}", bridge.display());
+    println!("cargo:rustc-link-arg-bin=tensekai-runtime={}", lib.display());
     for flag in config(&cfg, "--ldflags").split_whitespace().chain(config(&cfg, "--libs").split_whitespace()) {
-        println!("cargo:rustc-link-arg-bin=phrunner={flag}");
+        println!("cargo:rustc-link-arg-bin=tensekai-runtime={flag}");
     }
     // Only the instrumented PHP training build links the GCC profile runtime.
     if let Some(gcov) = env::var_os("TENSEKAI_PGO_GCOV") {
         let gcov = PathBuf::from(gcov);
         assert!(gcov.is_absolute() && gcov.is_file(), "invalid PGO runtime archive");
-        println!("cargo:rustc-link-arg-bin=phrunner={}", gcov.display());
+        println!("cargo:rustc-link-arg-bin=tensekai-runtime={}", gcov.display());
     }
-    println!("cargo:rustc-link-arg-bin=phrunner=-Wl,--end-group");
+    println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--end-group");
 }
 

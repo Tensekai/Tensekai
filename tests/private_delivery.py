@@ -2,9 +2,9 @@
 """Private attachment and portable PHP capability contract; no token support yet."""
 import http.client,json,os,pathlib,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 DATA=b'0123456789-private-fixture'
-CONTROL={'x-server-internal','x-saker-internal','x-accel-redirect','x-sendfile'}
+CONTROL={'x-server-internal','x-tensekai-internal','x-accel-redirect','x-sendfile'}
 with tempfile.TemporaryDirectory(prefix='server-private-') as td:
     base=pathlib.Path(td);app=base/'app'
     (app/'public').mkdir(parents=True);(app/'private/downloads').mkdir(parents=True)
@@ -21,7 +21,7 @@ if ($path === '/meta') {
         'control'=>isset($_SERVER['HTTP_X_SERVER_INTERNAL'])]);
     return;
 }
-if ($path === '/legacy') { header('X-Saker-Internal: files/report.pdf'); return; }
+if ($path === '/legacy') { header('X-Tensekai-Internal: files/report.pdf'); return; }
 if ($path === '/foreign') { header('X-Accel-Redirect: /secret'); header('X-Sendfile: /secret'); echo 'normal'; return; }
 if (($_SERVER['HTTP_AUTHORIZATION']??'') !== 'Bearer fixture') { http_response_code(403); return; }
 switch ($path) {
@@ -60,7 +60,7 @@ default: http_response_code(404);
                     time.sleep(.05)
                 else:raise AssertionError('readiness')
                 meta=json.loads(call('/meta',headers={'Server-Private-Delivery':'1','X-Server-Internal':'files/report.pdf'})[2])
-                assert meta['software'].startswith('PHrunner/'),meta
+                assert meta['software'].startswith('Tensekai/'),meta
                 assert meta['enabled']==('1' if enabled else '0') and not meta['control'],meta
                 auth={'Authorization':'Bearer fixture'}
                 assert call('/download')[0]==403

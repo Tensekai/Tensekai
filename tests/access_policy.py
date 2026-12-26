@@ -2,9 +2,9 @@
 """Site access is before routing and static/cache/PHP; direct and proxy identity."""
 import http.client,json,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-RUNTIME=ROOT/'target/release/phrunner'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18195
-with tempfile.TemporaryDirectory(prefix='saker-access-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-access-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
     (pub/'index.html').write_text('public')
     (app/'Madosho.rules').write_text('When Path ^/return$ {\nReturn 410\n}\n')

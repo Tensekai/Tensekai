@@ -123,7 +123,7 @@ pub fn start(settings:Settings)->io::Result<(Arc<Log>,Option<thread::JoinHandle<
     prune(&dir,settings.history)?;
     let (tx,rx)=crossbeam_channel::bounded::<Event>(settings.queue);
     let log=Arc::new(Log{tx:Some(tx),counters,prefix,seq:AtomicU64::new(0),slow_ms:settings.slow_ms,redact_php_diagnostics:settings.redact_php_diagnostics});
-    let writer=thread::Builder::new().name("saker-access-log".into()).spawn(move||{
+    let writer=thread::Builder::new().name("tensekai-access-log".into()).spawn(move||{
         let mut file=file;let mut size=0u64;let mut index=0u64;let mut names=VecDeque::from([first]);
         let mut failed=false;
         for record in rx{
@@ -266,7 +266,7 @@ mod tests{
     }
     #[test]fn rotate_bounded(){
         use std::os::unix::fs::PermissionsExt;
-        let path=std::env::temp_dir().join(format!("saker-log-unit-{}-{}",std::process::id(),now_ms()));
+        let path=std::env::temp_dir().join(format!("tensekai-log-unit-{}-{}",std::process::id(),now_ms()));
         std::fs::create_dir(&path).unwrap();
         std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o700)).unwrap();
         let (log,writer,_)=start(Settings{directory:path.clone(),queue:64,max_bytes:256,keep:2,slow_ms:0,metrics:false,access_log:true,history:16,redact_php_diagnostics:true}).unwrap();

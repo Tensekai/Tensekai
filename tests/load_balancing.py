@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real distribution, passive fail/recovery, independent routes and no replay."""
 import collections,http.client,http.server,json,pathlib,signal,socket,subprocess,tempfile,threading,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner';PORT=18206
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime';PORT=18206
 class Backend(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def do_GET(self):
@@ -19,7 +19,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             self.close_connection=True;return
         self.send_response(201);self.send_header('Content-Length','0');self.end_headers()
     def log_message(self,*args):pass
-with tempfile.TemporaryDirectory(prefix='saker-lb-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-lb-') as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
     servers=[]
     for name in ('A','B'):

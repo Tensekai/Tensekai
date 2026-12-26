@@ -3,51 +3,51 @@
 set -euo pipefail
 [[ "$(id -u)" == 0 && -f /.dockerenv ]]
 repo=/test-repo
-install -m 0644 "$repo/archive-keyring.gpg" /usr/share/keyrings/saker-test.gpg
-printf '%s\n' "deb [signed-by=/usr/share/keyrings/saker-test.gpg] file:$repo noble main" > /etc/apt/sources.list.d/saker-test.list
+install -m 0644 "$repo/archive-keyring.gpg" /usr/share/keyrings/tensekai-test.gpg
+printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-test.gpg] file:$repo noble main" > /etc/apt/sources.list.d/tensekai-test.list
 apt-get update
 # Fail closed on foreign config without touching it.
-mkdir /etc/saker
-echo keep > /etc/saker/sentinel
-if DEBIAN_FRONTEND=noninteractive apt-get install -y sakerserver=0.0.1 > /tmp/saker-collision.log 2>&1; then
+mkdir /etc/tensekai
+echo keep > /etc/tensekai/sentinel
+if DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.0.1 > /tmp/tensekai-collision.log 2>&1; then
     echo "unexpected collision acceptance" >&2; exit 1
 fi
-cat /tmp/saker-collision.log
-grep -F "sakerserver: existing unowned path: /etc/saker" /tmp/saker-collision.log
-test "$(cat /etc/saker/sentinel)" = keep
-rm /etc/saker/sentinel
-rmdir /etc/saker
-DEBIAN_FRONTEND=noninteractive apt-get install -y sakerserver=0.0.1
-test "$(dpkg-query -W -f='${Version}' sakerserver)" = 0.0.1
-test "$(sakerserver version)" = 8.5.13
-test ! -e /etc/saker/master.toml
-test "$(stat -c '%u:%a' /var/lib/saker/processes)" = 0:700
-test "$(readlink -f /usr/bin/sakerserver)" = /usr/lib/sakerserver/sakerserver
-sha="$(sha256sum /usr/lib/sakerserver/release-manifest.json | cut -d' ' -f1)"
-runtime=/var/lib/saker-runtime/releases/$sha
+cat /tmp/tensekai-collision.log
+grep -F "tensekai: existing unowned path: /etc/tensekai" /tmp/tensekai-collision.log
+test "$(cat /etc/tensekai/sentinel)" = keep
+rm /etc/tensekai/sentinel
+rmdir /etc/tensekai
+DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.0.1
+test "$(dpkg-query -W -f='${Version}' tensekai)" = 0.0.1
+test "$(tensekai version)" = 8.5.13
+test ! -e /etc/tensekai/master.toml
+test "$(stat -c '%u:%a' /var/lib/tensekai/processes)" = 0:700
+test "$(readlink -f /usr/bin/tensekai)" = /usr/lib/tensekai/tensekai
+sha="$(sha256sum /usr/lib/tensekai/release-manifest.json | cut -d' ' -f1)"
+runtime=/var/lib/tensekai-runtime/releases/$sha
 test -x "$runtime/php-cli"
 test "$("$runtime/php-cli" -n -r 'echo PHP_VERSION;')" = 8.5.13
-echo keep-config > /etc/saker/operator.conf
-echo keep-state > /var/lib/saker/processes/operator.state
+echo keep-config > /etc/tensekai/operator.conf
+echo keep-state > /var/lib/tensekai/processes/operator.state
 inode="$(stat -c '%i' "$runtime/php-cli")"
 # Package manager owns upgrades. Same payload in two distinct package
 # versions tests dpkg lifecycle and retention, not a different PHP release.
-DEBIAN_FRONTEND=noninteractive apt-get install -y sakerserver=0.0.2
-test "$(dpkg-query -W -f='${Version}' sakerserver)" = 0.0.2
+DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.0.2
+test "$(dpkg-query -W -f='${Version}' tensekai)" = 0.0.2
 test "$(stat -c '%i' "$runtime/php-cli")" = "$inode"
-test "$(cat /etc/saker/operator.conf)" = keep-config
-test "$(cat /var/lib/saker/processes/operator.state)" = keep-state
-if sakerserver installer update "$sha"; then exit 1; fi
-DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades sakerserver=0.0.1
-test "$(dpkg-query -W -f='${Version}' sakerserver)" = 0.0.1
-DEBIAN_FRONTEND=noninteractive apt-get remove -y sakerserver
-test ! -e /usr/bin/sakerserver
-test "$(cat /etc/saker/operator.conf)" = keep-config
-test "$(cat /var/lib/saker/processes/operator.state)" = keep-state
+test "$(cat /etc/tensekai/operator.conf)" = keep-config
+test "$(cat /var/lib/tensekai/processes/operator.state)" = keep-state
+if tensekai installer update "$sha"; then exit 1; fi
+DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades tensekai=0.0.1
+test "$(dpkg-query -W -f='${Version}' tensekai)" = 0.0.1
+DEBIAN_FRONTEND=noninteractive apt-get remove -y tensekai
+test ! -e /usr/bin/tensekai
+test "$(cat /etc/tensekai/operator.conf)" = keep-config
+test "$(cat /var/lib/tensekai/processes/operator.state)" = keep-state
 test -x "$runtime/php-cli"
-DEBIAN_FRONTEND=noninteractive apt-get install -y sakerserver=0.0.2
-test "$(cat /etc/saker/operator.conf)" = keep-config
-DEBIAN_FRONTEND=noninteractive apt-get purge -y sakerserver
-test "$(cat /etc/saker/operator.conf)" = keep-config
-test "$(cat /var/lib/saker/processes/operator.state)" = keep-state
+DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.0.2
+test "$(cat /etc/tensekai/operator.conf)" = keep-config
+DEBIAN_FRONTEND=noninteractive apt-get purge -y tensekai
+test "$(cat /etc/tensekai/operator.conf)" = keep-config
+test "$(cat /var/lib/tensekai/processes/operator.state)" = keep-state
 echo TENSEKAI_SIGNED_APT_LIFECYCLE_OK

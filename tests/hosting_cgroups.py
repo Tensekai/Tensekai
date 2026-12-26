@@ -2,17 +2,17 @@
 """Kernel cgroup v2 integration test. Requires disposable root Linux CI."""
 import http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18151
 assert os.geteuid()==0
 cgroot=pathlib.Path('/sys/fs/cgroup')
-parent=cgroot/f'saker-ci-{os.getpid()}'
+parent=cgroot/f'tensekai-ci-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-cgroup-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-cgroup-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         config=f'listen="127.0.0.1:{PORT}"\nisolate_users=true\nrestart_workers=true\ncgroup_parent={json.dumps(str(parent))}\n'
         sites=[('a.test',23201),('b.test',23202)]
@@ -29,7 +29,7 @@ try:
         cfg=base/'master.toml';cfg.write_text(config);cfg.chmod(0o600)
         bad=base/'bad.toml';bad.write_text(config.replace('cpu_millis=500','cpu_millis=0'));bad.chmod(0o600)
         assert subprocess.run([str(MASTER),'--config',str(bad)],capture_output=True,timeout=8).returncode!=0
-        assert not list(parent.glob('saker-site-*'))
+        assert not list(parent.glob('tensekai-site-*'))
         logfile=base/'master.log'
         def get(host):
             c=http.client.HTTPConnection('127.0.0.1',PORT,timeout=2)
@@ -48,7 +48,7 @@ try:
                 pids={}
                 for host,uid in sites:
                     pid=get(host);pids[host]=pid
-                    group=parent/f'saker-site-{uid}'
+                    group=parent/f'tensekai-site-{uid}'
                     assert (group/'cpu.max').read_text().strip()=='50000 100000'
                     assert (group/'memory.max').read_text().strip()==str(512*1024*1024)
                     assert (group/'memory.swap.max').read_text().strip()=='0'
@@ -62,7 +62,7 @@ try:
                 # more than the tracked HTTP worker PID.
                 leftover=subprocess.Popen(['/bin/sleep','120'])
                 try:
-                    (parent/'saker-site-23201'/'cgroup.procs').write_text(str(leftover.pid))
+                    (parent/'tensekai-site-23201'/'cgroup.procs').write_text(str(leftover.pid))
                     os.kill(a,signal.SIGKILL)
                     deadline=time.monotonic()+15
                     while time.monotonic()<deadline:
@@ -74,7 +74,7 @@ try:
                         time.sleep(.05)
                     else:raise RuntimeError('worker not recovered')
                     assert leftover.wait(timeout=5)==-signal.SIGKILL
-                    assert str(new) in (parent/'saker-site-23201'/'cgroup.procs').read_text().split()
+                    assert str(new) in (parent/'tensekai-site-23201'/'cgroup.procs').read_text().split()
                     assert get('b.test')==b
                 finally:
                     if leftover.poll() is None:leftover.kill();leftover.wait()
@@ -83,10 +83,10 @@ try:
                 try:p.wait(timeout=20)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,logfile.read_text()
-            assert not list(parent.glob('saker-site-*')),list(parent.iterdir())
+            assert not list(parent.glob('tensekai-site-*')),list(parent.iterdir())
         print('TENSEKAI_CGROUP_OK real kernel cpu memory swap pids limits membership descendant cleanup recovery and site independence',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for _ in range(100):
             try:group.rmdir();break

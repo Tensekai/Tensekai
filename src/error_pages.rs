@@ -3,7 +3,7 @@ use axum::{body::Body,http::{header,HeaderValue,Response,StatusCode}};
 use crate::response_policy::ApplicationResponse;
 #[derive(Clone,Copy)]
 pub struct CustomError;
-const MARK:&str=include_str!("../branding/saker-mark.svg");
+const MARK:&str=include_str!("../branding/tensekai-mark.svg");
 pub fn apply(response:&mut Response<Body>,html:bool,head:bool){
     let status=response.status();
     if !matches!(status.as_u16(),400|401|403|404|405|408|413|429|500|502|503|504)||
@@ -13,7 +13,7 @@ pub fn apply(response:&mut Response<Body>,html:bool,head:bool){
     response.headers_mut().append(header::VARY,HeaderValue::from_static("Accept"));
     if !html{return}
     let reason=status.canonical_reason().unwrap_or("Request failed");
-    let body=format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} {}</title><style>body{{margin:0;background:#f5f8fa;color:#182b37;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{padding:2rem;max-width:36rem}}svg{{width:64px;height:64px}}h1{{font-size:2.4rem}}footer{{color:#49616d}}</style></head><body><main>{}<h1>{} {}</h1><p>The server could not complete this request.</p><footer>Saker PHP</footer></main></body></html>"#,status.as_u16(),reason,MARK,status.as_u16(),reason);
+    let body=format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} {}</title><style>body{{margin:0;background:#f5f8fa;color:#182b37;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{padding:2rem;max-width:36rem}}svg{{width:64px;height:64px}}h1{{font-size:2.4rem}}footer{{color:#49616d}}</style></head><body><main>{}<h1>{} {}</h1><p>The server could not complete this request.</p><footer>Tensekai PHP</footer></main></body></html>"#,status.as_u16(),reason,MARK,status.as_u16(),reason);
     let len=body.len();
     *response.body_mut()=if head{Body::empty()}else{Body::from(body)};
     let h=response.headers_mut();

@@ -2,23 +2,23 @@
 """Disposable databases only; two actual isolated satellites, stock PHP PDO."""
 import base64,concurrent.futures,http.client,json,os,pathlib,re,shutil,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
-MASTER=ROOT/'target/master/release/phrunner-master'
+BIN=ROOT/'target/release/tensekai-runtime'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
-MYSQL='saker-db-mysql';PG='saker-db-postgres'
+MYSQL='tensekai-db-mysql';PG='tensekai-db-postgres'
 NAMES=('mp_a','mp_b','mp_c','mp_direct')
 def command(args):
     result=subprocess.run(args,capture_output=True,text=True,timeout=30)
     if result.returncode:
         # Disposable fixture only; retain useful stderr without printing
         # command arguments or the fixture passwords.
-        stderr=re.sub(r'fixture-[a-zA-Z0-9_-]+-only|fixture-root-only|phrunner-ci-test-only','[redacted]',result.stderr)
+        stderr=re.sub(r'fixture-[a-zA-Z0-9_-]+-only|fixture-root-only|tensekai-runtime-ci-test-only','[redacted]',result.stderr)
         raise RuntimeError(f'database fixture command failed (exit {result.returncode}): {stderr[:2000]}')
     return result.stdout.strip()
 def mysql(sql):
     return command(['docker','exec','-e','MYSQL_PWD=fixture-root-only',MYSQL,'mysql','-uroot','-N','-e',sql])
 def pg(sql):
-    return command(['docker','exec','-e','PGPASSWORD=phrunner-ci-test-only',PG,'psql','-w','-h','127.0.0.1','-p','15432','-U','phrunner_ci','-d','postgres','-v','ON_ERROR_STOP=1','-Atc',sql])
+    return command(['docker','exec','-e','PGPASSWORD=tensekai-runtime-ci-test-only',PG,'psql','-w','-h','127.0.0.1','-p','15432','-U','tensekai_ci','-d','postgres','-v','ON_ERROR_STOP=1','-Atc',sql])
 def password(name):return 'fixture-'+name+'-only'
 for name in NAMES:
     pw=password(name)
@@ -72,11 +72,11 @@ def wait(fn,seconds=25):
     raise AssertionError('fixture readiness/condition timeout')
 with socket.socket() as s:
     s.bind(('127.0.0.1',0));PORT=s.getsockname()[1]
-with tempfile.TemporaryDirectory(prefix='saker-db-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-db-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     runtime=base/'runtime';shutil.copyfile(BIN,runtime);runtime.chmod(0o755)
     ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
-    parent=pathlib.Path('/sys/fs/cgroup')/f'saker-db-{os.getpid()}';parent.mkdir()
+    parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-db-{os.getpid()}';parent.mkdir()
     process=None
     try:
         (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
@@ -152,7 +152,7 @@ echo json_encode($out);
         for label,bad in zip(labels,bads,strict=True):
             r=subprocess.run([str(runtime),'--config',str(worker)],env=bad,cwd='/',capture_output=True,timeout=10)
             diagnostic=(r.stderr+r.stdout).decode(errors='replace')
-            diagnostic=re.sub(r'fixture-[a-zA-Z0-9_-]+-only|fixture-root-only|phrunner-ci-test-only','[redacted]',diagnostic)
+            diagnostic=re.sub(r'fixture-[a-zA-Z0-9_-]+-only|fixture-root-only|tensekai-runtime-ci-test-only','[redacted]',diagnostic)
             assert r.returncode!=0 and b'listening' not in r.stdout,f'invalid database config accepted: {label}'
             assert 'invalid native database pool configuration' in diagnostic.lower(),f'unexpected startup failure for {label}: {diagnostic[-1500:]}'
             print(f'DB_FIXTURE_INVALID_CONFIG_CASE_OK {label}',flush=True)

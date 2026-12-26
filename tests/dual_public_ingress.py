@@ -2,20 +2,20 @@
 """One master, distinct public HTTP and TLS sites, independent generation swap."""
 import http.client,http.server,json,os,pathlib,shutil,signal,socket,ssl,subprocess,tempfile,threading,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 HTTP=18183
 HTTPS=18184
 assert os.geteuid()==0
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
     probe.connect(('192.0.2.1',80));ADDRESS=probe.getsockname()[0]
 assert not ADDRESS.startswith('127.')
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-dual-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-dual-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-dual-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-dual-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
         cert=base/'b.crt';key=base/'b.key'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=b.test','-addext','subjectAltName=DNS:b.test','-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
@@ -286,7 +286,7 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
                     good=issue();assert good.returncode==0,(good.stdout,good.stderr)
                     audit=[json.loads(l.split('TENSEKAI_AUDIT ',1)[1]) for l in good.stderr.splitlines() if l.startswith('TENSEKAI_AUDIT ')]
                     assert any(e['kind']=='management' and e['event']=='tls-issue' and e['success'] is True for e in audit),good.stderr
-                    assert 'domains=b.test' in good.stdout and 'lineage=sakerphp-' in good.stdout and 'TENSEKAI_ACME_CLIENT native' in good.stdout
+                    assert 'domains=b.test' in good.stdout and 'lineage=tensekai-' in good.stdout and 'TENSEKAI_ACME_CLIENT native' in good.stdout
                     for denied in [issue('a.test'),issue('unknown.test'),issue(email='--force-renewal'),issue(mode='--unexpected'),issue(config=cfg)]:
                         assert denied.returncode!=0,(denied.stdout,denied.stderr)
                         audit=[json.loads(l.split('TENSEKAI_AUDIT ',1)[1]) for l in denied.stderr.splitlines() if l.startswith('TENSEKAI_AUDIT ')]
@@ -357,7 +357,7 @@ echo json_encode(['host'=>'b.test','pid'=>getmypid(),'ip'=>$_SERVER['REMOTE_ADDR
         proxy_second.shutdown();proxy_second.server_close()
     print('TENSEKAI_DUAL_PUBLIC_INGRESS_OK simultaneous protocol-specific listeners and isolated site deployments',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

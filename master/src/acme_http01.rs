@@ -94,7 +94,7 @@ async fn handle(mut stream:TcpStream,hosts:Arc<HashMap<String,PathBuf>>,redirect
     stream.write_all(head.as_bytes()).await?;stream.write_all(&body).await?;stream.shutdown().await
 }
 pub fn run(args:&[String])->Result<()>{
-    if args.len()!=1{return Err("usage: sakerphp tls challenge-serve CONFIG_TOML".into())}
+    if args.len()!=1{return Err("usage: tensekai tls challenge-serve CONFIG_TOML".into())}
     if unsafe{libc::geteuid()}==0{return Err("ACME HTTP-01 responder must run as non-root".into())}
     let path=Path::new(&args[0]);protected(path,false)?;
     let file=OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(path)?;

@@ -2,7 +2,7 @@
 """Real HTTP dispatch: private Madosho.rules, hot reload, errors and safe fallback."""
 import http.client,json,os,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-WORKER=ROOT/'target/release/phrunner'
+WORKER=ROOT/'target/release/tensekai-runtime'
 PORT=18155
 with tempfile.TemporaryDirectory(prefix='madosho_rules-live-') as td:
     base=pathlib.Path(td);app=base/'app';www=app/'www';www.mkdir(parents=True)

@@ -2,8 +2,8 @@
 """Offline capture, repeated migration, policy and atomic no-clobber checks."""
 import pathlib,subprocess,tempfile,tomllib
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-with tempfile.TemporaryDirectory(prefix='saker-overrides-') as td:
+MASTER=ROOT/'target/master/release/tensekai-kami'
+with tempfile.TemporaryDirectory(prefix='tensekai-overrides-') as td:
     base=pathlib.Path(td)
     def ini(name,body):
         p=base/name;p.write_text(body);return p
@@ -53,5 +53,5 @@ with tempfile.TemporaryDirectory(prefix='saker-overrides-') as td:
     assert run('php-config-capture',old,edited,dangling).returncode!=0
     assert dangling.is_symlink() and not (base/'never-created').exists()
     assert all(p.read_bytes()==v for p,v in snapshot.items())
-    assert not list(base.glob('.saker-ini-*.tmp'))
+    assert not list(base.glob('.tensekai-ini-*.tmp'))
 print('TENSEKAI_PHP_OVERRIDE_CAPTURE_OK repeated upgrades, locked policy, archive preservation, private atomic no-clobber output',flush=True)

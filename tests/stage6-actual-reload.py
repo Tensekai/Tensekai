@@ -29,7 +29,7 @@ def wait(p,path,value,proc,seconds=60):
 def start(root,p,ini,log,name,threads):
     cfg=out/(name+'.toml')
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads={threads}\nmax_inflight={threads*32}\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
-    return sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+    return sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
 with tempfile.TemporaryDirectory(prefix='stage6-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     classic=work/'classic';(classic/'public').mkdir(parents=True)

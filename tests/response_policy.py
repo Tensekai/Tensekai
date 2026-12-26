@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import http.client,json,pathlib,signal,subprocess,tempfile,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];RUNTIME=ROOT/'target/release/phrunner';PORT=18198
-with tempfile.TemporaryDirectory(prefix='saker-response-policy-') as td:
+ROOT=pathlib.Path(__file__).resolve().parents[1];RUNTIME=ROOT/'target/release/tensekai-runtime';PORT=18198
+with tempfile.TemporaryDirectory(prefix='tensekai-response-policy-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True);(pub/'index.html').write_text('public')
     (pub/'docs').mkdir();(pub/'docs'/'x.txt').write_text('x')
     err=base/'404.html';err.write_text('<h1>Not here</h1>');err.chmod(0o600)

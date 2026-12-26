@@ -37,7 +37,7 @@ export CFLAGS="-O2 -fno-lto"
 core_feature=probe-owner-integration
 # Pin a training framework independent of held-out Laravel.
 mkdir -p "$root/training-vendor"
-test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
 python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" <<'PYTRAIN'
 import json, pathlib, sys
 p=pathlib.Path(sys.argv[1]);adapter=sys.argv[2]
@@ -52,27 +52,27 @@ python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/traini
 python3 benchmarks/competitive_suite.py symfony "$root/training-suite.json"
 train_owner(){
   local label="$1"
-  python3 -u tests/probe_owner_integration.py "$CARGO_TARGET_DIR/release/phrunner" "$CARGO_TARGET_DIR/release/phrunner" "$prefix/bin/php" "$root/training-app" "$root/training-suite.json" "$results/$label" 
+  python3 -u tests/probe_owner_integration.py "$CARGO_TARGET_DIR/release/tensekai-runtime" "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/bin/php" "$root/training-app" "$root/training-suite.json" "$results/$label"
 }
 # The held-out benchmark also uses PG but the training data is just a
 # distinct bounded synthetic SELECT, not the held-out application dataset.
-docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
 trap 'docker rm -f tensekai-pgo-training >/dev/null 2>&1 || true' EXIT
-for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
-docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
-if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'; then exit 1; fi
+for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
 train_actual_product(){
   local label="$1"
   ln -sfn "$prefix/bin/php" "$CARGO_TARGET_DIR/release/php"
-  python3 -u tests/stage13-pgo-actual-product.py "$CARGO_TARGET_DIR/release/phrunner" "$root/training-app" "$results/$label"
+  python3 -u tests/stage13-pgo-actual-product.py "$CARGO_TARGET_DIR/release/tensekai-runtime" "$root/training-app" "$results/$label"
 }
 export TENSEKAI_PROBE_TRAIN=1
 # This repository does not currently track Cargo.lock. Resolve once, then pin
 # the exact same dependency graph for both instrumented and optimized builds.
 if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
 cp Cargo.lock "$results/Cargo.lock"
-TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin phrunner --features "$core_feature"
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/php-training.log"
+TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/php-training.log"
 train_owner php-ise-runs
 train_actual_product php-actual-product
 find "$profile" -name '*.gcda' -type f -size +0c | sort > "$results/gcc-files.txt"
@@ -101,9 +101,9 @@ cd "$workspace"
 # Keep the PHP archive identical for Rust generate/use. A clean target avoids
 # reusing the earlier binary with GCC instrumentation or its build-script flags.
 export CARGO_TARGET_DIR="$root/rust-target"
-RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bin phrunner --features "$core_feature"
+RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
 export LLVM_PROFILE_FILE="$rust_profile/%m-%p.profraw"
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/rust-training.log"
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/rust-training.log"
 train_owner rust-ise-runs
 train_actual_product rust-actual-product
 profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
@@ -112,20 +112,20 @@ mapfile -t profiles < <(find "$rust_profile" -name '*.profraw' -type f -size +0c
 test "${#profiles[@]}" -gt 0
 "$profdata" merge -o "$root/merged.profdata" "${profiles[@]}"
 "$profdata" show "$root/merged.profdata" > "$results/rust-profile.txt"
-RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin phrunner --features "$core_feature"
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" holdout "$results/holdout.log"
+RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" holdout "$results/holdout.log"
 unset TENSEKAI_PROBE_TRAIN LLVM_PROFILE_FILE
 # Standalone control shares the PHP PGO archive, but Rust PGO is product-only.
 CARGO_TARGET_DIR="$root/control-target" cargo build --release --manifest-path experiments/isekai-memory/http/Cargo.toml
 mkdir -p "$results/runtime"
-cp "$CARGO_TARGET_DIR/release/phrunner" "$results/runtime/phrunner"
+cp "$CARGO_TARGET_DIR/release/tensekai-runtime" "$results/runtime/tensekai-runtime"
 cp "$prefix/bin/php" "$results/runtime/php"
 cp "$root/control-target/release/tensei-http-probe" "$results/runtime/tensei-http-probe"
 cp "$root/php-$version/LICENSE" "$results/runtime/PHP-LICENSE"
 printf '%s\n' "$core_feature" > "$results/runtime/core-feature.txt"
 git rev-parse HEAD > "$results/runtime/core-sha.txt"
-(cd "$results/runtime"; sha256sum phrunner php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt > SHA256SUMS)
-sha256sum "$CARGO_TARGET_DIR/release/phrunner" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
+(cd "$results/runtime"; sha256sum tensekai-runtime php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt > SHA256SUMS)
+sha256sum "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
 { git rev-parse HEAD; gcc --version; rustc -Vv; "$PHP_CONFIG" --configure-options; } > "$results/provenance.txt"
 echo TENSEKAI_PROBE_PRODUCT_PGO_BUILD_OK
 

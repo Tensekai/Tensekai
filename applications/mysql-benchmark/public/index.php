@@ -12,14 +12,14 @@ try {
             $ok=(int)$db->query('SELECT 1')->fetchColumn()===1;
             break;
         case '/user':
-            $stage='prepare'; $stmt=$db->prepare('SELECT id,name FROM phrunner_bench_authors WHERE id=?');
+            $stage='prepare'; $stmt=$db->prepare('SELECT id,name FROM tensekai_bench_authors WHERE id=?');
             $stage='execute'; $stmt->execute([42]);
             $stage='fetch'; $row=$stmt->fetch(PDO::FETCH_ASSOC);
             if ($row !== ['id'=>42,'name'=>'Author 42']) throw new RuntimeException('Unexpected user');
             echo json_encode($row, JSON_THROW_ON_ERROR);
             return;
         case '/search':
-            $stage='prepare'; $stmt=$db->prepare('SELECT p.id,p.title,a.name AS author FROM phrunner_bench_posts p JOIN phrunner_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25');
+            $stage='prepare'; $stmt=$db->prepare('SELECT p.id,p.title,a.name AS author FROM tensekai_bench_posts p JOIN tensekai_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25');
             $stage='execute'; $stmt->execute([100]);
             $stage='fetch'; $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
             if (count($rows)!==25 || $rows[0]['id']!==100 || $rows[24]['id']!==124) throw new RuntimeException('Unexpected search results');
@@ -29,18 +29,18 @@ try {
             if ($_SERVER['REQUEST_METHOD']!=='POST') {http_response_code(405);echo '{"ok":false}';return;}
             $stage='begin'; $db->beginTransaction();
             $pg = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
-            $stage='prepare'; $stmt=$db->prepare('INSERT INTO phrunner_bench_writes (value) VALUES (?)'.($pg?' RETURNING id':''));
+            $stage='prepare'; $stmt=$db->prepare('INSERT INTO tensekai_bench_writes (value) VALUES (?)'.($pg?' RETURNING id':''));
             $stage='execute'; $stmt->execute(['created']);
             $id=$pg ? $stmt->fetchColumn() : $db->lastInsertId();
             if ($pg) $stmt->closeCursor();
-            $stage='prepare'; $stmt=$db->prepare('UPDATE phrunner_bench_writes SET value=? WHERE id=?');
+            $stage='prepare'; $stmt=$db->prepare('UPDATE tensekai_bench_writes SET value=? WHERE id=?');
             $stage='execute'; $stmt->execute(['updated',$id]);
             if ($stmt->rowCount()!==1) throw new RuntimeException('Unexpected update count');
-            $stage='prepare'; $stmt=$db->prepare('SELECT value FROM phrunner_bench_writes WHERE id=?');
+            $stage='prepare'; $stmt=$db->prepare('SELECT value FROM tensekai_bench_writes WHERE id=?');
             $stage='execute'; $stmt->execute([$id]);
             if ($stmt->fetchColumn()!=='updated') throw new RuntimeException('Unexpected row');
             $stmt->closeCursor();
-            $stage='prepare'; $stmt=$db->prepare('DELETE FROM phrunner_bench_writes WHERE id=?');
+            $stage='prepare'; $stmt=$db->prepare('DELETE FROM tensekai_bench_writes WHERE id=?');
             $stage='execute'; $stmt->execute([$id]);
             if ($stmt->rowCount()!==1) throw new RuntimeException('Unexpected delete count');
             $stage='commit'; $db->commit();

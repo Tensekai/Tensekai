@@ -30,7 +30,7 @@ if (($_SERVER['SERVER_PRIVATE_DELIVERY'] ?? '0') === '1') {
 // mod_xsendfile, or authorized PHP streaming fallback.
 ```
 
-GET/HEAD and completed HTTP 200 PHP response only, no flushing; original body/headers replaced. Server streams from pinned regular descriptor, with range support, attachment filename, application/octet-stream, nosniff, no-referrer, private/no-store, no filesystem validators. No public path. Duplicate/malformed control or disabled feature fails closed; old X-Saker-Internal fails closed; X-Accel-Redirect and X-Sendfile are stripped, not implemented. Control headers stripped from inbound CGI and proxy/response boundaries. PHP cache bypassed for sites enabling allow_php. SERVER_SOFTWARE remains PHrunner/0.1 for compatibility; capability variables and explicit deployment settings are preferable to software-name detection.
+GET/HEAD and completed HTTP 200 PHP response only, no flushing; original body/headers replaced. Server streams from pinned regular descriptor, with range support, attachment filename, application/octet-stream, nosniff, no-referrer, private/no-store, no filesystem validators. No public path. Duplicate/malformed control or disabled feature fails closed; old X-Tensekai-Internal fails closed; X-Accel-Redirect and X-Sendfile are stripped, not implemented. Control headers stripped from inbound CGI and proxy/response boundaries. PHP cache bypassed for sites enabling allow_php. SERVER_SOFTWARE remains Tensekai/0.1 for compatibility; capability variables and explicit deployment settings are preferable to software-name detection.
 
 ## Ghost downloads
 

@@ -11,7 +11,7 @@ fn bad(s:&'static str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,s)}
 // spans both native modes and the explicit external client, per webroot.
 pub(crate) fn lock(dir:&Path)->Result<File>{
     let f=OpenOptions::new().read(true).write(true).create(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(dir.join(".saker-acme.lock"))?;
+        .custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK).open(dir.join(".tensekai-acme.lock"))?;
     let m=f.metadata()?;
     if !m.is_file()||m.uid()!=0||m.nlink()!=1||m.mode()&0o777!=0o600{return Err(bad("invalid ACME lock").into())}
     if unsafe{libc::flock(f.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{return Err(bad("ACME issuance already running for webroot").into())}
@@ -524,7 +524,7 @@ mod tests{
     #[test]
     fn challenge_cleanup_no_overwrite_or_traversal(){
         let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir=std::env::temp_dir().join(format!("saker-acme-test-{}-{nonce}",std::process::id()));
+        let dir=std::env::temp_dir().join(format!("tensekai-acme-test-{}-{nonce}",std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let t="abcdefghijklmnopqrstuvwxyz0123456789";
         let value=format!("{t}.{}","x".repeat(43));
@@ -584,8 +584,8 @@ mod pebble_tests{
         let deploy=base.join("deploy");
         let api_ca=base.join("api-ca.pem");
         let root=base.join("issued-root.pem");
-        let hosts=vec!["a.saker.test".to_owned(),"b.saker.test".to_owned()];
-        let lineage="sakerphp-test-local";
+        let hosts=vec!["a.tensekai.test".to_owned(),"b.tensekai.test".to_owned()];
+        let lineage="tensekai-test-local";
         let scope=RecoveryScope{leaf:"pending".into(),master_sha256:"a".repeat(64),source_sha256:"b".repeat(64)};
         let _lock=lock(&dir).unwrap();
         let issue_local=|scope:&RecoveryScope,replaces:Option<CertificateIdentifier<'static>>|{
@@ -602,7 +602,7 @@ mod pebble_tests{
         let account=deploy.join(format!(".{lineage}.acme/production-account.json"));
         let credentials=fs::read(&account).unwrap();
         assert_eq!(fs::metadata(&account).unwrap().mode()&0o777,0o600);
-        assert!(fs::read_dir(&dir).unwrap().all(|p|p.unwrap().file_name()==".saker-acme.lock"));
+        assert!(fs::read_dir(&dir).unwrap().all(|p|p.unwrap().file_name()==".tensekai-acme.lock"));
         // Exercise ARI against the real test CA, using its actual issued ID.
         let id=leaf.id.clone().expect("CA-issued leaf identifier");
         let state=account.parent().unwrap();
@@ -627,7 +627,7 @@ mod pebble_tests{
         commit_standby(&deploy,lineage,&second.0,&second.1).unwrap();
         assert_eq!(standby_material(&deploy,lineage).unwrap(),Some(second));
         assert!(previous_standby(&deploy,lineage,&leaf.digest).unwrap());
-        assert!(fs::read_dir(&dir).unwrap().all(|p|p.unwrap().file_name()==".saker-acme.lock"));
+        assert!(fs::read_dir(&dir).unwrap().all(|p|p.unwrap().file_name()==".tensekai-acme.lock"));
         println!("TENSEKAI_PEBBLE_LIFECYCLE_OK real HTTP-01, account reuse, ARI, replacement, recovery and standby archive");
     }
 }

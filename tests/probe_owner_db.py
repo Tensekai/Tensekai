@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as td:
     td=pathlib.Path(td)
     app=td/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected stock entrypoint");')
-    (app/'.phrunner-generation').write_text('1\n')
+    (app/'.tensekai-generation').write_text('1\n')
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'experiments/isekai-memory/plain-php.php'))
     ini=td/'php.ini'
     ini.write_text('precision=14\nmax_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as td:
         p=subprocess.Popen([str(binary),'--config',str(conf)],cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT)
         try:
             until=time.monotonic()+100
-            while 'PHrunner listening on' not in log.read_text():
+            while 'Tensekai listening on' not in log.read_text():
                 assert p.poll() is None and time.monotonic()<until,log.read_text()[-8000:]
                 time.sleep(.1)
             def canary(i):

@@ -2,8 +2,8 @@
 """Native cache over real PHP HTTP, invalidation and policy epochs."""
 import http.client,json,pathlib,signal,subprocess,tempfile,time,threading
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
-with tempfile.TemporaryDirectory(prefix='saker-cache-') as td:
+BIN=ROOT/'target/release/tensekai-runtime'
+with tempfile.TemporaryDirectory(prefix='tensekai-cache-') as td:
     base=pathlib.Path(td)
     policy='Cache On\nCache Prefix /public TTL=60\nCache Exact /short TTL=1\nNoCache Exact /public/excluded\n'
     workers=[];logs=[]
@@ -14,8 +14,8 @@ with tempfile.TemporaryDirectory(prefix='saker-cache-') as td:
         publish(app,policy)
         (app/'public/index.php').write_text('''<?php
 $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);
-if ($path==="/clear") { echo json_encode(saker_cache_clear()); return; }
-if ($path==="/purge") { echo json_encode(saker_cache_purge($_GET["path"]??"")); return; }
+if ($path==="/clear") { echo json_encode(tensekai_cache_clear()); return; }
+if ($path==="/purge") { echo json_encode(tensekai_cache_purge($_GET["path"]??"")); return; }
 if ($path==="/public/private") header("Cache-Control: private");
 elseif ($path==="/public/no-store") header("Cache-Control: public, no-store");
 elseif ($path==="/public/unmarked") {}

@@ -54,7 +54,7 @@ impl Audit{
         if !enabled{return Ok(Self{sink:None,writer:None})}
         let (tx,rx)=mpsc::sync_channel::<Event>(1024);
         let dropped=Arc::new(AtomicU64::new(0));let count=dropped.clone();
-        let writer=thread::Builder::new().name("saker-master-audit".into()).spawn(move||{
+        let writer=thread::Builder::new().name("tensekai-master-audit".into()).spawn(move||{
             for e in rx{if write(&e).is_err(){count.fetch_add(1,Relaxed);}}
             let n=count.load(Relaxed);
             if n!=0{let _=write_record(libc::STDERR_FILENO,format!("TENSEKAI_AUDIT_DROPPED {n}\n").as_bytes());}

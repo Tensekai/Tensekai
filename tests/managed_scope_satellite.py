@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/release/phrunner"
+BIN = ROOT / "target/release/tensekai-runtime"
 OUT = ROOT / "benchmark-results/auto-registration"
 def early_recipe():
     h=hashlib.sha256()

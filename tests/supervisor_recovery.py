@@ -2,8 +2,8 @@
 """Crash recovery, site independence, bounded restart and no stale routing."""
 import http.client,json,os,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-WORKER=ROOT/'target/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+WORKER=ROOT/'target/release/tensekai-runtime'
 PORT=18149
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td)

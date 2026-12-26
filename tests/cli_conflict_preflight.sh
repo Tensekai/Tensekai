@@ -22,11 +22,11 @@ ln -s "$tmp/missing" "$tmp/occupied/tensekai"
 assert_conflict "$tmp/occupied:$tmp/clean"
 [[ -L "$tmp/occupied/tensekai" ]]
 rm "$tmp/occupied/tensekai"
-ln -s "$tmp/missing" "$tmp/occupied/saker-master"
+ln -s "$tmp/missing" "$tmp/occupied/tensekai-master"
 # Old unused command is no longer a public installation destination.
 PATH="$tmp/occupied:$tmp/clean" /bin/bash "$check"
-[[ -L "$tmp/occupied/saker-master" ]]
-rm "$tmp/occupied/saker-master"
+[[ -L "$tmp/occupied/tensekai-master" ]]
+rm "$tmp/occupied/tensekai-master"
 mkdir "$tmp/occupied/tensekai"
 assert_conflict "$tmp/occupied"
 rmdir "$tmp/occupied/tensekai"
@@ -37,7 +37,7 @@ rmdir "$tmp/occupied/tensekai"
     rm tensekai
 )
 if /bin/bash "$check" unexpected; then exit 1; fi
-for name in saker sakerphp saker-server; do
+for name in tensekai tensekai tensekai-server; do
     printf 'unrelated tool\n' > "$tmp/occupied/$name"
     PATH="$tmp/occupied:$tmp/clean" /bin/bash "$check"
     rm "$tmp/occupied/$name"

@@ -9,7 +9,7 @@ import argparse,http.client,json,os,pathlib,signal,socket,subprocess,tempfile,ti
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser()
 p.add_argument('--vendor',required=True,type=pathlib.Path)
-p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/phrunner')
+p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/tensekai-runtime')
 p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/laravel-native')
 p.add_argument('--probe',action='store_true',help='report native failures without treating them as a successful compatibility gate')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
@@ -25,24 +25,24 @@ framework_version=framework['version'].lstrip('v')
 assert framework_version.startswith('13.'),framework_version
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
 print('TENSEKAI_LARAVEL_VERSION',framework_version,flush=True)
-with tempfile.TemporaryDirectory(prefix='saker-laravel-native-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-laravel-native-') as td:
     base=pathlib.Path(td);app=base/'app'
     for d in ['public','bootstrap/cache','config','routes','storage/logs','storage/framework/cache/data','storage/framework/sessions','storage/framework/views']:
         (app/d).mkdir(parents=True,exist_ok=True)
     (app/'vendor').symlink_to(vendor,target_is_directory=True)
-    manifest={'name':'saker/laravel-fixture','require':{'laravel/framework':framework_version}}
+    manifest={'name':'tensekai/laravel-fixture','require':{'laravel/framework':framework_version}}
     if any(p['name']=='laravel/octane' for p in packages):
         # Same dependency tree for all arms; enable Octane provider only in its own arm.
         manifest['extra']={'laravel':{'dont-discover':['laravel/octane']}}
     (app/'composer.json').write_text(json.dumps(manifest))
-    (app/'compat.php').write_bytes((ROOT/'compat/phrunner.php').read_bytes())
+    (app/'compat.php').write_bytes((ROOT/'compat/tensekai.php').read_bytes())
     if args.official_only:
         assert args.export_app, 'official-only is restricted to exported fixtures'
         installed=json.loads((vendor/'composer/installed.json').read_text())
         packages=installed['packages'] if isinstance(installed,dict) else installed
         assert any(x['name']=='tensekai/adapter-laravel' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
         assert (vendor/'tensekai/adapter-laravel/src/SnapshotDispatcher.php').is_file()
-    (app/'.phrunner-generation').write_text('fixture')
+    (app/'.tensekai-generation').write_text('fixture')
     for source,dest in [('laravel-database-config.php','config/database.php'),('laravel-database-routes.php','routes/database.php'),('laravel-database-author.php','routes/database-author.php')]:
         shutil.copyfile(ROOT/'tests/fixtures'/source,app/dest)
     (app/'bootstrap/app.php').write_text(r'''<?php
@@ -146,7 +146,7 @@ function fixture_application(string $autoload) {
     return $app;
 }
 if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') throw new RuntimeException('Historical callback comparison archived with the released checkpoint; use an independent Maseki.');
-$warm=phrunner_run_once(static function(){
+$warm=tensekai_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     $autoload=bin2hex(random_bytes(8));
     if(getenv('TENSEKAI_FIXTURE_LOCAL_APP')==='1') return $autoload;
@@ -157,7 +157,7 @@ $warm=phrunner_run_once(static function(){
     $app->make(Kernel::class)->bootstrap();
     return $app;
 });
-phrunner_on_request(static function() use($warm) {
+tensekai_on_request(static function() use($warm) {
     $app=is_string($warm)?fixture_application($warm):$warm;
     $app->handleRequest(Request::capture());
 },native_http:true);

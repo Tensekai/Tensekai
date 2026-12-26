@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import concurrent.futures, json, os, pathlib, subprocess, sys, tempfile, time, urllib.request, urllib.error, shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as d:
     app=pathlib.Path(d)/'app'
     shutil.copytree(ROOT/'applications/demo',app)
@@ -12,16 +12,16 @@ with tempfile.TemporaryDirectory() as d:
             return r.status,r.headers,json.loads(r.read())
     try:
         for _ in range(80):
-            if p.poll() is not None: raise RuntimeError(f'PHrunner exited {p.returncode}')
+            if p.poll() is not None: raise RuntimeError(f'Tensekai exited {p.returncode}')
             try:
                 assert req('/ping')[2]=={'ok':True}; break
             except OSError: time.sleep(.25)
         else: raise RuntimeError('not ready')
         assert req('/version')[2]['zts'] is True
-        assert req('/version')[2]['sapi']=='phrunner'
+        assert req('/version')[2]['sapi']=='tensekai-runtime'
         assert req('/version')[2]['opcache'] is True
         code,h,b=req('/headers')
-        assert code==201 and h['X-Demo']=='PHrunner' and len(h.get_all('Set-Cookie'))==2
+        assert code==201 and h['X-Demo']=='Tensekai' and len(h.get_all('Set-Cookie'))==2
         echo=req('/echo?x=42',b'{"hello":1}',{'Content-Type':'application/json','Cookie':'test=abc','Authorization':'Bearer test'})[2]
         assert echo=={'method':'POST','query':{'x':'42'},'body':'{"hello":1}','post':[],'cookie':'abc','authorization':'Bearer test'},echo
         form=req('/echo',b'a=b',{'Content-Type':'application/x-www-form-urlencoded'})[2]

@@ -45,7 +45,7 @@ Use same ordinary PDO DSN and credentials as configured. Native pool max 1–64,
 | TENSEKAI_EXPERIMENTAL_MYSQL_PROXY=1 | Separate older TCP proxy opt-in |
 | TENSEKAI_PROXY_LISTEN | Required only for older TCP proxy, distinct loopback socket |
 
-For separate TCP proxy use internal phrunner mysql-proxy and documented proxy settings; not the standard direct native deployment. No silent retry of writes, session reset required, discard uncertain connections. Pool size is per process, not global tenant/database cap.
+For separate TCP proxy use internal tensekai-runtime mysql-proxy and documented proxy settings; not the standard direct native deployment. No silent retry of writes, session reset required, discard uncertain connections. Pool size is per process, not global tenant/database cap.
 
 ## PostgreSQL
 

@@ -1,6 +1,6 @@
 # Tensekai Native: standalone Rust modules callable from PHP
 
-**Status: approved design, not implemented.** Owner decision 2026-12-23: Tensekai Native (not Isekai Native or Saker Native). It is a separate, optional subsystem available to both Classic and ISEKAI; it is not another PHP execution mode. Implement as its own macroarea after the current PHP performance qualification, without changing the accepted PHP hot path or weakening isolation. The explicit `tensekai native compile <module>` interface and mode-specific wait semantics below supersede all older names and deployment/build statements. All code examples below specify the target SDK; they are not claims of existing functionality.
+**Status: approved design, not implemented.** Owner decision 2026-12-23: Tensekai Native (not Isekai Native or Tensekai Native). It is a separate, optional subsystem available to both Classic and ISEKAI; it is not another PHP execution mode. Implement as its own macroarea after the current PHP performance qualification, without changing the accepted PHP hot path or weakening isolation. The explicit `tensekai native compile <module>` interface and mode-specific wait semantics below supersede all older names and deployment/build statements. All code examples below specify the target SDK; they are not claims of existing functionality.
 
 
 ## Authoritative implementation contract — 2026-12-23

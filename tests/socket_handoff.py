@@ -2,8 +2,8 @@
 """Real connection transfer and per-request host isolation, trusted loopback only."""
 import http.client,os,pathlib,socket,subprocess,signal,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
-MASTER=ROOT/'target/master/release/phrunner-master'
+BIN=ROOT/'target/release/tensekai-runtime'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18141
 def stop(p):
     if p.poll() is None:p.send_signal(signal.SIGTERM)

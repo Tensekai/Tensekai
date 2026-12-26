@@ -68,7 +68,7 @@ prefix = "/remote/"
 address = "192.0.2.10:443"
 host = "backend.example"
 tls = true
-ca_file = "/etc/saker/upstream-ca.pem"
+ca_file = "/etc/tensekai/upstream-ca.pem"
 ```
 
 192.0.2.10 is a documentation address, not a real service. Only administrator-pinned literal destinations, never DNS resolution, inbound Host or arbitrary URLs. Loopback ports >=1024; nonloopback exact allowlist with TLS, port 443 or >=1024; no endpoint using worker listener port. Reject IPv4 unspecified, loopback as remote, link-local and >=224 first octet; IPv6 only global-unicast prefix 2000::/3 or ULA fc00::/7 without scope/flow. IPv4-mapped IPv6 not accepted as remote. Private networks can be deliberately approved, so deploy tenant network isolation and firewall egress rules as defense in depth; do not assume this is a host-wide SSRF firewall. No client-selected destination, DNS rebinding or redirect follow. Host configured independently of IP, used as TLS server identity and upstream HTTP Host with nondefault port. TLS uses only explicit PEM roots (max 256 KiB, 64 certificates), no insecure mode or automatic public trust store. CA outside app root, regular non-group/world-writable file owned by root or worker, isolated master requires protected root-owned CA and ancestors. Certificate/hostname verification remains mandatory.

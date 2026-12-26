@@ -6,7 +6,7 @@ Description=Check existing ACME lineage twice daily
 OnCalendar=*-*-* 00,12:00:00
 RandomizedDelaySec=3600
 Persistent=true
-Unit=sakerphp-certbot-renew.service
+Unit=tensekai-certbot-renew.service
 
 [Install]
 WantedBy=timers.target

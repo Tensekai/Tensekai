@@ -3,7 +3,7 @@
 import os,pathlib,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 assert os.geteuid()!=0
-for binary,version in [(ROOT/'target/php84/release/phrunner','8.4.28'),(ROOT/'target/release/phrunner','8.5.13')]:
+for binary,version in [(ROOT/'target/php84/release/tensekai-runtime','8.4.28'),(ROOT/'target/release/tensekai-runtime','8.5.13')]:
     with tempfile.TemporaryDirectory() as td:
         p=pathlib.Path(td)
         (p/'php.ini').write_text('memory_limit=777M\n')

@@ -2,13 +2,13 @@
 """Real root-owned Certbot-like webroots and an unprivileged challenge listener."""
 import http.client,json,os,pathlib,shutil,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18179
 assert os.geteuid()==0
 TOKEN='abcDEF0123456789_abcdefghijklmnop'
 THUMB='x'*43
 PREFIX='/.well-known/acme-challenge/'
-with tempfile.TemporaryDirectory(prefix='saker-acme-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-acme-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     binary=base/'master';shutil.copyfile(MASTER,binary);binary.chmod(0o755)
     roots={}

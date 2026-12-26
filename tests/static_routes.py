@@ -2,9 +2,9 @@
 """Static routing and independent internal path policy checks."""
 import http.client,json,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-RUNTIME=ROOT/'target/release/phrunner'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18194
-with tempfile.TemporaryDirectory(prefix='saker-static-routes-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-static-routes-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
     for name in ('docs','blocked','app','empty','downloads','unlisted'):
         (pub/name).mkdir()

@@ -112,11 +112,11 @@ Only eligible anonymous GET, bounded complete HTTP 200 and explicit public respo
 Current PHP API:
 
 ```php
-saker_cache_purge('/products/42'); // bool; exact normalized path, not a pattern
-saker_cache_clear();              // bool; current process cache
+tensekai_cache_purge('/products/42'); // bool; exact normalized path, not a pattern
+tensekai_cache_clear();              // bool; current process cache
 ```
 
-Purge after data changes; authorize application-side callers. Both operations fence in-flight fills. A public CLI cache clear/purge command is planned, not currently routed by sakerphp. Do not assume cache survives deployment.
+Purge after data changes; authorize application-side callers. Both operations fence in-flight fills. A public CLI cache clear/purge command is planned, not currently routed by tensekai. Do not assume cache survives deployment.
 
 ## Reload and diagnostics
 

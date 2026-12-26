@@ -8,7 +8,7 @@ profile="$root/.build/hosting-pgo/profile"
 mkdir -p "$root/.build/hosting-pgo"
 mkdir -p .build
 patch_id="$(sha256sum "$root/scripts/patch-mysqlnd-handle.py" | cut -d' ' -f1)"
-if [[ -f "$prefix/lib/libphp.a" && -x "$prefix/bin/php-config" && -f "$prefix/.saker-mysqlnd-patch" && "$(cat "$prefix/.saker-mysqlnd-patch")" == "$patch_id" ]]; then
+if [[ -f "$prefix/lib/libphp.a" && -x "$prefix/bin/php-config" && -f "$prefix/.tensekai-mysqlnd-patch" && "$(cat "$prefix/.tensekai-mysqlnd-patch")" == "$patch_id" ]]; then
   echo "PHP already built: $prefix"
   exit 0
 fi
@@ -49,4 +49,4 @@ make install
 test -f "$prefix/lib/libphp.a"
 cp "$root/.build/hosting-pgo/profile-files.txt" "$prefix/hosting-pgo-profile-files.txt"
 "$prefix/bin/php" -n -r 'echo PHP_VERSION, " ZTS=", PHP_ZTS, PHP_EOL; if (!PHP_ZTS) exit(1);'
-printf '%s\n' "$patch_id" > "$prefix/.saker-mysqlnd-patch"
+printf '%s\n' "$patch_id" > "$prefix/.tensekai-mysqlnd-patch"

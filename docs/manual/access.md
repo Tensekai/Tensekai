@@ -100,7 +100,7 @@ X-Frame-Options = "DENY"
 Strict-Transport-Security = "max-age=31536000"
 
 [response.errors]
-"404" = "/etc/sakerphp/errors/404.html"
+"404" = "/etc/tensekai/errors/404.html"
 
 [[response.routes]]
 prefix = "/assets/"
@@ -110,7 +110,7 @@ Access-Control-Allow-Origin = "https://example.com"
 
 Site headers first, then matching original normalized URL prefix maps shortest to longest. Prefixes canonical slash-terminated ASCII paths, <=512 chars, letters/digits/slash/underscore/hyphen. Supported headers: Content-Security-Policy, Content-Security-Policy-Report-Only, Referrer-Policy, Permissions-Policy, X-Frame-Options, X-Content-Type-Options (nosniff only), Strict-Transport-Security (actual TLS only), Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, Cross-Origin-Embedder-Policy, Access-Control-Allow-Origin (exact HTTP(S) origin or *), Access-Control-Allow-Methods, Access-Control-Allow-Headers, Access-Control-Expose-Headers, Access-Control-Max-Age, Cache-Control (no-store or private, no-store only). No automatic CORS preflight/credential enablement; existing credentialed CORS origin not widened. Reserved framing, Set-Cookie, hop-by-hop and arbitrary fields rejected. Cannot weaken existing no-store. Original application response stored before decoration; no auth bypass.
 
-Custom error files must be UTF-8 HTML regular files, 1–65536 bytes, outside application root, root/worker-owned, not group/world writable, read once at startup; relative paths use config directory. Preserve original status and relevant protocol headers, HEAD length, no-store/nosniff/CSP. No PHP execution; application-generated errors and cached PHP responses are never replaced, unknown Host and ACME reserved response unaffected. Configured custom template takes priority. For explicit positive text/html Accept, built-in server errors (400,401,403,404,405,408,413,429,500,502,503,504) render the approved Saker mark and neutral text without reflected paths or version; otherwise retain prior text/empty body. No official PHP logo bundled pending asset/license review. Browser and non-browser server errors get no-store/Vary: Accept where built-in policy applies. Application error status/body preserved.
+Custom error files must be UTF-8 HTML regular files, 1–65536 bytes, outside application root, root/worker-owned, not group/world writable, read once at startup; relative paths use config directory. Preserve original status and relevant protocol headers, HEAD length, no-store/nosniff/CSP. No PHP execution; application-generated errors and cached PHP responses are never replaced, unknown Host and ACME reserved response unaffected. Configured custom template takes priority. For explicit positive text/html Accept, built-in server errors (400,401,403,404,405,408,413,429,500,502,503,504) render the approved Tensekai mark and neutral text without reflected paths or version; otherwise retain prior text/empty body. No official PHP logo bundled pending asset/license review. Browser and non-browser server errors get no-store/Vary: Accept where built-in policy applies. Application error status/body preserved.
 
 ## Hotlink protection and bandwidth
 

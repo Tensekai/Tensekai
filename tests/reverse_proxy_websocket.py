@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real HTTP/1.1 upgrade, bidirectional frames, admission and idle expiry."""
 import base64,hashlib,http.client,http.server,json,pathlib,signal,socket,ssl,subprocess,tempfile,threading,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner';PORT=18205
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime';PORT=18205
 GUID='258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 KEY='dGhlIHNhbXBsZSBub25jZQ=='
 ACCEPT=base64.b64encode(hashlib.sha1((KEY+GUID).encode()).digest()).decode()
@@ -48,7 +48,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 if op==8:return
         except (EOFError,OSError):pass
     def log_message(self,*args):pass
-with tempfile.TemporaryDirectory(prefix='saker-ws-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-ws-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True);(pub/'index.html').write_text('static')
     backend=http.server.ThreadingHTTPServer(('127.0.0.1',0),Backend)
     tlsbackend=http.server.ThreadingHTTPServer(('127.0.0.1',0),Backend)

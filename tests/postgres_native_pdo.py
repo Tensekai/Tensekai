@@ -7,9 +7,9 @@ with tempfile.TemporaryDirectory() as td:
     app=pathlib.Path(td);(app/'public').mkdir()
     (app/'public/index.php').write_text(r'''<?php
 header('Content-Type: application/json');
-function db($extra='', $password='phrunner-ci-test-only'){
-    return new PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable'.$extra,
-        'phrunner_ci',$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
+function db($extra='', $password='tensekai-runtime-ci-test-only'){
+    return new PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable'.$extra,
+        'tensekai_ci',$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
 }
 function pid($db){return (int)$db->query('SELECT pg_backend_pid()')->fetchColumn();}
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
@@ -24,15 +24,15 @@ if($path==='/bad'){
     catch(PDOException){echo '{"rejected":true}';}return;
 }
 if($path==='/pgsql'){
-    $c=pg_connect('host=127.0.0.1 port=15432 dbname=phrunner_ci user=phrunner_ci password=phrunner-ci-test-only sslmode=disable connect_timeout=5',PGSQL_CONNECT_FORCE_NEW);
+    $c=pg_connect('host=127.0.0.1 port=15432 dbname=tensekai_ci user=tensekai_ci password=tensekai-runtime-ci-test-only sslmode=disable connect_timeout=5',PGSQL_CONNECT_FORCE_NEW);
     $r=pg_fetch_row(pg_query_params($c,'SELECT pg_backend_pid(), $1::int+1',[41]));
     pg_close($c);echo json_encode(['pid'=>(int)$r[0],'value'=>(int)$r[1]]);return;
 }
 if($path==='/idle-config'){
     $admin=db(';application_name=independent');
     $admin->exec(($_GET['reset']??'')==='1'
-        ? "ALTER ROLE phrunner_ci IN DATABASE phrunner_ci RESET idle_session_timeout"
-        : "ALTER ROLE phrunner_ci IN DATABASE phrunner_ci SET idle_session_timeout='4s'");
+        ? "ALTER ROLE tensekai_ci IN DATABASE tensekai_ci RESET idle_session_timeout"
+        : "ALTER ROLE tensekai_ci IN DATABASE tensekai_ci SET idle_session_timeout='4s'");
     echo '{"ok":true}';return;
 }
 if($path==='/idle-inspect'){
@@ -47,11 +47,11 @@ if($path==='/kill'){
     echo json_encode(['ok'=>$q->fetchColumn()]);return;
 }
 $p=db();
-if($path==='/setup'){$p->exec('CREATE TABLE IF NOT EXISTS phrunner_native_pg_ci (id int PRIMARY KEY)');$p->exec('TRUNCATE phrunner_native_pg_ci');echo '{"ok":true}';return;}
+if($path==='/setup'){$p->exec('CREATE TABLE IF NOT EXISTS tensekai_native_pg_ci (id int PRIMARY KEY)');$p->exec('TRUNCATE tensekai_native_pg_ci');echo '{"ok":true}';return;}
 if($path==='/dirty'){
     $id=pid($p);
-    $p->exec("SET application_name='private_canary'; CREATE TEMP TABLE phrunner_native_temp (v int); PREPARE phrunner_native_probe AS SELECT 1; SELECT pg_advisory_lock(941338); LISTEN phrunner_native_channel");
-    $p->beginTransaction();$p->exec('INSERT INTO phrunner_native_pg_ci VALUES (1)');
+    $p->exec("SET application_name='private_canary'; CREATE TEMP TABLE tensekai_native_temp (v int); PREPARE tensekai_native_probe AS SELECT 1; SELECT pg_advisory_lock(941338); LISTEN tensekai_native_channel");
+    $p->beginTransaction();$p->exec('INSERT INTO tensekai_native_pg_ci VALUES (1)');
     echo json_encode(['pid'=>$id]);return;
 }
 if($path==='/failed'){
@@ -69,14 +69,14 @@ if($path==='/direct'){
     $q=db(';application_name=independent');
     echo json_encode(['pooled'=>pid($p),'direct'=>pid($q)]);return;
 }
-$row=$p->query("SELECT pg_backend_pid() AS pid, current_setting('application_name') <> 'private_canary' AS clean, to_regclass('pg_temp.phrunner_native_temp') IS NULL AS temp_clean, NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='phrunner_native_probe') AS prepared_clean, NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AS locks_clean, NOT EXISTS(SELECT 1 FROM pg_listening_channels()) AS listen_clean, (SELECT count(*) FROM phrunner_native_pg_ci) AS rows")->fetch(PDO::FETCH_ASSOC);
+$row=$p->query("SELECT pg_backend_pid() AS pid, current_setting('application_name') <> 'private_canary' AS clean, to_regclass('pg_temp.tensekai_native_temp') IS NULL AS temp_clean, NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='tensekai_native_probe') AS prepared_clean, NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AS locks_clean, NOT EXISTS(SELECT 1 FROM pg_listening_channels()) AS listen_clean, (SELECT count(*) FROM tensekai_native_pg_ci) AS rows")->fetch(PDO::FETCH_ASSOC);
 $q=$p->prepare('SELECT ?::int+1');$q->execute([41]);$row['value']=(int)$q->fetchColumn();
 $row['pid']=(int)$row['pid'];echo json_encode($row);
 ''')
-    env=dict(os.environ,TENSEKAI_PG_POOL_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci user=phrunner_ci password=phrunner-ci-test-only sslmode=disable connect_timeout=5',TENSEKAI_PG_POOL_SIZE='2',TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS='0')
+    env=dict(os.environ,TENSEKAI_PG_POOL_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci user=tensekai_ci password=tensekai-runtime-ci-test-only sslmode=disable connect_timeout=5',TENSEKAI_PG_POOL_SIZE='2',TENSEKAI_NATIVE_PG_KEEPALIVE_SECONDS='0')
     log=OUT/'native-pdo-server.log'
     with log.open('wb') as f:
-        p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18125','4','32'],cwd=ROOT,env=env,stdout=f,stderr=subprocess.STDOUT)
+        p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),str(app),'18125','4','32'],cwd=ROOT,env=env,stdout=f,stderr=subprocess.STDOUT)
         def request(path):
             c=http.client.HTTPConnection('127.0.0.1',18125,timeout=15)
             try:
@@ -144,7 +144,7 @@ $row['pid']=(int)$row['pid'];echo json_encode($row);
         TENSEKAI_NATIVE_PG_KEEPALIVE_TIMEOUT_MS='700',TENSEKAI_NATIVE_PG_KEEPALIVE_WARM='1')
     kalog=OUT/'native-pdo-keepalive.log'
     with kalog.open('wb') as f:
-        p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18125','4','32'],cwd=ROOT,env=kaenv,stdout=f,stderr=subprocess.STDOUT)
+        p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),str(app),'18125','4','32'],cwd=ROOT,env=kaenv,stdout=f,stderr=subprocess.STDOUT)
         try:
             for _ in range(100):
                 assert p.poll() is None

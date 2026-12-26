@@ -7,7 +7,7 @@ from aioquic.h3.events import HeadersReceived, DataReceived
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ConnectionTerminated, ProtocolNegotiated, StreamReset
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 DATA=bytes(range(256))*1024
 
 class MethodAwareH3(H3Connection):

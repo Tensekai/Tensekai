@@ -8,7 +8,7 @@ const MAX_DEPTH:usize=64;
 const MAX_PATH_BYTES:usize=32*1024*1024;
 const DEBOUNCE_MS:i32=200;
 const RECOVERY_MS:i32=1000;
-const MARKER:&str=".phrunner-generation";
+const MARKER:&str=".tensekai-generation";
 type Fingerprint=(u64,u64,u32,u64,i64,i64,i64,i64);
 #[derive(Default, PartialEq, Eq)]
 struct Snapshot {
@@ -311,7 +311,7 @@ impl Watcher{
         let refresh=Arc::new(RefreshFence{wanted:AtomicU64::new(0),publish:Mutex::new(()),generation,cache});
         let fence=refresh.clone();
         let stop=Arc::new(AtomicBool::new(false));let signal=stop.clone();
-        let thread=thread::Builder::new().name("saker-bootstrap-watch".into()).spawn(move||{
+        let thread=thread::Builder::new().name("tensekai-bootstrap-watch".into()).spawn(move||{
             let mut epoch=1u64;let mut valid=true;let mut handled=0u64;let mut retry=false;
             if !discovered.is_empty(){eprintln!("TENSEKAI_OBSERVER_NESTED_APPLICATIONS count={}",discovered.len());}
             loop{
@@ -548,7 +548,7 @@ mod tests{
     }
     #[test]
     fn exclusions_are_relative_and_cannot_hide_marker_or_index(){
-        for p in ["../escape","/tmp","public",".phrunner-generation","public/index.php"]{
+        for p in ["../escape","/tmp","public",".tensekai-generation","public/index.php"]{
             assert!(validate_excludes(&[p.into()]).is_err(),"{p}");
         }
         assert!(validate_excludes(&default_excludes()).is_ok());

@@ -166,7 +166,7 @@ pub async fn run(path:PathBuf)->Result<()>{
         }
     });
     let router=Router::new().fallback(handle).with_state(edge).into_make_service_with_connect_info::<SocketAddr>();
-    println!("PHrunner virtual host edge on {}",fixed.listen);
+    println!("Tensekai virtual host edge on {}",fixed.listen);
     let result=if let Some(tls)=fixed.tls{
         let config=axum_server::tls_rustls::RustlsConfig::from_pem_file(tls.certificate,tls.private_key).await?;
         let control=axum_server::Handle::new();let stop=control.clone();

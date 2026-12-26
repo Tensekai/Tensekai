@@ -2,9 +2,9 @@
 """Offline native renewal scheduling: explicit opt-in, skip, isolation and failure."""
 import os,pathlib,subprocess,tempfile,json,time,hashlib
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
-with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-renew-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     cert=base/'long.pem';key=base/'long.key'
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','90','-subj','/CN=b.test','-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     plan=run('--plan')
     assert plan.returncode==0,(plan.stdout,plan.stderr)
     assert 'enrolled=2 failed=0 plan=true' in plan.stdout and 'host=c.test' not in plan.stdout
-    assert not list(base.rglob('.saker-acme.lock')) and not list(base.rglob('*.acme'))
+    assert not list(base.rglob('.tensekai-acme.lock')) and not list(base.rglob('*.acme'))
     # First site has a rejected/pending marker. Other opted-in site still
     # gets its real openssl expiration check. No CA network is needed.
     bad=base/'a.test/deploy.marker';bad.write_text('missing.toml\n')
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     assert result.returncode==0,(result.stdout,result.stderr)
     assert 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=a.test' in result.stdout and 'TENSEKAI_ACME_RENEWAL_NOT_DUE host=b.test' in result.stdout
     assert 'enrolled=2 failed=0 plan=false' in result.stdout
-    assert not (base/'c.test/acme/.well-known/acme-challenge/.saker-acme.lock').exists()
+    assert not (base/'c.test/acme/.well-known/acme-challenge/.tensekai-acme.lock').exists()
     assert not list(base.rglob('*.acme'))
     assert all(p.read_bytes()==v for p,v in before.items())
     # Global opt-out vetoes site opt-in, without touching active revisions.
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix='saker-renew-',dir='/var/lib') as td:
     pending_cfg=base/'pending.toml'
     pending_cfg.write_text(text.replace('transport="https"','transport="both"\ninitial_tls=true',1))
     pending_cfg.chmod(0o600)
-    lineage='sakerphp-'+hashlib.sha256(b'a.test').hexdigest()
+    lineage='tensekai-'+hashlib.sha256(b'a.test').hexdigest()
     state=base/'a.test'/('.'+lineage+'.acme');state.mkdir(mode=0o700)
     retry=state/'renewal-attempt.json'
     now=int(time.time())

@@ -2,7 +2,7 @@
 """Real PHP-created ghost URLs over HTTPS; no browser or distributed-state claim."""
 import http.client,json,pathlib,signal,socket,ssl,subprocess,tempfile,time,urllib.parse
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 DATA=bytes(range(256))*512
 AUTH={'Authorization':'Bearer authorized-fixture'}
 with tempfile.TemporaryDirectory(prefix='server-ghost-') as td:

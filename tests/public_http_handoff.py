@@ -2,19 +2,19 @@
 """Real non-loopback HTTP socket handoff with isolated hot deploy."""
 import http.client,json,os,pathlib,shutil,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18183
 assert os.geteuid()==0
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
     probe.connect(('192.0.2.1',80));ADDRESS=probe.getsockname()[0]
 assert not ADDRESS.startswith('127.')
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-public-http-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-public-http-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-public-http-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-public-http-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
         text=f'listen="0.0.0.0:{PORT}"\npublic_http=true\nisolate_users=true\nrestart_workers=true\ncgroup_parent={json.dumps(str(parent))}\n[runtimes.php85]\nbinary={json.dumps(str(runtime))}\nphp_version="8.5.13"\n'
         for host,uid in [('a.test',23301),('b.test',23302)]:
@@ -81,7 +81,7 @@ try:
             assert p.returncode==0,logpath.read_text()
     print('TENSEKAI_PUBLIC_HTTP_HANDOFF_OK original peer and body, host veto, isolated generation swap and explicit opt-in',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

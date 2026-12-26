@@ -144,7 +144,7 @@ fn pinned_defaults(runtime:&Runtime)->Result<Option<PathBuf>>{
 }
 // Read-only committed runtime inventory; not a list of remote releases.
 pub fn list_runtimes(args:&[String])->Result<()>{
-    if args.len()!=1{return Err("usage: sakerphp versions MASTER_TOML".into())}
+    if args.len()!=1{return Err("usage: tensekai versions MASTER_TOML".into())}
     let path=std::fs::canonicalize(&args[0])?;
     let cfg:Config=toml::from_str(&read_toml(&path)?)?;
     if cfg.isolate_users{
@@ -167,7 +167,7 @@ pub fn list_runtimes(args:&[String])->Result<()>{
 pub fn install_runtime_package(args:&[String])->Result<()>{
     use std::{fs::{self,File,OpenOptions,DirBuilder},io::{Read,Write},os::unix::fs::{OpenOptionsExt,DirBuilderExt}};
     if unsafe{libc::geteuid()}!=0||args.len()!=5{
-        return Err("usage (root): sakerphp install MASTER_TOML RUNTIME_ID MANIFEST_TOML STORE_DIR MANIFEST_SHA256".into())
+        return Err("usage (root): tensekai install MASTER_TOML RUNTIME_ID MANIFEST_TOML STORE_DIR MANIFEST_SHA256".into())
     }
     let id=&args[1];
     if id.is_empty()||id.len()>64||!id.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.')){
@@ -274,7 +274,7 @@ pub fn install_runtime_package(args:&[String])->Result<()>{
 
 // Offline administrator check; no installation or catalog publication.
 pub fn check_runtime_package(args:&[String])->Result<()>{
-    if unsafe{libc::geteuid()}!=0||args.len()!=2{return Err("usage (root): sakerphp package check MANIFEST_TOML MANIFEST_SHA256".into())}
+    if unsafe{libc::geteuid()}!=0||args.len()!=2{return Err("usage (root): tensekai package check MANIFEST_TOML MANIFEST_SHA256".into())}
     let pin=RuntimePackagePin{manifest:PathBuf::from(&args[0]),sha256:args[1].clone()};
     let (package,binary,defaults)=read_runtime_package(&pin)?;
     let cli=package.cli_pin(&pin.manifest);
@@ -707,7 +707,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
     let stop_worker=stop.clone();
     let restart=cfg.restart_workers;let listen=cfg.listen;let tls=cfg.tls;
     // Dedicated monitoring thread: readiness waits never block listener I/O.
-    let monitor=std::thread::Builder::new().name("saker-supervisor".into()).spawn(move||{
+    let monitor=std::thread::Builder::new().name("tensekai-supervisor".into()).spawn(move||{
         while !stop_worker.load(Ordering::Acquire){
             if let Some(w)=catalog_watch.as_mut(){
                 if let Some(next)=w.changed(){
@@ -1170,7 +1170,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
             if stop.load(Ordering::Acquire){return Err("shutdown requested".into())}
             if child.try_wait()?.is_some(){return Err("worker exited before ready".into())}
             match master.recv(&mut msg){
-                Ok(n) if &msg[..n]==(if pending_tls{&b"SAKER-HANDOFF/5 INITIAL TLS PENDING"[..]}else if site.secondary_http.is_some()&&site.acme_webroot.is_some(){&b"SAKER-HANDOFF/4 DUAL ACME READY"[..]}else if site.secondary_http.is_some(){&b"SAKER-HANDOFF/3 DUAL READY"[..]}else if site.public_tls{&b"SAKER-HANDOFF/2 PUBLIC TLS READY"[..]}else if site.public_http{&b"SAKER-HANDOFF/2 PUBLIC HTTP READY"[..]}else{&b"PHRUNNER-HANDOFF/1 READY"[..]})=>break,
+                Ok(n) if &msg[..n]==(if pending_tls{&b"TENSEKAI-KAMI-HANDOFF/5 INITIAL TLS PENDING"[..]}else if site.secondary_http.is_some()&&site.acme_webroot.is_some(){&b"TENSEKAI-KAMI-HANDOFF/4 DUAL ACME READY"[..]}else if site.secondary_http.is_some(){&b"TENSEKAI-KAMI-HANDOFF/3 DUAL READY"[..]}else if site.public_tls{&b"TENSEKAI-KAMI-HANDOFF/2 PUBLIC TLS READY"[..]}else if site.public_http{&b"TENSEKAI-KAMI-HANDOFF/2 PUBLIC HTTP READY"[..]}else{&b"TENSEKAI-HTTP-HANDOFF/1 READY"[..]})=>break,
                 Ok(_)=>return Err("invalid worker readiness acknowledgment".into()),
                 Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut)=>{},
                 Err(e)=>return Err(e.into())
@@ -1357,7 +1357,7 @@ fn local_name(p:&Path)->Result<String>{
 pub fn stage_php_revision(args:&[String])->Result<()>{
     use std::{fs::{self,File,OpenOptions},io::Write,os::unix::fs::OpenOptionsExt};
     if unsafe{libc::geteuid()}!=0||args.len()!=9{
-        return Err("usage (root): sakerphp config stage MASTER_TOML HOST TARGET_RUNTIME auto|OLD_DEFAULTS OVERRIDES auto|TARGET_DEFAULTS auto|TARGET_INVENTORY LOCKED_POLICY NEW_REVISION.toml".into())
+        return Err("usage (root): tensekai config stage MASTER_TOML HOST TARGET_RUNTIME auto|OLD_DEFAULTS OVERRIDES auto|TARGET_DEFAULTS auto|TARGET_INVENTORY LOCKED_POLICY NEW_REVISION.toml".into())
     }
     fn trusted(s:&str,private:bool)->Result<PathBuf>{
         let p=PathBuf::from(s);
@@ -1366,7 +1366,7 @@ pub fn stage_php_revision(args:&[String])->Result<()>{
     }
     fn create(dir:&Path,dest:&Path,body:&[u8],gid:u32,mode:u32)->Result<()>{
         // Exclusive staging and publication in the protected deploy directory.
-        let name=dir.join(format!(".saker-stage-{}-{}",std::process::id(),dest.file_name().and_then(|n|n.to_str()).ok_or("invalid staged filename")?));
+        let name=dir.join(format!(".tensekai-stage-{}-{}",std::process::id(),dest.file_name().and_then(|n|n.to_str()).ok_or("invalid staged filename")?));
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&name)?;
         let result=(||->Result<()>{
             file.write_all(body)?;
@@ -1497,7 +1497,7 @@ pub fn stage_php_revision(args:&[String])->Result<()>{
 pub fn approve_php_revision(args:&[String])->Result<()>{
     use std::{fs::{self,File,OpenOptions},io::Write,os::unix::fs::OpenOptionsExt};
     if unsafe{libc::geteuid()}!=0||args.len()!=3{
-        return Err("usage (root): sakerphp config approve MASTER_TOML HOST REVISION.toml".into())
+        return Err("usage (root): tensekai config approve MASTER_TOML HOST REVISION.toml".into())
     }
     let path=PathBuf::from(&args[0]);
     if !path.is_absolute()||fs::canonicalize(&path)?!=path{return Err("master config must be canonical absolute path".into())}
@@ -1585,7 +1585,7 @@ fn validate_acme_email(email:&str)->Result<()>{
 // checking other certificates. No network or filesystem mutation in --plan.
 pub fn notify_tls(args:&[String])->Result<()>{
     if unsafe{libc::geteuid()}!=0||!(args.len()==1||args.len()==2&&args[1]=="--status"){
-        return Err("usage (root): sakerphp tls notify MASTER_TOML [--status]".into())
+        return Err("usage (root): tensekai tls notify MASTER_TOML [--status]".into())
     }
     let master=tls_trusted(&args[0],true,1024*1024)?;
     let cfg:Config=toml::from_str(&read_toml(&master)?)?;
@@ -1599,7 +1599,7 @@ pub fn renew_all_tls(args:&[String])->Result<()>{scheduled_tls(args,false)}
 pub fn failover_all_tls(args:&[String])->Result<()>{scheduled_tls(args,true)}
 fn scheduled_tls(args:&[String],selection:bool)->Result<()>{
     if unsafe{libc::geteuid()}!=0||!(args.len()==1||args.len()==2&&matches!(args[1].as_str(),"--plan"|"--status")){
-        return Err("usage (root): sakerphp tls renew-all|failover-all MASTER_TOML [--plan|--status]".into())
+        return Err("usage (root): tensekai tls renew-all|failover-all MASTER_TOML [--plan|--status]".into())
     }
     let plan=args.get(1).map(String::as_str)==Some("--plan");
     let status=args.get(1).map(String::as_str)==Some("--status");
@@ -1694,7 +1694,7 @@ fn scheduled_tls(args:&[String],selection:bool)->Result<()>{
 pub fn issue_tls(args:&[String])->Result<()>{
     use std::process::Stdio;
     if unsafe{libc::geteuid()}!=0||!(args.len()==3||args.len()==4){
-        return Err("usage (root): sakerphp tls issue MASTER_TOML HOST EMAIL [--plan|--status|--dry-run|--renew|--certbot|--certbot-dry-run]".into())
+        return Err("usage (root): tensekai tls issue MASTER_TOML HOST EMAIL [--plan|--status|--dry-run|--renew|--certbot|--certbot-dry-run]".into())
     }
     let mode=args.get(3).map(String::as_str).unwrap_or("");
     if !matches!(mode,""|"--plan"|"--status"|"--dry-run"|"--renew"|"--certbot"|"--certbot-dry-run"){return Err("invalid ACME issue mode".into())}
@@ -1737,7 +1737,7 @@ pub fn issue_tls(args:&[String])->Result<()>{
     let active=observer::revision(&state)?;
     if observer::revision(&marker)?!=active{return Err("deployment pending; restore accepted marker before ACME".into())}
     // Stable across aliases; hash avoids filesystem name length problems.
-    let lineage=format!("sakerphp-{}",stage_digest(&hosts.join(",")));
+    let lineage=format!("tensekai-{}",stage_digest(&hosts.join(",")));
     println!("TENSEKAI_ACME_ISSUE_PLAN lineage={lineage} domains={}",hosts.join(","));
     if mode=="--plan"{println!("TENSEKAI_ACME_CLIENT native renewal_enabled={} strategy={:?} percent={}",policy.enabled,policy.strategy,policy.percent);return Ok(())}
     // Offline status never locks, writes, contacts the CA or changes revisions.
@@ -1909,7 +1909,7 @@ fn validate_fallback_site(site:&Site,isolated:bool,public_tls:bool,listen:Socket
 pub fn failover_tls(args:&[String])->Result<()>{
     use crate::tls_failover::{choose,Choice};
     if unsafe{libc::geteuid()}!=0||!(args.len()==2||args.len()==3&&matches!(args[2].as_str(),"--plan"|"--apply"|"--prepare")){
-        return Err("usage (root): sakerphp tls failover MASTER_TOML HOST [--plan|--apply|--prepare]".into())
+        return Err("usage (root): tensekai tls failover MASTER_TOML HOST [--plan|--apply|--prepare]".into())
     }
     let apply=args.get(2).map(String::as_str)==Some("--apply");
     let prepare_native=args.get(2).map(String::as_str)==Some("--prepare");
@@ -1948,7 +1948,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
     let active_cert=tls_trusted(tls_strpath(&active_cert)?,false,1024*1024)?;
     let active_leaf=crate::acme_policy::leaf(&active_cert)?;
     let primary=crate::acme_policy::leaf(&policy.primary_certificate)?;
-    let lineage=format!("sakerphp-standby-{}",stage_digest(&hosts.join(",")));
+    let lineage=format!("tensekai-standby-{}",stage_digest(&hosts.join(",")));
     let explicit=policy.standby_certificate.is_some();
     let material=if explicit{
         Some((policy.standby_certificate.clone().ok_or("missing standby certificate")?,policy.standby_private_key.clone().ok_or("missing standby key")?))
@@ -2085,7 +2085,7 @@ pub fn failover_tls(args:&[String])->Result<()>{
 pub fn reconcile_tls(args:&[String])->Result<()>{reconcile_tls_expected(args,None)}
 fn reconcile_tls_expected(args:&[String],expected:Option<(&Path,&str,&str)>)->Result<()>{
     if unsafe{libc::geteuid()}!=0||args.len()!=5{
-        return Err("usage (root): sakerphp tls reconcile MASTER_TOML HOST FULLCHAIN_PEM PRIVATE_KEY_PEM TRUST_CA_PEM".into())
+        return Err("usage (root): tensekai tls reconcile MASTER_TOML HOST FULLCHAIN_PEM PRIVATE_KEY_PEM TRUST_CA_PEM".into())
     }
     let mut resolved=args.to_vec();
     // Certbot's live paths are symlinks into its archive. Only the final
@@ -2138,7 +2138,7 @@ fn tls_check(cert:&Path,key:&Path,ca:&Path,hosts:&[String])->Result<()>{
 fn rotate_tls_checked(args:&[String],renewal:bool,expected:Option<(&Path,&str,&str)>)->Result<()>{
     use std::{fs::{self,File,OpenOptions},io::Write,os::unix::fs::OpenOptionsExt};
     if unsafe{libc::geteuid()}!=0||args.len()!=6{
-        return Err("usage (root): sakerphp tls rotate MASTER_TOML HOST FULLCHAIN_PEM PRIVATE_KEY_PEM TRUST_CA_PEM NEW_REVISION.toml".into())
+        return Err("usage (root): tensekai tls rotate MASTER_TOML HOST FULLCHAIN_PEM PRIVATE_KEY_PEM TRUST_CA_PEM NEW_REVISION.toml".into())
     }
     fn create(path:&Path,data:&[u8],gid:u32)->Result<()>{
         let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600)
@@ -2417,7 +2417,7 @@ pub fn install_extension_package(args: &[String]) -> Result<()> {
         return Err("extension package install requires root administrator".into());
     }
     if args.len() != 4 {
-        return Err("usage: phrunner-master extension-install MASTER_TOML MANIFEST STORE_DIR MANIFEST_SHA256".into());
+        return Err("usage: tensekai-kami extension-install MASTER_TOML MANIFEST STORE_DIR MANIFEST_SHA256".into());
     }
     let manifest = Path::new(&args[1]);
     if !manifest.is_absolute() || manifest.file_name().and_then(|s| s.to_str()) != Some("manifest.toml") {
@@ -2462,7 +2462,7 @@ fn import_extension_checked(args:&[String], expected_php:Option<&str>)->Result<(
     use std::{fs::{self,File,OpenOptions},io::{Read,Write},os::unix::fs::OpenOptionsExt};
     use sha2::{Digest,Sha256};
     if unsafe{libc::geteuid()}!=0{return Err("extension import requires root administrator".into())}
-    if !(7..=135).contains(&args.len()){return Err("usage: phrunner-master extension-import MASTER_TOML RUNTIME_ID MODULE VERSION SOURCE_SO STORE_DIR SHA256 [DEPENDENCY ...]".into())}
+    if !(7..=135).contains(&args.len()){return Err("usage: tensekai-kami extension-import MASTER_TOML RUNTIME_ID MODULE VERSION SOURCE_SO STORE_DIR SHA256 [DEPENDENCY ...]".into())}
     let (master,id,name,version,source,store,digest)=(&args[0],&args[1],&args[2],&args[3],&args[4],&args[5],&args[6]);
     if !safe_module_name(name)||!safe_module_version(version)||digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("invalid extension import metadata".into())}
     let master=Path::new(master);
@@ -2609,7 +2609,7 @@ mod systemd_notify_tests{
     #[test]
     fn ready_notification_abstract_socket(){
         let mut n=[0u8;16];getrandom::getrandom(&mut n).unwrap();
-        let name=format!("saker-notify-{:032x}",u128::from_le_bytes(n));
+        let name=format!("tensekai-notify-{:032x}",u128::from_le_bytes(n));
         let addr=std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
         let sock=UnixDatagram::bind_addr(&addr).unwrap();
         sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

@@ -6,5 +6,5 @@ public_http = false
 redirect_https = false
 
 [hosts]
-"example.com" = "/var/lib/sakerphp/acme/example.com"
-"www.example.com" = "/var/lib/sakerphp/acme/example.com"
+"example.com" = "/var/lib/tensekai/acme/example.com"
+"www.example.com" = "/var/lib/tensekai/acme/example.com"

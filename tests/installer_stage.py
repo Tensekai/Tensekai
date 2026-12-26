@@ -3,12 +3,12 @@
 import hashlib,json,os,pathlib,shutil,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 PACKAGE=ROOT/"dist/tensekai-linux-x86_64"
-MASTER=ROOT/"target/master/release/phrunner-master"
+MASTER=ROOT/"target/master/release/tensekai-kami"
 assert os.geteuid()==0
 sha=hashlib.sha256((PACKAGE/"release-manifest.json").read_bytes()).hexdigest()
 def stage(source,store,digest=sha):
     return subprocess.run([str(MASTER),"installer","stage",str(source),digest,str(store)],capture_output=True,text=True,timeout=60)
-with tempfile.TemporaryDirectory(prefix="saker-installer-ci-",dir="/var/lib") as td:
+with tempfile.TemporaryDirectory(prefix="tensekai-installer-ci-",dir="/var/lib") as td:
     base=pathlib.Path(td);base.chmod(0o755)
     store=base/"releases";store.mkdir(mode=0o755)
     r=stage(PACKAGE,store);assert r.returncode==0,r.stderr

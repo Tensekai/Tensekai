@@ -2,7 +2,7 @@
 """Real isolated TLS generation rotation without master restart."""
 import http.client,json,os,pathlib,shutil,signal,socket,ssl,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18147
 PUBLIC=os.environ.get('TENSEKAI_TEST_PUBLIC_TLS')=='1'
 LISTEN='0.0.0.0' if PUBLIC else '127.0.0.1'
@@ -12,13 +12,13 @@ if PUBLIC:
         probe.connect(('192.0.2.1',80));ADDRESS=probe.getsockname()[0]
     assert not ADDRESS.startswith('127.'),ADDRESS
 assert os.geteuid()==0
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-tls-rotation-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-tls-rotation-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-tls-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-tls-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         def certificate(label,host,days=2):
             cert=base/(label+'.crt');key=base/(label+'.key')
             subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days',str(days),'-subj',f'/CN={host}','-addext',f'subjectAltName=DNS:{host}','-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
@@ -133,7 +133,7 @@ try:
             assert p.returncode==0,logfile.read_text()
         print('TENSEKAI_TLS_ROTATION_OK certificate/key/hostname checks isolated generation rotation and rollback',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

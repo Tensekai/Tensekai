@@ -2,9 +2,9 @@
 """Native static streaming, negotiation, bounded compression and sidecar safety."""
 import gzip,http.client,json,os,pathlib,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-RUNTIME=ROOT/'target/release/phrunner'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18193
-with tempfile.TemporaryDirectory(prefix='saker-static-stream-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-static-stream-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
     text=(b'Hello SakerPHP static compression and HTTP ranges.\n'*2000)
     for name in ('asset.txt','side.txt','stale.txt','unsafe.txt','forbidden.txt'):

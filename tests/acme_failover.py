@@ -2,9 +2,9 @@
 """Offline manual-primary failover selection and publication; no CA network."""
 import os,pathlib,subprocess,tempfile,json,tomllib,hashlib,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
-with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-failover-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     def pair(name,days,host='a.test'):
         cert=base/(name+'.pem');key=base/(name+'.key')
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='saker-failover-',dir='/var/lib') as td:
     # With an unknown accepted leaf, reject rather than reclassify it.
     assert run('--prepare').returncode!=0
     write(sc=None,sk=None,margin=75)
-    lineage='sakerphp-standby-'+hashlib.sha256(b'a.test').hexdigest()
+    lineage='tensekai-standby-'+hashlib.sha256(b'a.test').hexdigest()
     native=d/('.'+lineage+'.acme');native.mkdir(mode=0o700)
     hold=native/'production-ca-retry.json'
     hold.write_text(json.dumps(dict(until=int(time.time())+172800)));hold.chmod(0o600)

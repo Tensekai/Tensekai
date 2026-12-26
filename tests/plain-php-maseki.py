@@ -11,11 +11,11 @@ assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s*-----END
 # nomenclature cleanup changes them separately, never the package API.
 env.update(TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='plainpg',
     TENSEKAI_PG_POOL_1_MAX='32',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
-    TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only',
+    TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only',
     TENSEKAI_MYSQL_POOL_COUNT='1',TENSEKAI_MYSQL_POOL_1_NAME='plainmysql',TENSEKAI_MYSQL_POOL_1_MAX='32',
     TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',
-    TENSEKAI_MYSQL_POOL_1_USER='phrunner_ci',TENSEKAI_MYSQL_POOL_1_DB='phrunner_ci',
-    TENSEKAI_MYSQL_POOL_1_PASSWORD='phrunner-ci-test-only',TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY=pem)
+    TENSEKAI_MYSQL_POOL_1_USER='tensekai_ci',TENSEKAI_MYSQL_POOL_1_DB='tensekai_ci',
+    TENSEKAI_MYSQL_POOL_1_PASSWORD='tensekai-runtime-ci-test-only',TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY=pem)
 FRONT=r"""<?php
 declare(strict_types=1);
 use Tensekai\Adapters\Php\Php;
@@ -44,7 +44,7 @@ $handler=static function($app,Request $r):Response{
         return Response::streamed(static function()use($r){
             echo "data: first\n\n";flush();
             if($r->path()==='/stream'){
-                $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
+                $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
                 $pg->query('SELECT pg_sleep(0.25)')->fetchColumn();unset($pg);
             }
             echo "data: last\n\n";flush();
@@ -52,8 +52,8 @@ $handler=static function($app,Request $r):Response{
     }
     if($r->path()==='/sql'){
         $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
-        $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',$opts);
-        $my=new PDO('mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4','phrunner_ci','phrunner-ci-test-only',$opts);
+        $pg=new PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',$opts);
+        $my=new PDO('mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4','tensekai_ci','tensekai-runtime-ci-test-only',$opts);
         try{
             $old=$pg->query("SELECT current_setting('tensekai.plain_nonce',true)")->fetchColumn();
             if(($old!==null&&$old!==false&&$old!=='')||$my->query('SELECT @tensekai_plain_nonce')->fetchColumn()!==null)throw new RuntimeException('Connection state leaked');
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads=1\nmax_inflight=64\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
         logpath=out/(mode+'.log')
         with logpath.open('wb') as log:
-            proc=sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+            proc=sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
             try:
                 h=wait(p,'/probe',b'ok',proc)
                 assert ('x-tensei-world' in h)==(mode=='isekai'),h

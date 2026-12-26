@@ -7,8 +7,8 @@ root="$PWD"
 [[ $# -eq 1 && "$(id -u)" != 0 && "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]
 version="$1"
 case "$version" in
-    8.5.13) runtime="$root/target/release/phrunner"; cli="$root/.build/php/bin/php" ;;
-    8.4.28) runtime="$root/target/php84/release/phrunner"; cli="$root/.build/sdk-8.4.28/bin/php" ;;
+    8.5.13) runtime="$root/target/release/tensekai-runtime"; cli="$root/.build/php/bin/php" ;;
+    8.4.28) runtime="$root/target/php84/release/tensekai-runtime"; cli="$root/.build/sdk-8.4.28/bin/php" ;;
     *) echo "Unsupported packaged PHP version: $version" >&2; exit 2 ;;
 esac
 [[ "$("$runtime" --php-version)" == "$version" ]]

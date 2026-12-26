@@ -7,8 +7,8 @@ with tempfile.TemporaryDirectory() as tmp:
     app=pathlib.Path(tmp)/'app';pub=app/'public';pub.mkdir(parents=True)
     effects=app/'effects.txt'
     (pub/'index.php').write_text(r'''<?php
-$boot=saker_run_once(static fn()=>['boot'=>bin2hex(random_bytes(8)), 'native'=>(new ReflectionFunction('saker_on_request'))->isInternal()]);
-saker_on_request(static function() use($boot){
+$boot=tensekai_run_once(static fn()=>['boot'=>bin2hex(random_bytes(8)), 'native'=>(new ReflectionFunction('tensekai_on_request'))->isInternal()]);
+tensekai_on_request(static function() use($boot){
     $token=$_POST['token']??'';
     if($token!=='') file_put_contents(dirname(__DIR__).'/effects.txt',$token."\n",FILE_APPEND|LOCK_EX);
     header('Content-Type: application/json');
@@ -16,8 +16,8 @@ saker_on_request(static function() use($boot){
 },true);
 ''')
     (pub/'value.php').write_text(r'''<?php
-$boot=phrunner_run_once(static fn()=>bin2hex(random_bytes(8)));
-phrunner_on_request(static function(array $r) use($boot){
+$boot=tensekai_run_once(static fn()=>bin2hex(random_bytes(8)));
+tensekai_on_request(static function(array $r) use($boot){
     return ['status'=>201,'headers'=>['Content-Type: application/json','X-Value: yes','Set-Cookie: one=1','Set-Cookie: two=2'],
         'body'=>json_encode(['boot'=>$boot,'method'=>$r['method'],'body'=>$r['body'],'uri'=>$r['uri']])];
 });
@@ -46,12 +46,12 @@ echo json_encode(['count'=>localCount(),'auth'=>$_SERVER['HTTP_AUTHORIZATION']??
     (pub/'conditional.php').write_text(r'''<?php
 header('Content-Type: application/json');
 if(isset($_GET['callback'])){
-    saker_on_request(static fn()=>print('{"mode":"callback"}'),true);
+    tensekai_on_request(static fn()=>print('{"mode":"callback"}'),true);
 }else echo '{"mode":"classic"}';
 ''')
     (pub/'duplicate.php').write_text(r'''<?php
-saker_on_request(static function(){},true);
-try { saker_on_request(static function(){file_put_contents(dirname(__DIR__).'/effects.txt',"duplicate\n",FILE_APPEND|LOCK_EX);},true); }
+tensekai_on_request(static function(){},true);
+try { tensekai_on_request(static function(){file_put_contents(dirname(__DIR__).'/effects.txt',"duplicate\n",FILE_APPEND|LOCK_EX);},true); }
 catch(Error $e){http_response_code(409);echo '{"rejected":true}';}
 ''')
     cfg=pathlib.Path(tmp)/'auto.toml'
@@ -59,7 +59,7 @@ catch(Error $e){http_response_code(409);echo '{"rejected":true}';}
     env=dict(os.environ);env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     env.pop('TENSEKAI_RUNTIME_MODE',None)
     with (OUT/'auto.log').open('wb') as log:
-        proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         def req(path,body=None,headers=None):
             c=http.client.HTTPConnection('127.0.0.1',18134,timeout=15)
             try:

@@ -2,12 +2,12 @@
 """Pinned native runtime package checks, with no publication or request work."""
 import hashlib,os,pathlib,platform,shutil,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-with tempfile.TemporaryDirectory(prefix='saker-package-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-package-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
-    for version,binary in [('8.4.28',ROOT/'target/php84/release/phrunner'),('8.5.13',ROOT/'target/release/phrunner')]:
+    for version,binary in [('8.4.28',ROOT/'target/php84/release/tensekai-runtime'),('8.5.13',ROOT/'target/release/tensekai-runtime')]:
         directory=base/version;directory.mkdir(mode=0o755)
         runtime=directory/'runtime';shutil.copyfile(binary,runtime);runtime.chmod(0o555)
         defaults=directory/'defaults.ini';defaults.write_text('memory_limit=256M\nprecision=14\ndate.timezone=UTC\n')
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='saker-package-',dir='/var/lib') as td:
         assert run().returncode!=0
         manifest.write_text(original.replace(sha(runtime),'0'*64))
         r=run();assert r.returncode!=0 and 'binary checksum mismatch' in r.stderr,r.stderr
-        defaults.write_text('memory_limit=256M\nunknown_saker_directive=1\n')
+        defaults.write_text('memory_limit=256M\nunknown_tensekai_directive=1\n')
         manifest.write_text(original.replace(original.split('defaults_sha256="')[1].split('"')[0],sha(defaults)))
         r=run();assert r.returncode!=0 and 'unregistered directives' in r.stderr,r.stderr
         defaults.write_text('memory_limit=256M\nprecision=14\ndate.timezone=UTC\n');manifest.write_text(original)

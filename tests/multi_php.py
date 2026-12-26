@@ -2,9 +2,9 @@
 """Exercise config-driven PHP-free master with two real native PHP children."""
 import http.client,json,os,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-RUNTIME=ROOT/'target/release/phrunner'
-SECOND=ROOT/'target/php84/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
+SECOND=ROOT/'target/php84/release/tensekai-runtime'
 PORT=18143
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td)

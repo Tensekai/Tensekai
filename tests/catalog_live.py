@@ -2,32 +2,32 @@
 """Actual inotify publication, cgroup overlap, candidate rejection and independent site."""
 import hashlib,http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time,threading
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18153
 assert os.geteuid()==0
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-deploy-ci-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-deploy-ci-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-deploy-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-deploy-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
-        runtime84=base/'runtime84';shutil.copy2(ROOT/'target/php84/release/phrunner',runtime84);runtime84.chmod(0o755)
+        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
+        runtime84=base/'runtime84';shutil.copy2(ROOT/'target/php84/release/tensekai-runtime',runtime84);runtime84.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         modules={}
         for version in ('8.5.13','8.4.28'):
-            module=base/(version+'-saker_test_ext.so')
-            shutil.copy2(ROOT/'target/test-extensions'/version/'modules/saker_test_ext.so',module);module.chmod(0o644)
+            module=base/(version+'-tensekai_test_ext.so')
+            shutil.copy2(ROOT/'target/test-extensions'/version/'modules/tensekai_test_ext.so',module);module.chmod(0o644)
             modules[version]=module
         def revision(name,host,uid,version,invalid=False,runtime_id=None,extension=None):
             app=base/name;(app/'public').mkdir(parents=True)
-            (app/'public/index.php').write_text('<?php if(isset($_GET["slow"])){file_put_contents("/tmp/saker-deploy-'+str(os.getpid())+'","started"); usleep(2000000);} echo json_encode(["version"=>'+json.dumps(version)+',"php"=>PHP_VERSION,"ext"=>extension_loaded("saker_test_ext")?saker_test_version():null,"pid"=>getmypid(),"label"=>ini_get("saker_test_ext.label"),"label_changed"=>ini_set("saker_test_ext.label","changed")!==false]);')
+            (app/'public/index.php').write_text('<?php if(isset($_GET["slow"])){file_put_contents("/tmp/tensekai-deploy-'+str(os.getpid())+'","started"); usleep(2000000);} echo json_encode(["version"=>'+json.dumps(version)+',"php"=>PHP_VERSION,"ext"=>extension_loaded("tensekai_test_ext")?tensekai_test_version():null,"pid"=>getmypid(),"label"=>ini_get("tensekai_test_ext.label"),"label_changed"=>ini_set("tensekai_test_ext.label","changed")!==false]);')
             for path in (app,app/'public',app/'public/index.php'):os.chown(path,uid,uid)
             app.chmod(0o700);(app/'public').chmod(0o700);(app/'public/index.php').chmod(0o600)
             cfg=base/(name+'.toml')
             cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\nphp_threads=2\nmax_inflight=16\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app if not invalid else base/"missing-app"))}\n[php]\nini={json.dumps(str(ini))}\n')
             if extension is not None:
-                with cfg.open('a') as stream:stream.write('extensions='+json.dumps(['missing' if extension=='missing' else 'saker_test_ext'])+'\n')
+                with cfg.open('a') as stream:stream.write('extensions='+json.dumps(['missing' if extension=='missing' else 'tensekai_test_ext'])+'\n')
             if runtime_id:
                 with cfg.open('a') as stream:stream.write('runtime_id='+json.dumps(runtime_id)+'\n')
             os.chown(cfg,0,uid);cfg.chmod(0o640)
@@ -55,7 +55,7 @@ try:
             if with_module:
                 digest='0'*64 if bad_hash else hashlib.sha256(modules['8.4.28'].read_bytes()).hexdigest()
                 version='9.9.9' if wrong_version else '1.0.0'
-                data+=f'[runtimes.php84.extensions.saker_test_ext]\npath={json.dumps(str(modules["8.4.28"]))}\nversion="{version}"\nsha256="{digest}"\n'
+                data+=f'[runtimes.php84.extensions.tensekai_test_ext]\npath={json.dumps(str(modules["8.4.28"]))}\nversion="{version}"\nsha256="{digest}"\n'
             path.write_text(data);path.chmod(0o600);return path
         initial_catalog=catalog_revision('catalog-v1',False)
         valid_catalog=catalog_revision('catalog-v2')
@@ -68,7 +68,7 @@ try:
             config+=f'[runtimes.{rid}]\nbinary={json.dumps(str(binary))}\nphp_version={json.dumps(php)}\n'
             if module:
                 digest=hashlib.sha256(module.read_bytes()).hexdigest()
-                config+=f'[runtimes.{rid}.extensions.saker_test_ext]\npath={json.dumps(str(module))}\nversion={json.dumps(ext_version)}\nsha256="{digest}"\n'
+                config+=f'[runtimes.{rid}.extensions.tensekai_test_ext]\npath={json.dumps(str(module))}\nversion={json.dumps(ext_version)}\nsha256="{digest}"\n'
         for host,uid,cfg in [('a.test',23301,a),('b.test',23302,b)]:
             config+=f'[[sites]]\nhosts=["{host}"]\nruntime_id="php85"\nvalidate_portable_ini={str(host=="a.test").lower()}\nconfig={json.dumps(str(cfg))}\nuid={uid}\ngid={uid}\n[sites.limits]\ncpu_millis=2000\nmemory_mib=1024\npids_max=128\n'
             if host=='a.test':config+=f'[sites.deploy]\nmarker={json.dumps(str(marker))}\ngeneration_memory_mib=512\ngeneration_pids_max=64\n'
@@ -77,7 +77,7 @@ try:
         rejected=subprocess.run([str(MASTER),'--config',str(invalid_cfg)],cwd='/',capture_output=True,timeout=10)
         assert rejected.returncode!=0 and b'extension artifact checksum mismatch' in rejected.stderr,rejected.stderr
         logfile=base/'master.log'
-        started=pathlib.Path('/tmp')/f'saker-deploy-{os.getpid()}'
+        started=pathlib.Path('/tmp')/f'tensekai-deploy-{os.getpid()}'
         def get(host,path='/'):
             conn=http.client.HTTPConnection('127.0.0.1',PORT,timeout=8)
             try:
@@ -97,7 +97,7 @@ try:
                 wait_for(lambda:'TENSEKAI_HANDOFF_READY' in logfile.read_text())
                 old=get('a.test');other=get('b.test')
                 assert old['version']=='v1' and old['php']=='8.5.13' and other['php']=='8.5.13' and old['ext'] is None and other['ext']=='8.5.13'
-                group=parent/'saker-site-23301'
+                group=parent/'tensekai-site-23301'
                 assert (group/'memory.max').read_text().strip()==str(1024*1024*1024)
                 assert (group/'generation-0'/'memory.max').read_text().strip()==str(512*1024*1024)
                 master_pid=p.pid
@@ -133,7 +133,7 @@ try:
                     wait_for(lambda:logfile.read_text().count('TENSEKAI_DEPLOY_REJECTED')>=index+1)
                     assert get('a.test')==current and get('b.test')==other
                 assert 'extension not approved for selected PHP runtime' in logfile.read_text()
-                assert logfile.read_text().count('TENSEKAI_MANAGED_EXTENSION_MISMATCH: saker_test_ext')>=2
+                assert logfile.read_text().count('TENSEKAI_MANAGED_EXTENSION_MISMATCH: tensekai_test_ext')>=2
                 publish(a.name)
                 wait_for(lambda:logfile.read_text().count('TENSEKAI_DEPLOY_ACTIVATED')==2)
                 rollback=get('a.test')
@@ -152,7 +152,7 @@ try:
                 wait_for(lambda:'TENSEKAI_DEPLOY_MARKER_INVALID' in logfile.read_text())
                 p.send_signal(signal.SIGTERM);p.wait(timeout=30)
                 assert p.returncode==0
-                assert not list(parent.glob('saker-site-*'))
+                assert not list(parent.glob('tensekai-site-*'))
                 p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
                 wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 restored=get('a.test')
@@ -163,9 +163,9 @@ try:
                 # The desired catalog is a rejected change. Stage only against
                 # the committed catalog containing the dynamically added PHP 8.4.
                 old_defaults=base/'old-defaults.ini';old_defaults.write_text('memory_limit=128M\n')
-                defaults=base/'target-defaults.ini';defaults.write_text('memory_limit=256M\ndate.timezone=UTC\nsaker_test_ext.label=approved\n')
+                defaults=base/'target-defaults.ini';defaults.write_text('memory_limit=256M\ndate.timezone=UTC\ntensekai_test_ext.label=approved\n')
                 overrides=base/'overrides.ini';overrides.write_text('precision=12\n');overrides.chmod(0o600)
-                policy=base/'policy.ini';policy.write_text('display_errors=Off\nsaker_test_ext.label=managed\n');policy.chmod(0o600)
+                policy=base/'policy.ini';policy.write_text('display_errors=Off\ntensekai_test_ext.label=managed\n');policy.chmod(0o600)
                 staged=base/'a-generated.toml'
                 args=[str(MASTER),'php-config-stage',str(cfg),'a.test','php84',str(old_defaults),str(overrides),str(defaults),'auto',str(policy),staged.name]
                 prior=marker.read_bytes();prior_catalog=catalog_marker.read_bytes()
@@ -174,8 +174,8 @@ try:
                 assert marker.read_bytes()==prior and catalog_marker.read_bytes()==prior_catalog
                 assert catalog_state.read_text().strip()==valid_catalog.name and get('a.test')==restored
                 assert 'precision=12' in (base/'a-generated.ini').read_text()
-                assert 'saker_test_ext' in staged.read_text()
-                assert 'saker_test_ext.label=managed' in (base/'a-generated.ini').read_text()
+                assert 'tensekai_test_ext' in staged.read_text()
+                assert 'tensekai_test_ext.label=managed' in (base/'a-generated.ini').read_text()
                 # A target with no approved selected module cannot stage.
                 missing=args.copy();missing[4]='mismatch';missing[-1]='a-missing-module.toml'
                 result=subprocess.run(missing,capture_output=True,text=True,timeout=20)
@@ -193,14 +193,14 @@ try:
                 assert get('b.test')['ext']=='8.5.13'
                 # Unknown target directive is rejected during staging.
                 false_defaults=base/'unavailable-defaults.ini'
-                false_defaults.write_text('memory_limit=256M\nsaker_test_ext.unknown=bad\n')
+                false_defaults.write_text('memory_limit=256M\ntensekai_test_ext.unknown=bad\n')
                 bad_args=args.copy();bad_args[-4]=str(false_defaults);bad_args[-1]='a-bad-inventory.toml'
                 rejected=subprocess.run(bad_args,capture_output=True,text=True,timeout=20)
                 assert rejected.returncode!=0 and not (base/'a-bad-inventory.toml').exists(),rejected.stderr
                 # A staged baseline value is read back and a locked value must
                 # be explicit in the effective INI, never silently inherited.
                 missing_value_ini=base/'missing-locked-value.ini'
-                missing_value_ini.write_text((base/'a-generated.ini').read_text().replace('saker_test_ext.label=managed\n',''))
+                missing_value_ini.write_text((base/'a-generated.ini').read_text().replace('tensekai_test_ext.label=managed\n',''))
                 missing_value_ini.chmod(0o640);os.chown(missing_value_ini,0,23301)
                 missing_value_cfg=base/'a-missing-locked-value.toml'
                 missing_value_cfg.write_text(staged.read_text().replace(str(base/'a-generated.ini'),str(missing_value_ini)))
@@ -224,17 +224,17 @@ try:
                 except subprocess.TimeoutExpired:p.kill();p.wait()
                 started.unlink(missing_ok=True)
             assert p.returncode==0,logfile.read_text()
-            assert not list(parent.glob('saker-site-*')),list(parent.iterdir())
+            assert not list(parent.glob('tensekai-site-*')),list(parent.iterdir())
         # Corrupt committed state must not silently activate a new candidate.
         publish(new.name)
         state.write_text('../invalid.toml\n')
         rejected=subprocess.run([str(MASTER),'--config',str(cfg)],cwd='/',capture_output=True,timeout=10)
         assert rejected.returncode!=0,rejected.stdout
-        assert not list(parent.glob('saker-site-*'))
+        assert not list(parent.glob('tensekai-site-*'))
         print('TENSEKAI_DEPLOY_RECOVERY_OK protected last-ready state survives master restart and corrupt state fails closed',flush=True)
         print('TENSEKAI_CATALOG_LIVE_OK inotify atomic revision swap drain active request candidate rejection rollback unchanged other site and aggregate cgroup',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

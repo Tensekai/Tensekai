@@ -57,19 +57,19 @@ fn render(c:&Counters,admitted:usize)->String{
         ("php_diagnostics_total",c.php_diagnostics.load(Relaxed),"counter"),
         ("requests_active",c.active.load(Relaxed),"gauge"),
         ("native_admission_used",admitted as u64,"gauge"),
-    ]{let _=writeln!(out,"# TYPE saker_{name} {kind}\nsaker_{name} {value}");}
-    out.push_str("# TYPE saker_responses_total counter\n");
+    ]{let _=writeln!(out,"# TYPE tensekai_{name} {kind}\ntensekai_{name} {value}");}
+    out.push_str("# TYPE tensekai_responses_total counter\n");
     for (status,value) in [("2xx",c.status_2xx.load(Relaxed)),("3xx",c.status_3xx.load(Relaxed)),("4xx",c.status_4xx.load(Relaxed)),("5xx",c.status_5xx.load(Relaxed))]{
-        let _=writeln!(out,"saker_responses_total{{class=\"{status}\"}} {value}");
+        let _=writeln!(out,"tensekai_responses_total{{class=\"{status}\"}} {value}");
     }
-    out.push_str("# TYPE saker_request_duration_seconds histogram\n");
+    out.push_str("# TYPE tensekai_request_duration_seconds histogram\n");
     let mut cumulative=0u64;
     for (i,bound) in BUCKETS.iter().enumerate(){
         cumulative=cumulative.saturating_add(c.duration_buckets[i].load(Relaxed));
-        let _=writeln!(out,"saker_request_duration_seconds_bucket{{le=\"{}\"}} {cumulative}",*bound as f64/1_000_000.0);
+        let _=writeln!(out,"tensekai_request_duration_seconds_bucket{{le=\"{}\"}} {cumulative}",*bound as f64/1_000_000.0);
     }
     cumulative=cumulative.saturating_add(c.duration_buckets[BUCKETS.len()].load(Relaxed));
-    let _=writeln!(out,"saker_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\nsaker_request_duration_seconds_count {cumulative}\nsaker_request_duration_seconds_sum {}",c.duration_us.load(Relaxed) as f64/1_000_000.0);
+    let _=writeln!(out,"tensekai_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\ntensekai_request_duration_seconds_count {cumulative}\ntensekai_request_duration_seconds_sum {}",c.duration_us.load(Relaxed) as f64/1_000_000.0);
     out
 }
 #[cfg(test)]
@@ -77,8 +77,8 @@ mod tests{
     use super::*;
     #[test]fn bounded_labels(){
         let c=Counters::default();c.duration_buckets[2].store(1,Relaxed);c.duration_us.store(9000,Relaxed);
-        let text=render(&c,2);assert!(text.contains("saker_native_admission_used 2"));
-        assert!(text.contains("saker_request_duration_seconds_bucket{le=\"0.01\"} 1"));
-        assert!(text.contains("saker_request_duration_seconds_count 1"));
+        let text=render(&c,2);assert!(text.contains("tensekai_native_admission_used 2"));
+        assert!(text.contains("tensekai_request_duration_seconds_bucket{le=\"0.01\"} 1"));
+        assert!(text.contains("tensekai_request_duration_seconds_count 1"));
     }
 }

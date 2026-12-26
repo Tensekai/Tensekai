@@ -2,22 +2,22 @@
 """Actual inotify publication, cgroup overlap, candidate rejection and independent site."""
 import http.client,json,os,pathlib,shutil,signal,subprocess,sys,tempfile,time,threading
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=pathlib.Path(sys.argv[2]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/master/release/phrunner-master'
-RUNTIME=pathlib.Path(sys.argv[1]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/release/phrunner'
+MASTER=pathlib.Path(sys.argv[2]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/master/release/tensekai-kami'
+RUNTIME=pathlib.Path(sys.argv[1]).resolve(strict=True) if len(sys.argv)==3 else ROOT/'target/release/tensekai-runtime'
 CLASSIC_CACHE=os.environ.get('TENSEKAI_TEST_CLASSIC_CACHE')=='1'
 PORT=18153
 assert os.geteuid()==0
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-deploy-ci-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-deploy-ci-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-deploy-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-deploy-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
         runtime=base/'runtime';shutil.copy2(RUNTIME,runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         def revision(name,host,uid,version,invalid=False):
             app=base/name;(app/'public').mkdir(parents=True)
-            (app/'public/index.php').write_text('<?php if(isset($_GET["slow"])){file_put_contents("/tmp/saker-deploy-'+str(os.getpid())+'","started"); usleep(2000000);} echo json_encode(["version"=>'+json.dumps(version)+',"pid"=>getmypid()]);')
+            (app/'public/index.php').write_text('<?php if(isset($_GET["slow"])){file_put_contents("/tmp/tensekai-deploy-'+str(os.getpid())+'","started"); usleep(2000000);} echo json_encode(["version"=>'+json.dumps(version)+',"pid"=>getmypid()]);')
             for path in (app,app/'public',app/'public/index.php'):os.chown(path,uid,uid)
             app.chmod(0o700);(app/'public').chmod(0o700);(app/'public/index.php').chmod(0o600)
             revision_ini=ini
@@ -58,7 +58,7 @@ try:
             if host=='a.test':config+=f'[sites.deploy]\nmarker={json.dumps(str(marker))}\ngeneration_memory_mib=512\ngeneration_pids_max=64\n'
         cfg=base/'master.toml';cfg.write_text(config);cfg.chmod(0o600)
         logfile=base/'master.log'
-        started=pathlib.Path('/tmp')/f'saker-deploy-{os.getpid()}'
+        started=pathlib.Path('/tmp')/f'tensekai-deploy-{os.getpid()}'
         def get(host,path='/'):
             conn=http.client.HTTPConnection('127.0.0.1',PORT,timeout=8)
             try:
@@ -81,7 +81,7 @@ try:
                 wait_for(lambda:'TENSEKAI_HANDOFF_READY' in logfile.read_text())
                 old=get('a.test');other=get('b.test')
                 assert old['version']=='v1'
-                group=parent/'saker-site-23301'
+                group=parent/'tensekai-site-23301'
                 assert (group/'memory.max').read_text().strip()==str(1024*1024*1024)
                 assert (group/'generation-0'/'memory.max').read_text().strip()==str(512*1024*1024)
                 result=[];errors=[]
@@ -115,7 +115,7 @@ try:
                 wait_for(lambda:'TENSEKAI_DEPLOY_MARKER_INVALID' in logfile.read_text())
                 p.send_signal(signal.SIGTERM);p.wait(timeout=30)
                 assert p.returncode==0
-                assert not list(parent.glob('saker-site-*'))
+                assert not list(parent.glob('tensekai-site-*'))
                 p=subprocess.Popen([str(MASTER),'--config',str(cfg)],cwd='/',stdout=log,stderr=subprocess.STDOUT)
                 wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==2)
                 restored=get('a.test')
@@ -128,19 +128,19 @@ try:
                 except subprocess.TimeoutExpired:p.kill();p.wait()
                 started.unlink(missing_ok=True)
             assert p.returncode==0,logfile.read_text()
-            assert not list(parent.glob('saker-site-*')),list(parent.iterdir())
+            assert not list(parent.glob('tensekai-site-*')),list(parent.iterdir())
         # Corrupt committed state must not silently activate a new candidate.
         publish(new.name)
         state.write_text('../invalid.toml\n')
         rejected=subprocess.run([str(MASTER),'--config',str(cfg)],cwd='/',capture_output=True,timeout=10)
         assert rejected.returncode!=0,rejected.stdout
-        assert not list(parent.glob('saker-site-*'))
+        assert not list(parent.glob('tensekai-site-*'))
         print('TENSEKAI_DEPLOY_RECOVERY_OK protected last-ready state survives master restart and corrupt state fails closed',flush=True)
         if CLASSIC_CACHE:
             print('TENSEKAI_CLASSIC_PRELOAD_HOT_DEPLOY_OK two PHP ZTS generations no stale class and rollback',flush=True)
         print('TENSEKAI_HOT_DEPLOY_OK inotify atomic revision swap drain active request candidate rejection rollback unchanged other site and aggregate cgroup',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

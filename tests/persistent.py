@@ -6,9 +6,9 @@ OUT=ROOT/'benchmark-results/persistent';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
     app=pathlib.Path(td);(app/'public').mkdir()
     (app/'public/index.php').write_text('<?php throw new RuntimeException("classic path");')
-    marker=app/'.phrunner-generation';marker.write_text('one')
+    marker=app/'.tensekai-generation';marker.write_text('one')
     (app/'bootstrap.php').write_text("""<?php
-$generation=file_get_contents(__DIR__.'/.phrunner-generation');
+$generation=file_get_contents(__DIR__.'/.tensekai-generation');
 $boot=bin2hex(random_bytes(8));
 return static function(array $r) use ($boot,$generation):array {
     $_SERVER=$r['server'];
@@ -30,7 +30,7 @@ return static function(array $r) use ($boot,$generation):array {
     env=dict(os.environ)
     env.pop('TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP',None)
     with (OUT/'server.log').open('wb') as log:
-        p=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(config)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(config)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         def get(path,headers=None,body=None):
             c=http.client.HTTPConnection('127.0.0.1',18093,timeout=5)
             try:

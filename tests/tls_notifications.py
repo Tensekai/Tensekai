@@ -2,9 +2,9 @@
 """Offline root-only notification queue, dedup, failure and independent delivery."""
 import os,pathlib,subprocess,tempfile,json
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 assert os.geteuid()==0
-with tempfile.TemporaryDirectory(prefix='saker-notify-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-notify-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     spool=base/'outbox';spool.mkdir(mode=0o700)
     d=base/'site';d.mkdir(mode=0o755)

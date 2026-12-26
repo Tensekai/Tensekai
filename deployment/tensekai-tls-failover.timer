@@ -5,7 +5,7 @@ Description=Check SakerPHP local TLS failover every five minutes
 OnCalendar=*:0/5
 AccuracySec=1s
 Persistent=true
-Unit=sakerphp-tls-failover.service
+Unit=tensekai-tls-failover.service
 
 [Install]
 WantedBy=timers.target

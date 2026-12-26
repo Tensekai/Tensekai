@@ -38,7 +38,7 @@
 #include <link.h>
 
 #ifndef ZTS
-#error PHrunner requires PHP ZTS
+#error Tensekai requires PHP ZTS
 #endif
 
 #define MAX_BODY (16u * 1024u * 1024u)
@@ -215,8 +215,7 @@ static int pr_auto_shape(const zend_op_array *a,const char *path) {
        init->op2_type!=IS_CONST||init->extended_value!=2)return 0;
     zval *name=RT_CONSTANT(init,init->op2);
     if(Z_TYPE_P(name)!=IS_STRING||
-       (!zend_string_equals_literal_ci(Z_STR_P(name),"saker_on_request")&&
-        !zend_string_equals_literal_ci(Z_STR_P(name),"phrunner_on_request")))return 0;
+       !zend_string_equals_literal_ci(Z_STR_P(name),"tensekai_on_request"))return 0;
     if(decl->opcode!=ZEND_DECLARE_LAMBDA_FUNCTION||decl->op2.num!=0||
        (decl->result_type!=IS_TMP_VAR&&decl->result_type!=IS_VAR))return 0;
     const zend_op_array *fn=a->dynamic_func_defs[0];
@@ -258,11 +257,11 @@ static __thread struct { int persistent_native_http; } pr_warm_storage_1[PR_WARM
 static __thread int persistent_native_http;
 #endif
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_phrunner_callback, 0, 0, 1)
+ZEND_BEGIN_ARG_INFO_EX(arginfo_tensekai_callback, 0, 0, 1)
     ZEND_ARG_CALLABLE_INFO(0, callback, 0)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_phrunner_on_request, 0, 0, 1)
+ZEND_BEGIN_ARG_INFO_EX(arginfo_tensekai_on_request, 0, 0, 1)
     ZEND_ARG_CALLABLE_INFO(0, callback, 0)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, native_http, _IS_BOOL, 0, "false")
 ZEND_END_ARG_INFO()
@@ -282,13 +281,13 @@ PHP_FUNCTION(tensekai_native_registration) {
     RETURN_BOOL(pr_inline_mode==1&&pr_registration_open&&!ctx());
 }
 
-PHP_FUNCTION(phrunner_run_once) {
+PHP_FUNCTION(tensekai_run_once) {
     zval *callback;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_ZVAL(callback)
     ZEND_PARSE_PARAMETERS_END();
     if (!pr_registration_open) {
-        zend_throw_error(NULL,"phrunner_run_once is only valid during index.php bootstrap");
+        zend_throw_error(NULL,"tensekai_run_once is only valid during index.php bootstrap");
         RETURN_THROWS();
     }
     if (!zend_is_callable(callback,0,NULL)) {
@@ -296,7 +295,7 @@ PHP_FUNCTION(phrunner_run_once) {
         RETURN_THROWS();
     }
     if (call_user_function(EG(function_table),NULL,callback,return_value,0,NULL)!=SUCCESS) {
-        if (!EG(exception)) zend_throw_error(NULL,"PHrunner bootstrap callback failed");
+        if (!EG(exception)) zend_throw_error(NULL,"Tensekai bootstrap callback failed");
         RETURN_THROWS();
     }
     if (EG(exception)) RETURN_THROWS();
@@ -365,7 +364,7 @@ static int pr_auto_dispatch(zval *callback,bool native_http) {
     if(!Z_ISUNDEF(result))zval_ptr_dtor(&result);
     return ok&&!EG(exception);
 }
-PHP_FUNCTION(phrunner_on_request) {
+PHP_FUNCTION(tensekai_on_request) {
     zval *callback;
     bool native_http=false;
     ZEND_PARSE_PARAMETERS_START(1,2)
@@ -374,7 +373,7 @@ PHP_FUNCTION(phrunner_on_request) {
         Z_PARAM_BOOL(native_http)
     ZEND_PARSE_PARAMETERS_END();
     if (!pr_registration_open || (pr_inline_mode==2&&!pr_auto_bootstrap ? pr_auto_registered : !Z_ISUNDEF(persistent_handler))) {
-        zend_throw_error(NULL,"phrunner_on_request requires exactly one registration during index.php bootstrap");
+        zend_throw_error(NULL,"tensekai_on_request requires exactly one registration during index.php bootstrap");
         RETURN_THROWS();
     }
     if (!zend_is_callable(callback,0,NULL)) {
@@ -401,16 +400,16 @@ PHP_FUNCTION(phrunner_on_request) {
 
 extern int pr_cache_clear(void);
 extern int pr_cache_purge(const uint8_t *,size_t);
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_saker_cache_clear,0,0,_IS_BOOL,0)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_tensekai_cache_clear,0,0,_IS_BOOL,0)
 ZEND_END_ARG_INFO()
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_saker_cache_purge,0,1,_IS_BOOL,0)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_tensekai_cache_purge,0,1,_IS_BOOL,0)
     ZEND_ARG_TYPE_INFO(0,path,IS_STRING,0)
 ZEND_END_ARG_INFO()
-PHP_FUNCTION(saker_cache_clear) {
+PHP_FUNCTION(tensekai_cache_clear) {
     ZEND_PARSE_PARAMETERS_NONE();
     RETURN_BOOL(ctx() && pr_cache_clear());
 }
-PHP_FUNCTION(saker_cache_purge) {
+PHP_FUNCTION(tensekai_cache_purge) {
     char *path;size_t len;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_STRING(path,len)
@@ -535,7 +534,7 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(arginfo_isekai_cancel,0,0,1)
     ZEND_ARG_TYPE_INFO(0,ticket,IS_LONG,0)
 ZEND_END_ARG_INFO()
-PHP_FUNCTION(saker_experimental_io_watch){
+PHP_FUNCTION(tensekai_experimental_io_watch){
     zval *zstream;zend_long ms;
     ZEND_PARSE_PARAMETERS_START(2,2)
         Z_PARAM_RESOURCE(zstream)
@@ -549,7 +548,7 @@ PHP_FUNCTION(saker_experimental_io_watch){
     if(id<1)RETURN_FALSE;
     RETURN_LONG((zend_long)id);
 }
-PHP_FUNCTION(saker_experimental_io_next){
+PHP_FUNCTION(tensekai_experimental_io_next){
     zend_long ms;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_LONG(ms)
@@ -561,7 +560,7 @@ PHP_FUNCTION(saker_experimental_io_next){
     array_init(return_value);add_next_index_long(return_value,(zend_long)id);add_next_index_long(return_value,status);
     if(has_value)add_next_index_long(return_value,(zend_long)value);
 }
-PHP_FUNCTION(saker_experimental_io_cancel){
+PHP_FUNCTION(tensekai_experimental_io_cancel){
     zend_long id;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_LONG(id)
@@ -643,7 +642,7 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_isekai_db_submit,0,0,2)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0,count,IS_LONG,0,"1")
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0,canary,_IS_BOOL,0,"false")
 ZEND_END_ARG_INFO()
-PHP_FUNCTION(saker_experimental_context_run){
+PHP_FUNCTION(tensekai_experimental_context_run){
     zval *base,*callback;
     ZEND_PARSE_PARAMETERS_START(2,2)
         Z_PARAM_ARRAY(base)
@@ -677,13 +676,13 @@ PHP_FUNCTION(saker_experimental_context_run){
     if(EG(exception))RETURN_THROWS();
     if(rc!=SUCCESS){zend_throw_error(NULL,"Isekai callback failed");RETURN_THROWS();}
 }
-PHP_FUNCTION(saker_experimental_context_read){
+PHP_FUNCTION(tensekai_experimental_context_read){
     ZEND_PARSE_PARAMETERS_NONE();
     pr_isekai_value_frame *f=pr_isekai_current();
     if(!f){zend_throw_error(NULL,"no owning Isekai context");RETURN_THROWS();}
     RETURN_COPY(&f->state);
 }
-PHP_FUNCTION(saker_experimental_context_write){
+PHP_FUNCTION(tensekai_experimental_context_write){
     zval *state;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_ARRAY(state)
@@ -697,7 +696,7 @@ PHP_FUNCTION(saker_experimental_context_write){
  * access from Rust. Keep the resource alive until collect or frame exit.
  * Only raw, nonblocking stream readiness is supported, not TLS/application
  * messages or transparent blocking PHP calls. */
-PHP_FUNCTION(saker_experimental_context_watch){
+PHP_FUNCTION(tensekai_experimental_context_watch){
     zval *zstream;zend_long ms;
     ZEND_PARSE_PARAMETERS_START(2,2)
         Z_PARAM_RESOURCE(zstream)
@@ -714,7 +713,7 @@ PHP_FUNCTION(saker_experimental_context_watch){
     ZVAL_COPY(&f->io_stream,zstream);
     RETURN_LONG((zend_long)ticket);
 }
-PHP_FUNCTION(saker_experimental_context_take){
+PHP_FUNCTION(tensekai_experimental_context_take){
     zend_long ticket;
     ZEND_PARSE_PARAMETERS_START(1,1)
         Z_PARAM_LONG(ticket)
@@ -727,7 +726,7 @@ PHP_FUNCTION(saker_experimental_context_take){
     zval_ptr_dtor(&stream);
     RETURN_LONG(status);
 }
-PHP_FUNCTION(saker_experimental_db_submit){
+PHP_FUNCTION(tensekai_experimental_db_submit){
     zend_long engine,key,count=1;bool canary=false;
     ZEND_PARSE_PARAMETERS_START(2,4)
         Z_PARAM_LONG(engine)
@@ -745,17 +744,17 @@ PHP_FUNCTION(saker_experimental_db_submit){
 }
 
 static const zend_function_entry pr_classic_functions[] = {
-    PHP_FE(saker_experimental_context_run,arginfo_isekai_context_run)
-    PHP_FE(saker_experimental_context_read,arginfo_isekai_context_read)
-    PHP_FE(saker_experimental_context_write,arginfo_isekai_context_write)
-    PHP_FE(saker_experimental_context_watch,arginfo_isekai_watch)
-    PHP_FE(saker_experimental_context_take,arginfo_isekai_cancel)
-    PHP_FE(saker_experimental_db_submit,arginfo_isekai_db_submit)
-    PHP_FE(saker_experimental_io_watch,arginfo_isekai_watch)
-    PHP_FE(saker_experimental_io_next,arginfo_isekai_next)
-    PHP_FE(saker_experimental_io_cancel,arginfo_isekai_cancel)
-    PHP_FE(saker_cache_clear,arginfo_saker_cache_clear)
-    PHP_FE(saker_cache_purge,arginfo_saker_cache_purge)
+    PHP_FE(tensekai_experimental_context_run,arginfo_isekai_context_run)
+    PHP_FE(tensekai_experimental_context_read,arginfo_isekai_context_read)
+    PHP_FE(tensekai_experimental_context_write,arginfo_isekai_context_write)
+    PHP_FE(tensekai_experimental_context_watch,arginfo_isekai_watch)
+    PHP_FE(tensekai_experimental_context_take,arginfo_isekai_cancel)
+    PHP_FE(tensekai_experimental_db_submit,arginfo_isekai_db_submit)
+    PHP_FE(tensekai_experimental_io_watch,arginfo_isekai_watch)
+    PHP_FE(tensekai_experimental_io_next,arginfo_isekai_next)
+    PHP_FE(tensekai_experimental_io_cancel,arginfo_isekai_cancel)
+    PHP_FE(tensekai_cache_clear,arginfo_tensekai_cache_clear)
+    PHP_FE(tensekai_cache_purge,arginfo_tensekai_cache_purge)
     PHP_FE(server_create_download,arginfo_server_create_download)
     PHP_FE(server_create_download_from_data,arginfo_server_create_download_from_data)
     PHP_FE(server_revoke_download,arginfo_server_revoke_download)
@@ -819,27 +818,27 @@ PHP_FUNCTION(tensekai_buffered_dispatch){
 }
 
 static const zend_function_entry pr_inline_functions[] = {
-    PHP_FE(saker_experimental_context_run,arginfo_isekai_context_run)
-    PHP_FE(saker_experimental_context_read,arginfo_isekai_context_read)
-    PHP_FE(saker_experimental_context_write,arginfo_isekai_context_write)
-    PHP_FE(saker_experimental_context_watch,arginfo_isekai_watch)
-    PHP_FE(saker_experimental_context_take,arginfo_isekai_cancel)
-    PHP_FE(saker_experimental_db_submit,arginfo_isekai_db_submit)
-    PHP_FE(saker_experimental_io_watch,arginfo_isekai_watch)
-    PHP_FE(saker_experimental_io_next,arginfo_isekai_next)
-    PHP_FE(saker_experimental_io_cancel,arginfo_isekai_cancel)
-    PHP_FE(saker_cache_clear,arginfo_saker_cache_clear)
-    PHP_FE(saker_cache_purge,arginfo_saker_cache_purge)
+    PHP_FE(tensekai_experimental_context_run,arginfo_isekai_context_run)
+    PHP_FE(tensekai_experimental_context_read,arginfo_isekai_context_read)
+    PHP_FE(tensekai_experimental_context_write,arginfo_isekai_context_write)
+    PHP_FE(tensekai_experimental_context_watch,arginfo_isekai_watch)
+    PHP_FE(tensekai_experimental_context_take,arginfo_isekai_cancel)
+    PHP_FE(tensekai_experimental_db_submit,arginfo_isekai_db_submit)
+    PHP_FE(tensekai_experimental_io_watch,arginfo_isekai_watch)
+    PHP_FE(tensekai_experimental_io_next,arginfo_isekai_next)
+    PHP_FE(tensekai_experimental_io_cancel,arginfo_isekai_cancel)
+    PHP_FE(tensekai_cache_clear,arginfo_tensekai_cache_clear)
+    PHP_FE(tensekai_cache_purge,arginfo_tensekai_cache_purge)
     PHP_FE(server_create_download,arginfo_server_create_download)
     PHP_FE(server_create_download_from_data,arginfo_server_create_download_from_data)
     PHP_FE(server_revoke_download,arginfo_server_revoke_download)
     PHP_FE(tensekai_classic_discovery,arginfo_tensekai_classic_discovery)
-    PHP_FE(tensekai_buffered_dispatch,arginfo_phrunner_callback)
+    PHP_FE(tensekai_buffered_dispatch,arginfo_tensekai_callback)
     PHP_FE(tensekai_native_registration,arginfo_tensekai_classic_discovery)
-    PHP_FE(phrunner_run_once,arginfo_phrunner_callback)
-    PHP_FE(phrunner_on_request,arginfo_phrunner_on_request)
-    PHP_FALIAS(saker_run_once,phrunner_run_once,arginfo_phrunner_callback)
-    PHP_FALIAS(saker_on_request,phrunner_on_request,arginfo_phrunner_on_request)
+    PHP_FE(tensekai_run_once,arginfo_tensekai_callback)
+    PHP_FE(tensekai_on_request,arginfo_tensekai_on_request)
+
+
     PHP_FE_END
 };
 
@@ -859,8 +858,8 @@ int pr_init(const char *ini, const char *binary, int inline_persistent, const ch
     signal(SIGPIPE,SIG_IGN);
     php_tsrm_startup();
     zend_signal_startup();
-    php_embed_module.name="phrunner";
-    php_embed_module.pretty_name="PHrunner embedded PHP";
+    php_embed_module.name="tensekai";
+    php_embed_module.pretty_name="Tensekai embedded PHP";
     php_embed_module.ub_write=pr_write;
     php_embed_module.flush=pr_flush;
     php_embed_module.read_post=pr_read_post;
@@ -1120,7 +1119,7 @@ auto_classic_done:;
     if (!started) {
         /* A failed startup may leave a partially initialized Zend context.
            Do not reuse it. Supervisor must restart the process. */
-        fprintf(stderr,"PHrunner: PHP request startup failed\n");
+        fprintf(stderr,"Tensekai: PHP request startup failed\n");
         abort();
     }
     pr_isekai_before_teardown();
@@ -1129,7 +1128,7 @@ auto_classic_done:;
     zend_first_try {
         php_request_shutdown(NULL);
     } zend_catch {
-        fprintf(stderr,"PHrunner: PHP request shutdown failed\n");
+        fprintf(stderr,"Tensekai: PHP request shutdown failed\n");
         abort();
     } zend_end_try();
     if(pr_scoped_mysqli_pool && pr_mysqlnd_active_leases()!=0){
@@ -1180,9 +1179,9 @@ void pr_free(pr_response *res) {
  * Classic/persistent functions are unchanged. Explicit Fiber::suspend(ms)
  * is the only scheduling contract in this stage, not transparent async PHP.
  */
-extern int saker_tsrm_probe_create(int);
-extern int saker_tsrm_probe_select(int);
-extern int saker_tsrm_probe_destroy(int);
+extern int tensekai_tsrm_probe_create(int);
+extern int tensekai_tsrm_probe_select(int);
+extern int tensekai_tsrm_probe_destroy(int);
 #include "isekai_zend_epoch.h"
 enum { PR_FIXED32_CAP=32 };
 typedef struct {
@@ -1233,7 +1232,7 @@ int pr_fixed32_root_init(void){
 }
 static void pr_fixed32_select(int id){
     F32_CHECK(id>=0&&id<PR_FIXED32_CAP&&pr_fixed32_slots[id].live,"live slot");
-    F32_CHECK(saker_tsrm_probe_select(id),"select slot");
+    F32_CHECK(tensekai_tsrm_probe_select(id),"select slot");
     pr_context *context=&pr_fixed32_slots[id].context;
     F32_CHECK(SG(server_context)==context&&tsrm_get_ls_cache()!=pr_fixed32_root_cache&&zend_mm_get_heap()!=pr_fixed32_root_heap,"slot ownership");
     pr_diagnostic_mode=context->request->diagnostic_mode;
@@ -1241,7 +1240,7 @@ static void pr_fixed32_select(int id){
 }
 static void pr_fixed32_restore_root(void){
     pr_diagnostic_response=NULL;pr_diagnostic_mode=0;
-    F32_CHECK(saker_tsrm_probe_select(-1),"select root");
+    F32_CHECK(tensekai_tsrm_probe_select(-1),"select root");
     pr_fixed32_root_check();
 }
 /* Return 0 for completed/failed script, or a bounded positive suspension.
@@ -1251,7 +1250,7 @@ static int pr_fixed32_eval(pr_response *res,const char *expr,int cancel){
     zval result;ZVAL_UNDEF(&result);
     F32_CHECK(!zend_fiber_switch_blocked(),"live Fiber guard");
     zend_first_try {
-        ok=zend_eval_string((char *)expr,&result,"Saker Fixed32 owner")==SUCCESS&&!EG(exception);
+        ok=zend_eval_string((char *)expr,&result,"Tensekai Fixed32 owner")==SUCCESS&&!EG(exception);
     } zend_catch {
         F32_CHECK(0,"Zend bailout in experimental slot");
     } zend_end_try();
@@ -1271,8 +1270,8 @@ int pr_fixed32_begin(int id,const pr_request *req,pr_response *res){
     pr_fixed32_root_check();
     F32_CHECK(id>=0&&id<PR_FIXED32_CAP&&!pr_fixed32_slots[id].live,"admission");
     pr_fixed32_slot *slot=&pr_fixed32_slots[id];
-    if(!slot->created){F32_CHECK(saker_tsrm_probe_create(id),"create slot");slot->created=1;}
-    F32_CHECK(saker_tsrm_probe_select(id),"select new slot");
+    if(!slot->created){F32_CHECK(tensekai_tsrm_probe_create(id),"create slot");slot->created=1;}
+    F32_CHECK(tensekai_tsrm_probe_select(id),"select new slot");
     memset(res,0,sizeof(*res));res->status=200;
     slot->context=(pr_context){req,res,0,0,0};slot->live=1;
     sapi_initialize_empty_request();
@@ -1295,9 +1294,9 @@ int pr_fixed32_begin(int id,const pr_request *req,pr_response *res){
      * compatibility and transparent I/O hooks require later gates. */
     int wait=pr_fixed32_eval(res,
         "(static function(){"
-        "if(isset($GLOBALS['__saker_fixed32_fiber']))throw new LogicException('dirty slot');"
+        "if(isset($GLOBALS['__tensekai_fixed32_fiber']))throw new LogicException('dirty slot');"
         "$f=new Fiber(static function(){require $_SERVER['SCRIPT_FILENAME'];});"
-        "$GLOBALS['__saker_fixed32_fiber']=$f;$v=$f->start();"
+        "$GLOBALS['__tensekai_fixed32_fiber']=$f;$v=$f->start();"
         "return $f->isTerminated()?0:(is_int($v)&&$v>0?$v:-1);})()",0);
     pr_fixed32_restore_root();return wait;
 }
@@ -1305,8 +1304,8 @@ int pr_fixed32_resume(int id,int cancel){
     pr_fixed32_root_check();pr_fixed32_select(id);
     pr_response *res=pr_fixed32_slots[id].context.response;
     int wait=pr_fixed32_eval(res,cancel?
-        "(static function(){$f=$GLOBALS['__saker_fixed32_fiber'];$v=$f->throw(new RuntimeException('Isekai request cancelled'));return $f->isTerminated()?0:-1;})()":
-        "(static function(){$f=$GLOBALS['__saker_fixed32_fiber'];$v=$f->resume(true);return $f->isTerminated()?0:(is_int($v)&&$v>0?$v:-1);})()",cancel);
+        "(static function(){$f=$GLOBALS['__tensekai_fixed32_fiber'];$v=$f->throw(new RuntimeException('Isekai request cancelled'));return $f->isTerminated()?0:-1;})()":
+        "(static function(){$f=$GLOBALS['__tensekai_fixed32_fiber'];$v=$f->resume(true);return $f->isTerminated()?0:(is_int($v)&&$v>0?$v:-1);})()",cancel);
     pr_fixed32_restore_root();return wait;
 }
 int pr_fixed32_end(int id){
@@ -1330,7 +1329,7 @@ void pr_fixed32_root_shutdown(void){
     for(int i=0;i<PR_FIXED32_CAP;i++){
         F32_CHECK(!pr_fixed32_slots[i].live,"undrained slot");
         if(pr_fixed32_slots[i].created){
-            F32_CHECK(saker_tsrm_probe_destroy(i),"destroy slot");
+            F32_CHECK(tensekai_tsrm_probe_destroy(i),"destroy slot");
             if(pr_fixed32_slots[i].epoch)pr_zend_epoch_destroy(pr_fixed32_slots[i].epoch);
         }
     }
@@ -1781,11 +1780,11 @@ static int pr_global_matches(void){
 #define PR_BOOT_PROPERTY_MAX 65536
 typedef struct {zend_object *obj;uint32_t slots;zval *values;bool *direct;bool lazy;bool dynamic_aliased;bool dirty;HashTable *dynamic;const void *reflection_scope,*reflection_property;HashTable *weakmap_entries;zend_string *enum_case_name;zval enum_case_value;} pr_boot_object;
 #ifdef TENSEKAI_FIXED32
-extern bool saker_reflection_property_metadata(zend_object *,const void **,const void **);
+extern bool tensekai_reflection_property_metadata(zend_object *,const void **,const void **);
 #endif
 static bool pr_reflection_metadata(zend_object *obj,const void **scope,const void **property){
 #ifdef TENSEKAI_FIXED32
-    if(pr_warm_owner)return saker_reflection_property_metadata(obj,scope,property);
+    if(pr_warm_owner)return tensekai_reflection_property_metadata(obj,scope,property);
 #endif
     return false;
 }
@@ -3197,7 +3196,7 @@ void pr_persistent_shutdown(void) {
         php_request_shutdown(NULL);
         pr_shutdown_trace("php-request-shutdown-done");
     } zend_catch {
-        fprintf(stderr,"PHrunner: persistent shutdown failed\n");
+        fprintf(stderr,"Tensekai: persistent shutdown failed\n");
         abort();
     } zend_end_try();
     persistent_started=0;
@@ -3313,7 +3312,7 @@ static int persistent_boot(const char *path,uint64_t generation) {
                 persistent_native_http?
                 "static function($handler) { try { $handler(); return true; } catch (\\Throwable $error) { return false; } }":
                 "static function($handler, array $request) { try { return $handler($request); } catch (\\Throwable $error) { return null; } }",
-                &persistent_dispatch,"PHrunner persistent dispatch")==SUCCESS
+                &persistent_dispatch,"Tensekai persistent dispatch")==SUCCESS
                 && !EG(exception) && zend_is_callable(&persistent_dispatch,0,NULL);
             // Resolve only our fixed trusted static closure, never cache
             // arbitrary userland magic-method or temporary trampolines.
@@ -3325,7 +3324,7 @@ static int persistent_boot(const char *path,uint64_t generation) {
             }
         }
 bootstrap_done:;
-    } zend_catch { fprintf(stderr,"PHrunner: persistent bootstrap bailout\n"); abort(); } zend_end_try();
+    } zend_catch { fprintf(stderr,"Tensekai: persistent bootstrap bailout\n"); abort(); } zend_end_try();
     if (!success) {
         if(EG(exception)) zend_clear_exception();
         pr_persistent_shutdown();
@@ -3341,7 +3340,7 @@ bootstrap_done:;
     // Stop the bootstrap timer before waiting idle for the next HTTP job.
     persistent_timeout=INI_INT("max_execution_time");
     if(persistent_native_http){
-        persistent_boundary_function=zend_hash_str_find_ptr(EG(function_table),"phrunner_on_request",sizeof("phrunner_on_request")-1);
+        persistent_boundary_function=zend_hash_str_find_ptr(EG(function_table),"tensekai_on_request",sizeof("tensekai_on_request")-1);
         if(!persistent_boundary_function||persistent_boundary_function->type!=ZEND_INTERNAL_FUNCTION){
             pr_persistent_shutdown();return 0;
         }
@@ -3524,7 +3523,7 @@ static int pr_native_http_execute(const pr_request *req,pr_response *res) {
         good=pr_native_http_cleanup(res,resource_floor,&recycle,&stage,false);
 finished:
         pr_native_http_finalize(&good);
-    } zend_catch {fprintf(stderr,"PHrunner: native HTTP bailout; refusing reuse\n");abort();} zend_end_try();
+    } zend_catch {fprintf(stderr,"Tensekai: native HTTP bailout; refusing reuse\n");abort();} zend_end_try();
     return pr_native_http_result(res,good,recycle,(const char *)stage);
 }
 
@@ -3618,7 +3617,7 @@ int pr_persistent_execute(const pr_request *req,pr_response *res,const char *boo
         // A callback that changed its deadline must not alter subsequent jobs.
         if (INI_INT("max_execution_time")!=persistent_timeout) good=0;
         if (!SG(headers_sent)) sapi_header_op(SAPI_HEADER_DELETE_ALL,NULL);
-    } zend_catch { fprintf(stderr,"PHrunner: persistent callback bailout; refusing reuse\n"); abort(); } zend_end_try();
+    } zend_catch { fprintf(stderr,"Tensekai: persistent callback bailout; refusing reuse\n"); abort(); } zend_end_try();
     SG(server_context)=NULL;
     pr_diagnostic_response=NULL;pr_diagnostic_mode=0;
     if(req->profile)res->execute_ns=pr_elapsed(execute_begin,pr_now_ns());
@@ -3690,11 +3689,11 @@ static void pr_fixed32_warm_select(int id){
             s->epoch=pr_zend_epoch_arm(id);
             F32_CHECK(s->epoch,"epoch private heap arm");
         }
-        F32_CHECK(saker_tsrm_probe_create(id),"warm slot create");
+        F32_CHECK(tensekai_tsrm_probe_create(id),"warm slot create");
         if(s->epoch)pr_zend_epoch_disarm();
         s->created=1;
     }
-    F32_CHECK(saker_tsrm_probe_select(id),"warm slot select");
+    F32_CHECK(tensekai_tsrm_probe_select(id),"warm slot select");
     pr_warm_owner=(unsigned)id+1;
     F32_CHECK(tsrm_get_ls_cache()!=pr_fixed32_root_cache,"warm distinct TSRM");
     F32_CHECK(!pr_registration_open&&!pr_auto_registered,"warm registration boundary");
@@ -3829,7 +3828,7 @@ static void pr_fixed32_epoch_drop_retired(int id){
     if(!s->epoch||!s->epoch_retired)return;
     pr_fixed32_root_check();
     F32_CHECK(!s->live&&s->created,"epoch retired slot");
-    F32_CHECK(saker_tsrm_probe_destroy(id),"epoch retired TSRM destroy");
+    F32_CHECK(tensekai_tsrm_probe_destroy(id),"epoch retired TSRM destroy");
     pr_zend_epoch_destroy(s->epoch);
     memset(s,0,sizeof(*s));
 }

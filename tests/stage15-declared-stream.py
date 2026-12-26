@@ -47,7 +47,7 @@ STREAM = r"""
         if($kind==='undeclared'){error_log('STREAM_UNDECLARED_CALLBACK_EXECUTED');echo 'forbidden';return;}
         if($kind==='sse')echo "data: first\n\n";else echo "first\n";
         flush();
-        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
+        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
         try{$pdo->query($kind==='disconnect'?'SELECT pg_sleep(4) /* tensekai_stream_disconnect */':'SELECT pg_sleep(1.2)')->fetchColumn();}
         finally {unset($pdo);}
         if($kind==='sse')echo "data: last\n\n";else echo "last\n";
@@ -68,13 +68,13 @@ def start_streaming(root,p,ini,log,name,mixed):
     return sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
 env.update(TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',
            TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
-           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
+           TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
 paths=[('stream','stream'),('sse','sse'),('stream_big','big'),('disconnect','disconnect'),('undeclared','undeclared')]
 for mixed in (False,True):
   with tempfile.TemporaryDirectory(prefix='stage15-stream-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\nkage=false\nstreaming_routes=["/__stream","/__sse","/__stream_big","/__disconnect"]\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     (app/'public/index.php').write_text(FRONT)
     if framework=='laravel':
         routes=app/'bootstrap/app.php';src=routes.read_text()
@@ -153,7 +153,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             assert r.status==200 and r.read(6)==b'first\n'
             deadline=time.monotonic()+3;active=False
             while time.monotonic()<deadline:
-                rows=sp.check_output(['docker','exec','-e','PGPASSWORD=phrunner-ci-test-only','saker-fixture-db','psql','-w','-h','127.0.0.1','-p','15432','-U','phrunner_ci','-d','phrunner_ci','-Atc',"SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND query LIKE '%tensekai_stream_disconnect%'"],text=True,timeout=3)
+                rows=sp.check_output(['docker','exec','-e','PGPASSWORD=tensekai-runtime-ci-test-only','tensekai-fixture-db','psql','-w','-h','127.0.0.1','-p','15432','-U','tensekai_ci','-d','tensekai_ci','-Atc',"SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND query LIKE '%tensekai_stream_disconnect%'"],text=True,timeout=3)
                 if int(rows.strip())>0:active=True;break
                 time.sleep(.03)
             assert active,'stream must be waiting in native SQL before disconnect'

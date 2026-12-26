@@ -59,7 +59,7 @@ impl Monitor{
         }
         if now<self.next_at{return Ok(None)}
         let(tx,rx)=mpsc::sync_channel(1);let address=p.tcp;let timeout=Duration::from_millis(p.timeout_ms);
-        thread::Builder::new().name("saker-process-health".into()).spawn(move||{
+        thread::Builder::new().name("tensekai-process-health".into()).spawn(move||{
             let ok=TcpStream::connect_timeout(&address,timeout).is_ok();let _=tx.send(ok);
         })?;
         self.in_flight=Some(rx);

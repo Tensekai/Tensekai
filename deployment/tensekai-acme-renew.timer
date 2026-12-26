@@ -5,7 +5,7 @@ Description=Check SakerPHP certificates hourly
 OnCalendar=hourly
 RandomizedDelaySec=5m
 Persistent=true
-Unit=sakerphp-acme-renew.service
+Unit=tensekai-acme-renew.service
 
 [Install]
 WantedBy=timers.target

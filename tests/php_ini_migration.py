@@ -2,11 +2,11 @@
 """Real embedded PHP 8.4/8.5 inventories and candidate startup."""
 import http.client,json,pathlib,subprocess,tempfile,time,signal,tomllib,os
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-PHP84=ROOT/'target/php84/release/phrunner'
-PHP85=ROOT/'target/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+PHP84=ROOT/'target/php84/release/tensekai-runtime'
+PHP85=ROOT/'target/release/tensekai-runtime'
 PORT=18167
-with tempfile.TemporaryDirectory(prefix='saker-ini-migration-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-ini-migration-') as td:
     base=pathlib.Path(td)
     app=base/'app'; public=app/'public';public.mkdir(parents=True)
     (public/'index.php').write_text('<?php echo json_encode(["php"=>PHP_VERSION,"keys"=>array_keys(ini_get_all()),"memory"=>ini_get("memory_limit"),"precision"=>ini_get("precision")]);')

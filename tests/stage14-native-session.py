@@ -31,7 +31,7 @@ def wait(p,path,value,proc,seconds=60):
 def start(root,p,ini,log,name,threads):
     cfg=out/(name+'.toml')
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads={threads}\nmax_inflight={threads*32}\n[application]\nroot={json.dumps(str(root))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
-    return sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
+    return sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT)
 if framework=='symfony':
     FRONT="<?php\ndeclare(strict_types=1);\nrequire_once dirname(__DIR__).'/vendor/autoload.php';\n$factory=static function(){require_once dirname(__DIR__).'/Kernel.php';return new FixtureKernel(bin2hex(random_bytes(8)));};\n$warmup=static function($kernel){\n    $container=$kernel->getContainer();\n    $container->get('fixture.unreset');$container->get('fixture.state');\n    for($i=0;$i<64;$i++){\n        [$status,$headers,$body]=\\Tensekai\\Adapters\\Symfony\\SnapshotDispatcher::dispatch($kernel,'GET','/probe?bench=1','',[]);\n        if($status!==200||$body!=='{\"identity\":null,\"header\":null,\"cookie\":null,\"boot\":null,\"autoload\":null}')throw new RuntimeException('neutral prewarm mismatch');\n    }\n    foreach(['GET','POST'] as $method){\n        [$status,$headers,$body]=\\Tensekai\\Adapters\\Symfony\\SnapshotDispatcher::dispatch($kernel,$method,'/probe',$method==='POST'?'{}':'',$method==='POST'?[['content-type','application/json']]:[]);\n        $row=json_decode($body,true,512,JSON_THROW_ON_ERROR);\n        if($status!==200||$row['identity']!==null||$row['header']!==null||$row['cookie']!==null)throw new RuntimeException('neutral input prewarm mismatch');\n    }\n    [$status,$headers,$body]=\\Tensekai\\Adapters\\Symfony\\SnapshotDispatcher::dispatch($kernel,'GET','/__sandbox/prewarm','',[]);\n    $row=json_decode($body,true,512,JSON_THROW_ON_ERROR);\n    if($status!==200||$row['previous']!==null||$row['identity']!==null||!$row['kernel_binding'])throw new RuntimeException('neutral sandbox prewarm mismatch');\n    \\Tensekai\\Adapters\\Symfony\\SnapshotDispatcher::dispatch($kernel,'GET','/__jit','',[]);\n    $kernel->boot();\n    if($container->get('fixture.state')->identity!==null||$container->get('fixture.unreset')->identity!==null||$container->get('request_stack')->getCurrentRequest()!==null)\n        throw new RuntimeException('non-neutral baseline');\n    error_log(\"TENSEKAI_FIXTURE_NEUTRAL_WARMUP_OK\");\n};\nif (\\Tensekai\\Adapters\\Symfony\\Symfony::serve($factory, null, $warmup)) return;\n$kernel=$factory();$request=\\Symfony\\Component\\HttpFoundation\\Request::createFromGlobals();\n$response=$kernel->handle($request);$response->send();$kernel->terminate($request,$response);\n"
     env.update(APP_ENV='prod',APP_DEBUG='0')
@@ -44,7 +44,7 @@ SESSION_CODE=r"""
     $counter=($_SESSION['counter']??0)+($readOnly?0:1);
     if(!$readOnly)$_SESSION['counter']=$counter;
     if(($_GET['slow']??'')==='1'){
-        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
+        $pdo=new \PDO('pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION,\PDO::ATTR_EMULATE_PREPARES=>false,\PDO::ATTR_TIMEOUT=>5]);
         $disconnect=($_GET['cancel']??'')==='1';
         try { $pdo->query($disconnect?'SELECT pg_sleep(4) /* tensekai_session_disconnect */':'SELECT pg_sleep(0.04)')->fetchColumn(); }
         catch(\PDOException $e) { if(!$disconnect) throw $e; }
@@ -70,7 +70,7 @@ def cookie_of(headers):
 with tempfile.TemporaryDirectory(prefix='stage14-sessions-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\nkage=false\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     (app/'public/index.php').write_text(FRONT)
     if framework=='laravel':
         routes=app/'bootstrap/app.php';src=routes.read_text()
@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='stage14-sessions-',dir=os.environ['RUNN
     ini=work/'php.ini';ini.write_text(INI+f'\nsession.save_handler=files\nsession.save_path="{store}"\nsession.use_strict_mode=1\nsession.use_only_cookies=1\nsession.use_cookies=1\nsession.use_trans_sid=0\nsession.name=TENSHOSTSID\nsession.cookie_httponly=1\nsession.cookie_samesite=Lax\nsession.gc_probability=0\n')
     env.update(TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',
                TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',
-               TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=phrunner_ci sslmode=disable connect_timeout=5 user=phrunner_ci password=phrunner-ci-test-only')
+               TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
     if framework=='laravel':
         # Materialize only package/service deployment metadata before Observer
         # starts. No request replay, route compilation or generation suppression.
@@ -145,7 +145,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 deadline=time.monotonic()+3
                 active=False
                 while time.monotonic()<deadline:
-                    rows=sp.check_output(['docker','exec','-e','PGPASSWORD=phrunner-ci-test-only','saker-fixture-db','psql','-w','-h','127.0.0.1','-p','15432','-U','phrunner_ci','-d','phrunner_ci','-Atc',"SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND query LIKE '%tensekai_session_disconnect%'"],text=True,timeout=3)
+                    rows=sp.check_output(['docker','exec','-e','PGPASSWORD=tensekai-runtime-ci-test-only','tensekai-fixture-db','psql','-w','-h','127.0.0.1','-p','15432','-U','tensekai_ci','-d','tensekai_ci','-Atc',"SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND query LIKE '%tensekai_session_disconnect%'"],text=True,timeout=3)
                     if int(rows.strip())>0:active=True;break
                     time.sleep(.03)
                 assert active,'disconnect canary must have entered its suspended native query'

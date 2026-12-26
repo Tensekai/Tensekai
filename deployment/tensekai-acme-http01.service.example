@@ -3,9 +3,9 @@ Description=SakerPHP isolated ACME HTTP-01 responder
 After=network.target
 
 [Service]
-User=saker-acme
-Group=saker-acme
-ExecStart=/opt/sakerphp/bin/sakerphp tls challenge-serve /etc/sakerphp/acme-http01.toml
+User=tensekai-acme
+Group=tensekai-acme
+ExecStart=/opt/tensekai/bin/tensekai tls challenge-serve /etc/tensekai/acme-http01.toml
 NoNewPrivileges=true
 # Needed only for privileged port 80; never grant root UID.
 AmbientCapabilities=CAP_NET_BIND_SERVICE

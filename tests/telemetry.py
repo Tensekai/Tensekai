@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Request IDs, redaction, effective client, body bytes and status logging."""
 import fcntl,http.client,json,os,pathlib,signal,socket,subprocess,tempfile,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner';PORT=18201
-with tempfile.TemporaryDirectory(prefix='saker-log-') as td:
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime';PORT=18201
+with tempfile.TemporaryDirectory(prefix='tensekai-log-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True);logs=base/'logs';logs.mkdir(mode=0o700)
     (pub/'index.html').write_text('public')
     cfg=base/'site.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n[access]\ntrusted_proxies=["127.0.0.1"]\nforwarded="x_forwarded_for"\ndeny=["192.0.2.99"]\n[logging]\ndirectory={json.dumps(str(logs))}\nqueue_capacity=64\nmax_file_mib=1\nkeep_files=2\nslow_ms=1\nmetrics=true\n')
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='saker-log-') as td:
                     chunk=sock.recv(8192)
                     if not chunk:break
                     data+=chunk
-            assert b'200 OK' in data and b'saker_requests_started_total ' in data and b'saker_request_duration_seconds_bucket' in data and b'192.0.2.7' not in data
+            assert b'200 OK' in data and b'tensekai_requests_started_total ' in data and b'tensekai_request_duration_seconds_bucket' in data and b'192.0.2.7' not in data
             assert get('/metrics',headers)[0]==404
             s,denied_id,d=get('/',{**headers,'X-Forwarded-For':'192.0.2.99'});assert s==403
         finally:

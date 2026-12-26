@@ -2,7 +2,7 @@
 """Classic hot deployment; host validation; resident deadlines and multiworker isolation."""
 import concurrent.futures,http.client,json,os,pathlib,signal,subprocess,tempfile,time,shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
     index=app/'public/index.php'
@@ -48,12 +48,12 @@ with tempfile.TemporaryDirectory() as td:
         tmp=app/'public/index.new';tmp.write_text('<?php echo "after";');tmp.replace(index)
         assert get()==(200,b'after')
     run(classic)
-    shutil.copy(ROOT/'compat/phrunner.php',app/'compat.php')
-    (app/'.phrunner-generation').write_text('initial')
+    shutil.copy(ROOT/'compat/tensekai.php',app/'compat.php')
+    (app/'.tensekai-generation').write_text('initial')
     index.write_text(r'''<?php
 require dirname(__DIR__).'/compat.php';
-$boot=phrunner_run_once(static fn()=>bin2hex(random_bytes(8)));
-phrunner_on_request(static function(array $r) use($boot):array{
+$boot=tensekai_run_once(static fn()=>bin2hex(random_bytes(8)));
+tensekai_on_request(static function(array $r) use($boot):array{
     if (parse_url($r['uri'], PHP_URL_PATH)==='/busy') {
         $end=hrtime(true)+35_000_000;
         while(hrtime(true)<$end){}

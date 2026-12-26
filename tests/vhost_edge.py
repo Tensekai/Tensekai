@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Actual isolated PHrunner site instances behind one native host router."""
+"""Actual isolated Tensekai site instances behind one native host router."""
 import pathlib,tempfile,subprocess,time,http.client,json,os,signal,concurrent.futures
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner'
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);procs=[]
     def spawn(args,name):

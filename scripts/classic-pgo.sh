@@ -35,8 +35,8 @@ export CFLAGS="-O2 -fno-lto"
 # the exact same dependency graph for both instrumented and optimized builds.
 if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
 cp Cargo.lock "$results/Cargo.lock"
-TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin phrunner
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/php-training.log"
+TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin tensekai-runtime
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/php-training.log"
 find "$profile" -name '*.gcda' -type f -size +0c | sort > "$results/gcc-files.txt"
 grep -E 'Zend.*zend_execute.*gcda' "$results/gcc-files.txt"
 grep -E 'Zend.*zend_alloc.*gcda' "$results/gcc-files.txt"
@@ -63,16 +63,16 @@ cd "$workspace"
 # Keep the PHP archive identical for Rust generate/use. A clean target avoids
 # reusing the earlier binary with GCC instrumentation or its build-script flags.
 export CARGO_TARGET_DIR="$root/rust-target"
-RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bin phrunner
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/rust-training.log"
+RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bin tensekai-runtime
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/rust-training.log"
 profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
 test -x "$profdata"
 mapfile -t profiles < <(find "$rust_profile" -name '*.profraw' -type f -size +0c)
 test "${#profiles[@]}" -gt 0
 "$profdata" merge -o "$root/merged.profdata" "${profiles[@]}"
 "$profdata" show "$root/merged.profdata" > "$results/rust-profile.txt"
-RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin phrunner
-python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" holdout "$results/holdout.log"
-sha256sum "$CARGO_TARGET_DIR/release/phrunner" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
+RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin tensekai-runtime
+python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" holdout "$results/holdout.log"
+sha256sum "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
 { git rev-parse HEAD; gcc --version; rustc -Vv; "$PHP_CONFIG" --configure-options; } > "$results/provenance.txt"
 echo TENSEKAI_CLASSIC_PGO_VERIFIED

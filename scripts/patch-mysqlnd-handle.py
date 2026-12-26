@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pinned PHP 8.5.13 PDO/mysqlnd experimental handle-pool hook.
-Weak symbols keep the standalone PHP CLI and non-Saker embeds unchanged.
+Weak symbols keep the standalone PHP CLI and non-Tensekai embeds unchanged.
 Fail on upstream source drift rather than silently applying a partial patch.
 """
 import pathlib,sys
@@ -21,13 +21,13 @@ replace('\t\t\tmysql_close(H->server);','''#if defined(PDO_USE_MYSQLND) && defin
 #endif
                 mysql_close(H->server);''')
 replace('''	if (mysqlnd_connect(H->server, host, dbh->username, dbh->password, password_len, dbname, dbname_len,
-						port, unix_socket, connect_opts, MYSQLND_CLIENT_NO_FLAG) == NULL) {''','''    int saker_checkout = 0;
+						port, unix_socket, connect_opts, MYSQLND_CLIENT_NO_FLAG) == NULL) {''','''    int tensekai_checkout = 0;
 #if defined(__GNUC__)
     if (pr_mysql_handle_checkout) {
-        saker_checkout = pr_mysql_handle_checkout(&H->server, dbh, driver_options, host, dbname,
+        tensekai_checkout = pr_mysql_handle_checkout(&H->server, dbh, driver_options, host, dbname,
             vars[0].optval, port, unix_socket, connect_opts, local_infile, int_and_float_native);
     }
 #endif
-    if (saker_checkout < 0 || (saker_checkout == 0 && mysqlnd_connect(H->server, host, dbh->username, dbh->password, password_len, dbname, dbname_len,
+    if (tensekai_checkout < 0 || (tensekai_checkout == 0 && mysqlnd_connect(H->server, host, dbh->username, dbh->password, password_len, dbname, dbname_len,
                         port, unix_socket, connect_opts, MYSQLND_CLIENT_NO_FLAG) == NULL)) {''')
 p.write_text(s)

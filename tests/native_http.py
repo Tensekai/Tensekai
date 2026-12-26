@@ -5,20 +5,20 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/native-http';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
-    shutil.copy(ROOT/'compat/phrunner.php',app/'compat.php')
-    marker=app/'.phrunner-generation';marker.write_text('one')
+    shutil.copy(ROOT/'compat/tensekai.php',app/'compat.php')
+    marker=app/'.tensekai-generation';marker.write_text('one')
     (app/'routes.php').write_text("<?php return 'route-one';")
     (app/'storage/logs').mkdir(parents=True)
     (app/'public/index.php').write_text(r'''<?php
 require_once dirname(__DIR__).'/compat.php';
 class FixtureOutputOwner { public mixed $stream; }
-$native=(new ReflectionFunction('phrunner_run_once'))->isInternal();
-foreach (['saker_run_once','saker_on_request'] as $name) {
-    if ((new ReflectionFunction($name))->isInternal() !== $native) throw new RuntimeException('Saker API alias mismatch');
+$native=(new ReflectionFunction('tensekai_run_once'))->isInternal();
+foreach (['tensekai_run_once','tensekai_on_request'] as $name) {
+    if ((new ReflectionFunction($name))->isInternal() !== $native) throw new RuntimeException('Tensekai API alias mismatch');
 }
-$state=saker_run_once(static fn()=>[bin2hex(random_bytes(8)),require dirname(__DIR__).'/routes.php']);
+$state=tensekai_run_once(static fn()=>[bin2hex(random_bytes(8)),require dirname(__DIR__).'/routes.php']);
 [$boot,$route]=$state;
-saker_on_request(static function() use ($boot,$route) {
+tensekai_on_request(static function() use ($boot,$route) {
     $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
     if ($path==='/failure') throw new RuntimeException('expected');
     if ($path==='/upload' || $path==='/move' || $path==='/retain-upload') {
@@ -76,7 +76,7 @@ saker_on_request(static function() use ($boot,$route) {
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode=="native").lower()}\n')
         with (OUT/(mode+'.log')).open('wb') as log:
-            p=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+            p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             def req(path='/',method='GET',headers=None,body=None):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 try:
@@ -105,8 +105,8 @@ saker_on_request(static function() use ($boot,$route) {
                 assert (c['boot']==b['boot'])==(mode=='native')
                 s,h,d=req('/','PUT',{'Content-Type':'application/json'},b'{"private":1}')
                 assert s==200 and d['body']==d['raw_again']=='{"private":1}' and d['post']==[],d
-                multipart=b'--saker-fixture\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n--saker-fixture\r\nContent-Disposition: form-data; name="file"; filename="test.txt"\r\nContent-Type: text/plain\r\n\r\nprivate upload\r\n--saker-fixture--\r\n'
-                upload_headers={'Content-Type':'multipart/form-data; boundary=saker-fixture'}
+                multipart=b'--tensekai-fixture\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n--tensekai-fixture\r\nContent-Disposition: form-data; name="file"; filename="test.txt"\r\nContent-Type: text/plain\r\n\r\nprivate upload\r\n--tensekai-fixture--\r\n'
+                upload_headers={'Content-Type':'multipart/form-data; boundary=tensekai-fixture'}
                 s,h,u=req('/upload','POST',upload_headers,multipart)
                 assert s==200 and u['valid'] and u['data']=='private upload' and u['field']=='value' and u['name']=='test.txt' and u['size']==14,(s,u)
                 assert not pathlib.Path(u['tmp']).exists(),u

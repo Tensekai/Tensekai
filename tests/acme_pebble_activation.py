@@ -2,13 +2,13 @@
 """Activate and renew actual Pebble-issued SAN leaves in a live isolated supervisor."""
 import http.client,json,os,pathlib,shutil,signal,socket,ssl,subprocess,sys,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 MATERIAL=pathlib.Path(sys.argv[1])
 HTTP,HTTPS=18185,18186
-HOSTS=('a.saker.test','b.saker.test')
-OTHER='other.saker.test'
+HOSTS=('a.tensekai.test','b.tensekai.test')
+OTHER='other.tensekai.test'
 assert os.geteuid()==0
-assert MATERIAL.is_absolute() and MATERIAL.parent==pathlib.Path('/var/lib') and MATERIAL.name.startswith('saker-ci-pebble-')
+assert MATERIAL.is_absolute() and MATERIAL.parent==pathlib.Path('/var/lib') and MATERIAL.name.startswith('tensekai-ci-pebble-')
 assert MATERIAL.stat().st_uid==0 and MATERIAL.stat().st_mode&0o777==0o700
 for name in ('first.crt','first.key','second.crt','second.key','root.pem'):
     path=MATERIAL/name
@@ -16,13 +16,13 @@ for name in ('first.crt','first.key','second.crt','second.key','root.pem'):
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
     probe.connect(('192.0.2.1',80));ADDRESS=probe.getsockname()[0]
 assert not ADDRESS.startswith('127.')
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-pebble-activation-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-pebble-activation-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-pebble-live-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-pebble-live-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copyfile(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copyfile(ROOT/'php.ini',ini);ini.chmod(0o644)
         q=lambda p:json.dumps(str(p))
         web=base/'acme';(web/'.well-known/acme-challenge').mkdir(parents=True)
@@ -126,7 +126,7 @@ try:
             assert proc.returncode==0,logfile.read_text()
     print('TENSEKAI_PEBBLE_ACTIVATION_OK real issued chain, both aliases, initial TLS, renewal, no-op, rollback veto and unchanged other site',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

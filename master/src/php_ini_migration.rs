@@ -102,7 +102,7 @@ fn write_candidate(path:&Path,ini:&Ini)->Result<()>{
     if path.file_name().is_none(){return Err("missing output filename".into())}
     let mut temp=None;
     for n in 0..128{
-        let name=parent.join(format!(".saker-ini-{}-{n}.tmp",std::process::id()));
+        let name=parent.join(format!(".tensekai-ini-{}-{n}.tmp",std::process::id()));
         match OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&name){
             Ok(f)=>{temp=Some((name,f));break},
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
@@ -146,7 +146,7 @@ pub(crate) fn compose_revision(old:&Path,overrides:&Path,target:&Path,inventory:
     Ok((text,policy.into_keys().collect()))
 }
 pub fn capture_run(args:&[String])->Result<()>{
-    if args.len()!=3{return Err("usage: saker-master php-config-capture OLD_DEFAULTS EDITED_INI NEW_OVERRIDES".into())}
+    if args.len()!=3{return Err("usage: tensekai-master php-config-capture OLD_DEFAULTS EDITED_INI NEW_OVERRIDES".into())}
     let old=parse(&read(Path::new(&args[0]))?)?;
     let site=parse(&read(Path::new(&args[1]))?)?;
     let overrides=capture(&old,&site)?;
@@ -156,7 +156,7 @@ pub fn capture_run(args:&[String])->Result<()>{
 }
 pub fn run(args:&[String])->Result<()>{
     if args.len()!=6&&!(args.len()==8&&args[6]=="--locked-policy"){
-        return Err("usage: saker-master php-config-plan full|overrides OLD_DEFAULTS SITE_INI TARGET_DEFAULTS TARGET_INVENTORY NEW_CANDIDATE [--locked-policy ADMIN_INI]".into())
+        return Err("usage: tensekai-master php-config-plan full|overrides OLD_DEFAULTS SITE_INI TARGET_DEFAULTS TARGET_INVENTORY NEW_CANDIDATE [--locked-policy ADMIN_INI]".into())
     }
     let old=parse(&read(Path::new(&args[1]))?)?;
     let site=parse(&read(Path::new(&args[2]))?)?;

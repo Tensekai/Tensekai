@@ -5,10 +5,10 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'competitive-results/mysql-handle/security';OUT.mkdir(parents=True,exist_ok=True)
 def run(threads,fn):
     env=dict(os.environ,TENSEKAI_MYSQL_HANDLE_POOL='1',TENSEKAI_MYSQL_HANDLE_HOST='127.0.0.1',
-        TENSEKAI_MYSQL_HANDLE_PORT='13306',TENSEKAI_MYSQL_HANDLE_USER='phrunner_ci',TENSEKAI_MYSQL_HANDLE_DB='phrunner_ci',
-        TENSEKAI_MYSQL_HANDLE_PASSWORD='phrunner-ci-test-only',TENSEKAI_MYSQL_HANDLE_MAX=str(max(2,threads)),
-        TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4',
-        TENSEKAI_BENCH_USER='phrunner_ci',TENSEKAI_BENCH_PASSWORD='phrunner-ci-test-only',TENSEKAI_NATIVE_MYSQL='0')
+        TENSEKAI_MYSQL_HANDLE_PORT='13306',TENSEKAI_MYSQL_HANDLE_USER='tensekai_ci',TENSEKAI_MYSQL_HANDLE_DB='tensekai_ci',
+        TENSEKAI_MYSQL_HANDLE_PASSWORD='tensekai-runtime-ci-test-only',TENSEKAI_MYSQL_HANDLE_MAX=str(max(2,threads)),
+        TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4',
+        TENSEKAI_BENCH_USER='tensekai_ci',TENSEKAI_BENCH_PASSWORD='tensekai-runtime-ci-test-only',TENSEKAI_NATIVE_MYSQL='0')
     policy=os.environ.get('TENSEKAI_MYSQL_HANDLE_RESET','change-user')+'-'+os.environ.get('TENSEKAI_MYSQL_HANDLE_HEALTH','ping')
     logfile=OUT/f'{policy}-workers-{threads}.log'
     with tempfile.TemporaryDirectory() as temp:
@@ -26,19 +26,19 @@ def run(threads,fn):
         echo json_encode(['ok'=>true,'ids'=>$ids]);return;
     }
     if($path==='/handle-unsupported'){
-        $a=db();$b=db(null,[PDO::MYSQL_ATTR_INIT_COMMAND=>"SET @saker_independent='yes'"]);
+        $a=db();$b=db(null,[PDO::MYSQL_ATTR_INIT_COMMAND=>"SET @tensekai_independent='yes'"]);
         check($a->query('SELECT CONNECTION_ID()')->fetchColumn()!==$b->query('SELECT CONNECTION_ID()')->fetchColumn(),'unsupported option pooled');
-        check($b->query('SELECT @saker_independent')->fetchColumn()==='yes','stock option lost');
+        check($b->query('SELECT @tensekai_independent')->fetchColumn()==='yes','stock option lost');
         echo '{"ok":true}';return;
     }
     if($path==='/persistent-refused'){""")
-        patch("        $p->exec('CREATE TEMPORARY TABLE phrunner_native_temp(id INT)');","        $p->exec('CREATE TEMPORARY TABLE phrunner_native_temp(id INT)');\n        $p->exec('PREPARE saker_handle_probe FROM \\'SELECT 1\\'');")
-        patch("        check($p->query('SELECT @phrunner_native_secret')->fetchColumn()===null,'variable leaked');","""        check($p->query('SELECT @phrunner_native_secret')->fetchColumn()===null,'variable leaked');
-        try{$p->query('EXECUTE saker_handle_probe');throw new RuntimeException('prepared statement leaked');}
+        patch("        $p->exec('CREATE TEMPORARY TABLE tensekai_native_temp(id INT)');","        $p->exec('CREATE TEMPORARY TABLE tensekai_native_temp(id INT)');\n        $p->exec('PREPARE tensekai_handle_probe FROM \\'SELECT 1\\'');")
+        patch("        check($p->query('SELECT @tensekai_native_secret')->fetchColumn()===null,'variable leaked');","""        check($p->query('SELECT @tensekai_native_secret')->fetchColumn()===null,'variable leaked');
+        try{$p->query('EXECUTE tensekai_handle_probe');throw new RuntimeException('prepared statement leaked');}
         catch(PDOException $e){check((int)($e->errorInfo[1]??0)===1243,'unexpected prepared statement error');}""")
         index.write_text(s)
         with logfile.open('wb') as log:
-            p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18084',str(threads),'128'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+            p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),str(app),'18084',str(threads),'128'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             def get(path):
                 with urllib.request.urlopen('http://127.0.0.1:18084'+path,timeout=15) as response:
                     assert response.status==200
@@ -46,7 +46,7 @@ def run(threads,fn):
             try:
                 for _ in range(100):
                     assert p.poll() is None
-                    if 'PHrunner listening' in logfile.read_text(errors='replace'):break
+                    if 'Tensekai listening' in logfile.read_text(errors='replace'):break
                     time.sleep(.1)
                 else:raise AssertionError('not ready')
                 fn(get)
@@ -71,7 +71,7 @@ def isolation(get):
     assert get('/handle-nested')['ok'] is True
     # External kill of an idle physical session; no application query replay.
     last=get('/metadata')['id']
-    subprocess.run(['docker','exec','saker-fixture-mysql','mysql','-uroot','-pphrunner-ci-root-only','-e',f'KILL CONNECTION {last}'],check=True)
+    subprocess.run(['docker','exec','tensekai-fixture-mysql','mysql','-uroot','-pphrunner-ci-root-only','-e',f'KILL CONNECTION {last}'],check=True)
     # KILL is acknowledged on the admin connection; wait briefly for the
     # idle socket EOF to arrive. A future failure is still not replayed.
     time.sleep(.1)

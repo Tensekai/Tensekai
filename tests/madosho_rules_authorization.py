@@ -2,9 +2,9 @@
 """Authorization passthrough defaults, live opt-out and administrator veto."""
 import base64,http.client,json,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-WORKER=ROOT/'target/release/phrunner'
+WORKER=ROOT/'target/release/tensekai-runtime'
 PORT=18157
-with tempfile.TemporaryDirectory(prefix='saker-auth-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-auth-') as td:
     base=pathlib.Path(td);app=base/'app';www=app/'public';www.mkdir(parents=True)
     (www/'index.php').write_text('<?php echo json_encode(["auth"=>$_SERVER["HTTP_AUTHORIZATION"]??null,"user"=>$_SERVER["PHP_AUTH_USER"]??null,"pw"=>$_SERVER["PHP_AUTH_PW"]??null,"digest"=>$_SERVER["PHP_AUTH_DIGEST"]??null,"pid"=>getmypid()]);')
     cfg=base/'worker.toml';rules=app/'Madosho.rules'

@@ -8,9 +8,9 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
 
-require_once dirname(__DIR__).'/bootstrap/phrunner-compat.php';
+require_once dirname(__DIR__).'/bootstrap/tensekai-runtime-compat.php';
 
-[$app, $kernel, $router, $bootRequest, $boot, $baseServer, $baseEnv] = phrunner_run_once(static function (): array {
+[$app, $kernel, $router, $bootRequest, $boot, $baseServer, $baseEnv] = tensekai_run_once(static function (): array {
 $_ENV['APP_RUNNING_IN_CONSOLE'] = false;
 require_once dirname(__DIR__).'/vendor/autoload.php';
 $app = require dirname(__DIR__).'/bootstrap/app.php';
@@ -25,7 +25,7 @@ $baseEnv = $_ENV;
 return [$app, $kernel, $router, $bootRequest, $boot, $baseServer, $baseEnv];
 });
 
-phrunner_on_request(static function (array $input) use ($app, $kernel, $router, $bootRequest, $boot, $baseServer, $baseEnv): array {
+tensekai_on_request(static function (array $input) use ($app, $kernel, $router, $bootRequest, $boot, $baseServer, $baseEnv): array {
     $server = $input['server'];
     $type = strtolower($server['CONTENT_TYPE'] ?? '');
     if ($input['cookie'] !== '' || str_starts_with($type, 'multipart/')) {
@@ -55,7 +55,7 @@ phrunner_on_request(static function (array $input) use ($app, $kernel, $router, 
         foreach ($response->headers->allPreserveCaseWithoutCookies() as $name => $values) {
             foreach ($values as $value) $headers[] = $name.': '.$value;
         }
-        $headers[] = 'X-PHrunner-Boot: '.$boot;
+        $headers[] = 'X-Tensekai-Boot: '.$boot;
         $kernel->terminate($request, $response);
         if (ob_get_level() !== $level+1 || ob_get_length() !== 0) {
             throw new RuntimeException('Unexpected output');

@@ -8,7 +8,7 @@ if [[ "${TENSEKAI_LEGACY_BUILD:-0}" == 1 ]]; then
   bash scripts/build-php.sh
   export PHP_CONFIG="$PWD/.build/php/bin/php-config"
   cargo build --release
-  binary="$PWD/target/release/phrunner"
+  binary="$PWD/target/release/tensekai-runtime"
   cli="$PWD/.build/php/bin/php"
   license="$PWD/.build/php-8.5.13/LICENSE"
 else
@@ -16,7 +16,7 @@ else
     rustup component add llvm-tools-preview
     # Pinned public official training adapter, separate from held-out workloads.
     # Never install this fixture into a user's application.
-    training_ref=ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+    training_ref=cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
     if [[ ! -d _training_adapter/.git ]]; then
       test ! -e _training_adapter
       git init -q _training_adapter
@@ -32,7 +32,7 @@ else
   test "$(cat "$artifact/core-sha.txt")" = "$(git rev-parse HEAD)"
   (cd "$artifact" && sha256sum -c SHA256SUMS)
   test "$(cat "$artifact/core-feature.txt")" = probe-owner-integration
-  binary="$artifact/phrunner"
+  binary="$artifact/tensekai-runtime"
   cli="$artifact/php"
   license="$artifact/PHP-LICENSE"
   chmod +x "$binary" "$cli"
@@ -45,7 +45,7 @@ install -m 0755 "$binary" dist/tensekai-linux-x86_64/tensekai-runtime
 cp php.ini tensekai.toml README.md ROADMAP.md dist/tensekai-linux-x86_64/
 # One public launcher; exec replaces it immediately with the selected internal binary.
 bash scripts/build-master.sh
-install -m 0555 target/master/release/phrunner-master dist/tensekai-linux-x86_64/tensekai-kami
+install -m 0555 target/master/release/tensekai-kami dist/tensekai-linux-x86_64/tensekai-kami
 install -m 0755 scripts/tensekai dist/tensekai-linux-x86_64/tensekai
 
 
@@ -58,7 +58,7 @@ ldd "$binary" > dist/tensekai-linux-x86_64/system-libraries.txt
 release_dir="$PWD/dist/tensekai-linux-x86_64"
 rm -f "$release_dir/release-manifest.json" "$release_dir/release-manifest.sha256"
 release_id="$(git rev-parse --verify HEAD)"
-target/master/release/phrunner-master installer make-manifest "$release_dir" "$release_id"
+target/master/release/tensekai-kami installer make-manifest "$release_dir" "$release_id"
 (cd "$release_dir" && sha256sum release-manifest.json > release-manifest.sha256)
 tar -C dist -czf dist/tensekai-linux-x86_64.tar.gz tensekai-linux-x86_64
 (cd dist && sha256sum tensekai-linux-x86_64.tar.gz > tensekai-linux-x86_64.tar.gz.sha256)

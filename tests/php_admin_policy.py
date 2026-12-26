@@ -2,12 +2,12 @@
 """Native Zend restrictions survive repeated classic and persistent requests."""
 import http.client,json,pathlib,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 PORT=18158
-with tempfile.TemporaryDirectory(prefix='saker-admin-policy-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-admin-policy-') as td:
     base=pathlib.Path(td);app=base/'app';public=app/'public';public.mkdir(parents=True)
     ini=base/'php.ini';ini.write_text((ROOT/'php.ini').read_text()+'\n[PHP]\ndisable_functions=shell_exec,exec,system,passthru,proc_open,popen\nmemory_limit=128M\n')
-    (app/'.phrunner-generation').write_text('one')
+    (app/'.tensekai-generation').write_text('one')
     (public/'index.php').write_text('''<?php
 function policy_probe() {
     $old=ini_get("memory_limit");
@@ -17,8 +17,8 @@ function policy_probe() {
     try { shell_exec("printf harmless"); $called=true; } catch (Throwable $e) {}
     return ["old"=>$old,"change"=>$change,"after"=>ini_get("memory_limit"),"shell"=>function_exists("shell_exec"),"called"=>$called,"unlocked"=>ini_set("precision","12")!==false,"pid"=>getmypid()];
 }
-if (function_exists("phrunner_on_request")) {
-    phrunner_on_request(static fn(array $r)=>["status"=>200,"headers"=>["Content-Type: application/json"],"body"=>json_encode(policy_probe()+["auth"=>$r["server"]["HTTP_AUTHORIZATION"]??null])]);
+if (function_exists("tensekai_on_request")) {
+    tensekai_on_request(static fn(array $r)=>["status"=>200,"headers"=>["Content-Type: application/json"],"body"=>json_encode(policy_probe()+["auth"=>$r["server"]["HTTP_AUTHORIZATION"]??null])]);
 } else {
     echo json_encode(policy_probe()+["auth"=>$_SERVER["HTTP_AUTHORIZATION"]??null]);
 }
@@ -59,7 +59,7 @@ if (function_exists("phrunner_on_request")) {
                 try:p.wait(timeout=20)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             assert p.returncode==0,(base/'worker.log').read_text()
-    config(False,['nonexistent_saker_ini'])
+    config(False,['nonexistent_tensekai_ini'])
     rejected=subprocess.run([str(BIN),'--config',str(cfg)],cwd=ROOT,capture_output=True,timeout=15)
     assert rejected.returncode!=0 and b'TENSEKAI_UNKNOWN_LOCKED_INI' in rejected.stderr,rejected.stderr
 print('TENSEKAI_PHP_ADMIN_POLICY_OK classic persistent native disabled functions locked ini_set and ini_restore unlocked settings authorization reload unknown directive rejection',flush=True)

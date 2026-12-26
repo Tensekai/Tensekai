@@ -767,7 +767,7 @@ async fn handle_routed(app:Arc<App>,peer:SocketAddr,local:SocketAddr,tls:bool,ef
         ("REQUEST_METHOD".into(),method.clone()),("REQUEST_URI".into(),uri.clone()),("QUERY_STRING".into(),query.clone()),
         ("SCRIPT_FILENAME".into(),script.filename.clone()),("SCRIPT_NAME".into(),script.name.clone()),
         ("PHP_SELF".into(),script.name.clone()),("DOCUMENT_ROOT".into(),app.public.to_string_lossy().into_owned()),
-        ("SERVER_PROTOCOL".into(),protocol.into()),("SERVER_SOFTWARE".into(),"PHrunner/0.1".into()),
+        ("SERVER_PROTOCOL".into(),protocol.into()),("SERVER_SOFTWARE".into(),"Tensekai/0.1".into()),
         ("SERVER_NAME".into(),server_name),("SERVER_PORT".into(),local.port().to_string()),
         ("REMOTE_ADDR".into(),identity.ip.to_string()),("REMOTE_PORT".into(),if identity.forwarded{"0".into()}else{peer.port().to_string()}),
         ("REQUEST_SCHEME".into(),if effective_tls{"https"}else{"http"}.into()),("HTTP_HOST".into(),authority.as_ref().map(|a|a.as_str().to_owned()).unwrap_or_default()),("CONTENT_TYPE".into(),content_type.clone()),
@@ -886,7 +886,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Input via stdin, never an arbitrary path, application or extension.
     if args.get(1).map(String::as_str)==Some("--ini-check"){
         use std::io::Read;
-        if args.len()!=3||args[2]!=php_version{return Err("usage: saker --ini-check EXACT_PHP_VERSION (portable INI on stdin)".into())}
+        if args.len()!=3||args[2]!=php_version{return Err("usage: tensekai --ini-check EXACT_PHP_VERSION (portable INI on stdin)".into())}
         if unsafe{libc::geteuid()}==0||unsafe{libc::getuid()}==0{return Err("INI check must be unprivileged".into())}
         let mut input=String::new();
         std::io::stdin().lock().take(65537).read_to_string(&mut input)?;
@@ -919,7 +919,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     // Management-only mode: no listener, PHP workers, database pools or app code.
     if matches!(args.get(1).map(String::as_str),Some("--ini-inventory"|"--ini-defaults")){
-        if args.len()!=2{return Err("usage: phrunner --ini-inventory | --ini-defaults".into())}
+        if args.len()!=2{return Err("usage: tensekai-runtime --ini-inventory | --ini-defaults".into())}
         if unsafe{libc::geteuid()}==0||unsafe{libc::getuid()}==0{return Err("INI inventory must be unprivileged".into())}
         let binary=CString::new(std::env::current_exe()?.to_str().ok_or("invalid binary path")?)?;
         let ini=c("/dev/null");
@@ -934,7 +934,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // Disposable compatibility check, never run native extension code as root.
     if matches!(args.get(1).map(String::as_str),Some("--probe-extension"|"--ini-inventory-managed"|"--ini-extension-inventory")){
         let inventory=args[1]!="--probe-extension";
-        if args.len()<(if inventory{3}else{6})||args.len()>387||(args.len()-3)%3!=0{return Err("usage: saker --probe-extension|--ini-inventory-managed PHP_VERSION [NAME VERSION PATH ...]".into())}
+        if args.len()<(if inventory{3}else{6})||args.len()>387||(args.len()-3)%3!=0{return Err("usage: tensekai --probe-extension|--ini-inventory-managed PHP_VERSION [NAME VERSION PATH ...]".into())}
         if unsafe{libc::geteuid()}==0||unsafe{libc::getuid()}==0{return Err("extension probe must be unprivileged".into())}
         if args[2]!=php_version{return Err("probe PHP version mismatch".into())}
         let mut extra=String::new();let mut modules=Vec::new();let mut seen=std::collections::HashSet::new();
@@ -960,7 +960,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if args.len()==2&&args[1]=="--php-version"{println!("{php_version}");return Ok(())}
     if args.get(1).map(String::as_str)==Some("handoff-dispatch"){
-        if args.len()<4{return Err("usage: phrunner handoff-dispatch LOOPBACK:PORT HOST=FD ...".into())}
+        if args.len()<4{return Err("usage: tensekai-runtime handoff-dispatch LOOPBACK:PORT HOST=FD ...".into())}
         let listen=args[2].parse::<SocketAddr>()?;
         let routes=handoff::routes(&args[3..])?;
         return Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(handoff::dispatch(listen,routes))?)
@@ -973,7 +973,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         Some(sock)
     }else{None};
     let handoff_sock=if args.get(1).map(String::as_str)==Some("--handoff-fd"){
-        if args.len()!=5||args[3]!="--config"{return Err("usage: phrunner --handoff-fd FD --config PATH".into())}
+        if args.len()!=5||args[3]!="--config"{return Err("usage: tensekai-runtime --handoff-fd FD --config PATH".into())}
         let fd=args[2].parse::<std::os::fd::RawFd>()?;
         let sock=handoff::inherited(fd)?;
         args.drain(1..3);
@@ -1051,33 +1051,33 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         std::env::remove_var("TENSEKAI_EXPECTED_PHP_VERSION");
     }
     if matches!(args.get(1).map(String::as_str),Some("serve"|"check-sites")){
-        if args.len()!=4 || args[2]!="--config"{return Err("usage: phrunner serve|check-sites --config PATH".into())}
+        if args.len()!=4 || args[2]!="--config"{return Err("usage: tensekai-runtime serve|check-sites --config PATH".into())}
         let path=std::fs::canonicalize(&args[3])?;
-        if args[1]=="check-sites"{edge::check(&path)?;println!("PHrunner virtual host config OK");return Ok(())}
+        if args[1]=="check-sites"{edge::check(&path)?;println!("Tensekai virtual host config OK");return Ok(())}
         return tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(edge::run(path));
     }
     if args.get(1).map(String::as_str)==Some("mysql-proxy") {
         if args.len()!=2 {return Err("mysql-proxy accepts configuration via environment only".into())}
-        return Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(phrunner::mysql_wire::run_from_env())?);
+        return Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(tensekai_runtime::mysql_wire::run_from_env())?);
     }
     if args.get(1).map(String::as_str)==Some("--check-config"){
-        if args.len()!=3{return Err("usage: phrunner --check-config PATH".into())}
+        if args.len()!=3{return Err("usage: tensekai-runtime --check-config PATH".into())}
         let checked=config::load(&["--config".into(),args[2].clone()])?;
         if checked.persistent && checked.persistent_bootstrap.is_some(){return Err("conflicting persistent settings".into())}
         if checked.persistent || checked.persistent_bootstrap.is_some(){
             if checked.entrypoints.len()!=1 || checked.entrypoints[0].0!="/index.php"{return Err("persistent mode requires /index.php".into())}
-            let marker=checked.root.join(".phrunner-generation");
+            let marker=checked.root.join(".tensekai-generation");
             if !std::fs::symlink_metadata(marker)?.is_file(){return Err("invalid persistent generation marker".into())}
             if let Some(path)=checked.persistent_bootstrap{
                 let path=std::fs::canonicalize(checked.root.join(path))?;
                 if !path.is_file() || !path.starts_with(&checked.root) || path.starts_with(&checked.public) || path.extension().and_then(|s|s.to_str())!=Some("php"){return Err("invalid legacy persistent bootstrap".into())}
             }
         }
-        println!("PHrunner configuration paths and schema OK (not a PHP/TLS execution test)");
+        println!("Tensekai configuration paths and schema OK (not a PHP/TLS execution test)");
         return Ok(())
     }
     if args.iter().any(|x|x=="--help"||x=="-h"){
-        println!("Usage: phrunner serve --config PATH (virtual hosts)\n       phrunner check-sites --config PATH\n       phrunner --config PATH\n       phrunner deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       phrunner [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
+        println!("Usage: tensekai-runtime serve --config PATH (virtual hosts)\n       tensekai-runtime check-sites --config PATH\n       tensekai-runtime --config PATH\n       tensekai-runtime deploy refresh --root ABSOLUTE_DIRECTORY --socket PRIVATE_SOCKET\n       tensekai-runtime [application directory] [port] [PHP threads] [max in-flight PHP requests]\nDefault: applications/demo 8080 available CPU threads, max(128, threads*4) in-flight");return Ok(())
     }
     let config::Config{listen:local,threads,inflight,root,observer_root,public,entrypoints,application_roots,ini,locked_ini,required_extensions,extensions,forward_authorization,persistent_bootstrap,persistent: mut inline_persistent,mut persistent_auto,isekai,restore_verify_interval,restore_verify_step,persistent_watch_exclude,tls,reject_expired,static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy:mut proxy,private_delivery}=config::load_mode(&args[1..],public_tls,public_http,pending_tls)?;
     if handoff_sock.is_some()&&(http3.is_some()!=quic_relay.is_some()){return Err("HTTP/3 managed configuration and inherited relay must agree".into())}
@@ -1306,7 +1306,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             path
         };
         // Official Madosho builds use Observer-owned generations; only legacy persistent bootstraps require a deploy marker.
-        if snapshot_input.is_none()&&!std::fs::symlink_metadata(root.join(".phrunner-generation"))?.is_file(){return Err("invalid persistent generation marker".into())}
+        if snapshot_input.is_none()&&!std::fs::symlink_metadata(root.join(".tensekai-generation"))?.is_file(){return Err("invalid persistent generation marker".into())}
         let p=Persistent{bootstrap:c(path.to_str().ok_or("invalid bootstrap path")?),generation:Arc::new(AtomicU64::new(0)),auto:false};
         println!("TENSEKAI_PERSISTENT_EXPERIMENTAL mode={}, recycle=10000",if inline_persistent{"index"}else{"legacy"});
         Some(Arc::new(p))
@@ -1603,15 +1603,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         }
         if production_snapshot{
             libpq_pool::enable_product_snapshot_fifo();
-            phrunner::mysql_wire::enable_product_snapshot_fifo();
+            tensekai_runtime::mysql_wire::enable_product_snapshot_fifo();
         }else{
             libpq_pool::enable_fixed32_fail_fast();
-            phrunner::mysql_wire::enable_fixed32_fail_fast();
+            tensekai_runtime::mysql_wire::enable_fixed32_fail_fast();
         }
     }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
-    if fixed32_mysql{phrunner::mysql_wire::enable_fixed32_fail_fast();}
-    if php_enabled{phrunner::db_profiles::validate()?;}
+    if fixed32_mysql{tensekai_runtime::mysql_wire::enable_fixed32_fail_fast();}
+    if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
     let threads=if php_enabled{threads}else{0};
     let ini_c=ini.as_ref().map(|p|p.to_str().ok_or("non-UTF8 ini path").map(c)).transpose()?;
@@ -1737,45 +1737,45 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             if !decl.still_current(fd){return Err("Snapshot admission changed before activation".into())}
             let p=persistent.as_ref().ok_or("missing snapshot entrypoint")?;
             std::env::set_var("TENSEKAI_RUNTIME_MODE","isekai");
-            phrunner::mysql_wire::start_native_from_env()?;
+            tensekai_runtime::mysql_wire::start_native_from_env()?;
             probe_owner::init_product(ini_c.as_ref().ok_or("missing snapshot ini")?,&p.bootstrap,restore_verify_interval,restore_verify_step,decl.kage,!decl.streaming_routes.is_empty())?;
         }else{
             let bootstrap=PathBuf::from(std::env::var_os("TENSEI_BOOTSTRAP").ok_or("missing probe bootstrap")?);
             if !bootstrap.is_absolute()||!bootstrap.is_file()||std::env::var_os("TENSEI_APP").as_deref()!=Some(root.as_os_str()){
                 return Err("probe owner fixture path mismatch".into())
             }
-            phrunner::mysql_wire::start_native_from_env()?;
+            tensekai_runtime::mysql_wire::start_native_from_env()?;
             probe_owner::init(ini_c.as_ref().ok_or("missing probe ini")?,restore_verify_interval,restore_verify_step)?;
         }
     }
     if let Some(ini_c)=ini_c.as_ref().filter(|_|!probe_owner){
-        phrunner::mysql_wire::start_native_from_env()?;
+        tensekai_runtime::mysql_wire::start_native_from_env()?;
         // PHP module startup must precede PHP worker creation.
         if unsafe{pr_init(ini_c.as_ptr(),binary_c.as_ptr(),if persistent_auto{2}else{i32::from(inline_persistent)},if managed.is_empty(){std::ptr::null()}else{extra_ini.as_ptr()})}!=0{return Err("PHP module startup failed".into())}
         for (name,version,path) in &managed{
             if unsafe{pr_verify_managed_extension(name.as_ptr(),version.as_ptr(),path.as_ptr())}!=0{
-                unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
+                unsafe{pr_shutdown()};tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();
                 return Err("managed PHP extension identity mismatch".into())
             }
         }
         let required:Vec<CString>=required_extensions.iter().map(|name|c(name)).collect();
         let required_ptrs:Vec<*const c_char>=required.iter().map(|name|name.as_ptr()).collect();
         if unsafe{pr_require_extensions(required_ptrs.as_ptr(),required_ptrs.len())}!=0{
-            unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
+            unsafe{pr_shutdown()};tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();
             return Err("required PHP extension not loaded".into())
         }
         if !expected_locks.iter().all(|(name,value)|unsafe{pr_ini_matches(name.as_ptr(),value.as_ptr())}==0){
-            unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
+            unsafe{pr_shutdown()};tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();
             return Err("locked PHP INI startup readback mismatch".into())
         }
         if unsafe{pr_set_ini_locks(locked_ptrs.as_ptr(),locked_ptrs.len())}!=0{
-            unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
+            unsafe{pr_shutdown()};tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();
             return Err("invalid PHP locked_ini policy".into())
         }
     }
     #[cfg(feature="experimental-fixed32")]
     if experimental_fixed32 && !fixed32::compatible(inline_persistent,fixed32_accelerator) {
-        unsafe{pr_shutdown()};phrunner::mysql_wire::stop_native();libpq_pool::shutdown();
+        unsafe{pr_shutdown()};tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();
         return Err("Fixed32 requires disabled PHP execution/input timers and either disabled OPcache or the explicit immutable Warm accelerator policy".into())
     }
     let (tx,rx)=crossbeam_channel::bounded::<Job>(http_admission_limit);
@@ -1888,7 +1888,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                     tokio::select!{
                         biased;
                         signal=shutdown::wait(shutdown_fd)=>match signal{
-                            Ok(signal)=>println!("PHrunner graceful shutdown requested signal={signal}"),
+                            Ok(signal)=>println!("Tensekai graceful shutdown requested signal={signal}"),
                             Err(_)=>std::process::abort()
                         },
                         _=reload_notify.notified()=>{
@@ -1969,7 +1969,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 let mut rustls=(*config.get_inner()).clone();
                 rustls.alpn_protocols=vec![b"h2".to_vec(),b"http/1.1".to_vec()];rustls.max_early_data_size=0;
                 let listener=connection_limit::DirectTlsListener::new(tokio::net::TcpListener::bind(local).await?,connections.clone(),Arc::new(rustls));
-                println!("PHrunner listening on https://{local} (TCP admission enabled)");
+                println!("Tensekai listening on https://{local} (TCP admission enabled)");
                 return serve_worker!(listener,http3_ingress::tcp_router(Router::new().fallback(handle_limited).with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))),connection_limit::DirectPeer,connection_limit::DirectPeer)
             }
             let control=axum_server::Handle::new();
@@ -1979,8 +1979,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 tokio::select!{
                     biased;
                     signal=shutdown::wait(shutdown_fd)=>match signal{
-                        Ok(signal)=>println!("PHrunner TLS shutdown requested signal={signal}"),
-                        Err(e)=>{eprintln!("PHrunner shutdown signal receiver failed: {e}");std::process::abort();}
+                        Ok(signal)=>println!("Tensekai TLS shutdown requested signal={signal}"),
+                        Err(e)=>{eprintln!("Tensekai shutdown signal receiver failed: {e}");std::process::abort();}
                     },
                     _=reload_notify.notified()=>{
                         reload_state.store(true,Ordering::Release);
@@ -1990,7 +1990,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if let Some(d)=h3_drain{let _=d.send(true);}
                 stop.graceful_shutdown(Some(Duration::from_secs(30)));
             });
-            println!("PHrunner listening on https://{local} ({threads} PHP ZTS threads, {inflight} max in-flight PHP requests)");
+            println!("Tensekai listening on https://{local} ({threads} PHP ZTS threads, {inflight} max in-flight PHP requests)");
             let result=axum_server::bind_rustls(local,config).handle(control)
                 .serve(http3_ingress::tcp_router(Router::new().fallback(handle).with_state(app),http3_guard.as_ref().map(|g|g.advertisement(local.port()))).into_make_service_with_connect_info::<SocketAddr>()).await;
             signal_task.abort();
@@ -2001,10 +2001,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         use axum::serve::ListenerExt;
         let listener=tokio::net::TcpListener::bind(local).await?.tap_io(|socket| {
             if let Err(error)=socket.set_nodelay(true) {
-                eprintln!("PHrunner: TCP_NODELAY failed: {error}");
+                eprintln!("Tensekai: TCP_NODELAY failed: {error}");
             }
         });
-        println!("PHrunner listening on http://{local} ({threads} PHP ZTS threads, {inflight} max in-flight PHP requests)");
+        println!("Tensekai listening on http://{local} ({threads} PHP ZTS threads, {inflight} max in-flight PHP requests)");
         if connections.is_some(){
             let listener=connection_limit::LimitedListener::new(listener,connections);
             return serve_worker!(listener,Router::new().fallback(handle_limited).with_state(app),connection_limit::DirectPeer,connection_limit::DirectPeer)
@@ -2018,7 +2018,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if let Some(writer)=log_writer{let _=writer.join();}
     #[cfg(feature="probe-owner-integration")]
     if probe_owner {probe_owner::shutdown(threads);}
-    if php_enabled{if !probe_owner{unsafe{pr_shutdown()};}phrunner::mysql_wire::stop_native();libpq_pool::shutdown();}
+    if php_enabled{if !probe_owner{unsafe{pr_shutdown()};}tensekai_runtime::mysql_wire::stop_native();libpq_pool::shutdown();}
     result?;
     if reload_requested.load(Ordering::Acquire){
         if managed_snapshot{

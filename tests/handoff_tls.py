@@ -2,10 +2,10 @@
 """Real TLS/SNI routing and HTTP/2 over handed-off original TCP sockets."""
 import hashlib,http.client,json,os,pathlib,signal,socket,ssl,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
-RUNTIME=ROOT/'target/release/phrunner'
+MASTER=ROOT/'target/master/release/tensekai-kami'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18147
-with tempfile.TemporaryDirectory(prefix='phrunner-handoff-tls-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-runtime-handoff-tls-') as td:
     base=pathlib.Path(td);text=f'listen="127.0.0.1:{PORT}"\ntls=true\naudit_log=true\n'
     certs={}
     for host in ('a.test','b.test'):

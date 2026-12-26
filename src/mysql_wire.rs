@@ -112,7 +112,7 @@ fn eof_status(p:&[u8])->Result<u16>{if p.len()!=5||p[0]!=0xfe{return Err(invalid
 fn error_packet()->&'static[u8]{b"\xff\x15\x04#28000Access denied"}
 fn generic_ok()->&'static[u8]{b"\x00\x00\x00\x02\x00\x00\x00"}
 fn greeting(id:u32,nonce:&[u8;20])->Vec<u8>{
-    let mut b=vec![10];b.extend_from_slice(b"8.4.0-PHrunner-experimental\0");b.extend(id.to_le_bytes());b.extend(&nonce[..8]);b.push(0);
+    let mut b=vec![10];b.extend_from_slice(b"8.4.0-Tensekai-experimental\0");b.extend(id.to_le_bytes());b.extend(&nonce[..8]);b.push(0);
     b.extend((FRONT as u16).to_le_bytes());b.push(45);b.extend(2u16.to_le_bytes());b.extend(((FRONT>>16)as u16).to_le_bytes());
     b.push(21);b.extend([0;10]);b.extend(&nonce[8..]);b.push(0);b.extend(PLUGIN);b.push(0);b
 }

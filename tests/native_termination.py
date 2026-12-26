@@ -5,17 +5,17 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/native-termination';OUT.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
-    shutil.copy(ROOT/'compat/phrunner.php',app/'compat.php')
-    (app/'.phrunner-generation').write_text('one')
+    shutil.copy(ROOT/'compat/tensekai.php',app/'compat.php')
+    (app/'.tensekai-generation').write_text('one')
     (app/'public/index.php').write_text(r'''<?php
 require_once dirname(__DIR__).'/compat.php';
-$boot=phrunner_run_once(static function(){
+$boot=tensekai_run_once(static function(){
     register_shutdown_function(static function(){
         echo '|boot-shutdown:'.($_GET['id']??'none');
     });
     return bin2hex(random_bytes(8));
 });
-phrunner_on_request(static function() use($boot){
+tensekai_on_request(static function() use($boot){
     header('X-Boot: '.$boot);
     $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
     if ($path==='/exit'){
@@ -54,7 +54,7 @@ phrunner_on_request(static function() use($boot){
         cfg=base/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\npersistent={str(mode=="native").lower()}\n')
         with (OUT/(mode+'.log')).open('wb') as log:
-            proc=subprocess.Popen([str(ROOT/'target/release/phrunner'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             def req(path):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 try:

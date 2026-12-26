@@ -47,7 +47,7 @@ def await_row(p,path,proc,old_pid=None,seconds=150):
 with tempfile.TemporaryDirectory(prefix='stage12-mixed-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
     (app/'Madosho').write_text('isekai=true\nkage=false\n')
-    (app/'.phrunner-generation').unlink(missing_ok=True)
+    (app/'.tensekai-generation').unlink(missing_ok=True)
     (app/'public/index.php').write_text(FRONT)
     (app/'public/secondary.php').write_text(FRONT)
     admin=app/'public/admin';admin.mkdir(exist_ok=True)
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='stage12-mixed-',dir=os.environ['RUNNER_
     p=port();cfg=work/'site.toml';logpath=out/'mixed.log'
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads=1\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\n')
     with logpath.open('wb') as log:
-        proc=sp.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT,cwd=app)
+        proc=sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT,cwd=app)
         try:
             first,h1=await_row(p,'/index.php',proc)
             second,h2=await_row(p,'/secondary.php',proc)

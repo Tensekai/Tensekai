@@ -259,7 +259,7 @@ impl HandoffListener{
     fn new_inner(sock:UnixDatagram,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,public_http:bool,acme:bool,pending:bool)->io::Result<Self>{
         let listener=Self{sock:AsyncFd::new(sock)?,local,secondary,public_tls:public_tls||public_http,private_pairs:false};
         if std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1"){
-            let ack:&[u8]=if pending{b"SAKER-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"SAKER-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"SAKER-HANDOFF/3 DUAL READY"}else if public_tls{b"SAKER-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"SAKER-HANDOFF/2 PUBLIC HTTP READY"}else{b"PHRUNNER-HANDOFF/1 READY"};
+            let ack:&[u8]=if pending{b"TENSEKAI-KAMI-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"TENSEKAI-KAMI-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"TENSEKAI-KAMI-HANDOFF/3 DUAL READY"}else if public_tls{b"TENSEKAI-KAMI-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"TENSEKAI-KAMI-HANDOFF/2 PUBLIC HTTP READY"}else{b"TENSEKAI-HTTP-HANDOFF/1 READY"};
             let n=listener.sock.get_ref().send(ack)?;
             if n!=ack.len(){return Err(invalid("short worker readiness message"))}
         }

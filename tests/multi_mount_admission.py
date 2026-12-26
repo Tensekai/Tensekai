@@ -4,7 +4,7 @@ import json, os, re, signal, socket, subprocess, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/release/phrunner"
+BIN = ROOT / "target/release/tensekai-runtime"
 PHP = (ROOT / ".build/php/bin/php").resolve()
 OUT = ROOT / "benchmark-results/auto-registration"
 OUT.mkdir(parents=True, exist_ok=True)

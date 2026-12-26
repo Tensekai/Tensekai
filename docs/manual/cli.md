@@ -60,7 +60,7 @@ tensekai tls challenge-serve CONFIG_TOML
 
 Root-only issue/renew-all/rotate/reconcile. issue defaults native production, plan offline, dry-run staging never deploys, renew only due (candidate policy), certbot explicitly external. renew-all processes enrolled sites, reports aggregate failures and continues on individual failure. rotate validates and requests an explicit new revision, reconcile idempotently deploys newer validated leaf, initial pending supported. challenge-serve separate HTTP-01 responder. See [TLS guide](tls.md).
 
-Internal diagnostic commands (not public stable CLI): phrunner check-sites --config PATH, phrunner mysql-proxy (experimental environment-controlled TCP mode), internal native handoff/worker flags. Do not use internal readiness flags as deployment controls. PHP functions saker_cache_clear() and saker_cache_purge(path) exist; CLI cache management, generic server stop/restart, panel API, signed remote install and automated failover are still planned. Use systemd and documented protected revision flow for current candidates.
+Internal diagnostic commands (not public stable CLI): tensekai-runtime check-sites --config PATH, tensekai-runtime mysql-proxy (experimental environment-controlled TCP mode), internal native handoff/worker flags. Do not use internal readiness flags as deployment controls. PHP functions tensekai_cache_clear() and tensekai_cache_purge(path) exist; CLI cache management, generic server stop/restart, panel API, signed remote install and automated failover are still planned. Use systemd and documented protected revision flow for current candidates.
 
 ### Offline renewal status (candidate)
 

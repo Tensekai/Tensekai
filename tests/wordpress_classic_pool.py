@@ -220,7 +220,7 @@ def run_pool_screen(root,public,identities,out):
               "--uid",str(os.getuid()),"--gid",str(os.getgid()),"--working-directory",str(ROOT),
               "-p",f"AllowedCPUs={cpuarg}","-p","MemoryMax=2147483648","-p","MemorySwapMax=0","-p","KillMode=control-group"]
         args += [f"--setenv={k}={v}" for k,v in env.items()]
-        args += [str(ROOT/"target/release/phrunner"),"--config",str(config)]
+        args += [str(ROOT/"target/release/tensekai-runtime"),"--config",str(config)]
         logfile=arm/"server.log"
         with logfile.open("w") as log:
             server=sp.Popen(args,stdout=log,stderr=sp.STDOUT)

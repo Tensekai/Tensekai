@@ -2,7 +2,7 @@
 """Real TLS verification, HTTPS SAPI metadata, fail-closed key validation."""
 import pathlib,tempfile,subprocess,ssl,urllib.request,json,time,signal
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php header("Content-Type: application/json"); echo json_encode([$_SERVER["HTTPS"]??"",$_SERVER["REQUEST_SCHEME"]??""]);')

@@ -37,14 +37,14 @@ pub fn parent(path:&Path)->io::Result<PathBuf>{
 }
 // systemd delegates only this unit's subtree. Move the master into its
 // own leaf before enabling domain controllers (no internal processes).
-pub const SERVICE_GROUP:&str="/sys/fs/cgroup/system.slice/sakerserver.service";
+pub const SERVICE_GROUP:&str="/sys/fs/cgroup/system.slice/tensekai.service";
 pub fn service_parent()->PathBuf{Path::new(SERVICE_GROUP).join("sites")}
 pub fn prepare_service()->io::Result<PathBuf>{
     if unsafe{libc::geteuid()}!=0{return Err(invalid("delegated service requires root"))}
     let root=Path::new(SERVICE_GROUP);
     if fs::canonicalize(root)?!=root{return Err(invalid("noncanonical service cgroup"))}
     let membership=fs::read_to_string("/proc/self/cgroup")?;
-    let expected="0::/system.slice/sakerserver.service";
+    let expected="0::/system.slice/tensekai.service";
     if !membership.lines().any(|l|l==expected){return Err(invalid("must run in the dedicated delegated systemd unit"))}
     for p in root.ancestors(){
         let m=fs::symlink_metadata(p)?;
@@ -71,13 +71,13 @@ pub fn prepare_service()->io::Result<PathBuf>{
 pub struct Group{path:PathBuf}
 impl Group{
     pub fn create(parent:&Path,uid:u32,limits:&Limits)->io::Result<Self>{
-        Self::create_named(parent,&format!("saker-site-{uid}"),limits)
+        Self::create_named(parent,&format!("tensekai-site-{uid}"),limits)
     }
     fn http_name(uid:u32,nonce:&str)->io::Result<String>{
         if uid<1000||uid==65534||uid==u32::MAX||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){
             return Err(invalid("invalid HTTP ownership identity"))
         }
-        Ok(format!("saker-http-{uid}-{nonce}"))
+        Ok(format!("tensekai-http-{uid}-{nonce}"))
     }
     pub fn create_owned_http(parent:&Path,uid:u32,nonce:&str,limits:&Limits)->io::Result<Self>{
         Self::create_named(parent,&Self::http_name(uid,nonce)?,limits)
@@ -117,7 +117,7 @@ impl Group{
             nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){
             return Err(invalid("invalid process cgroup identity"))
         }
-        Ok(format!("saker-process-{uid}-{name}-{nonce}"))
+        Ok(format!("tensekai-process-{uid}-{name}-{nonce}"))
     }
     pub fn create_process(parent:&Path,uid:u32,name:&str,nonce:&str,limits:&Limits)->io::Result<Self>{
         Self::create_named(parent,&Self::process_name(uid,name,nonce)?,limits)

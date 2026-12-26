@@ -2,12 +2,12 @@
 """Run as root in disposable Linux CI. No host user accounts are created."""
 import http.client,json,os,pathlib,shutil,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18145
 assert os.geteuid()==0
-with tempfile.TemporaryDirectory(prefix='phrunner-isolation-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-runtime-isolation-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
-    runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+    runtime=base/'runtime';shutil.copy2(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
     ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
     ini.write_text(ini.read_text()+'\n[PHP]\ndisable_functions=shell_exec,exec,system,passthru,proc_open,popen\nmemory_limit=128M\ndisplay_errors=Off\n')
     master_secret=base/'master-secret';master_secret.write_text('master-only');master_secret.chmod(0o600)

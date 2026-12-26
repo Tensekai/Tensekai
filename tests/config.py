@@ -2,7 +2,7 @@
 """Regression: configurable roots, independent listeners, safe config rejection."""
 import json,pathlib,shutil,subprocess,tempfile,time,urllib.request,urllib.error,signal
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as d:
     base=pathlib.Path(d)
     shutil.copy(ROOT/'php.ini',base/'php.ini')

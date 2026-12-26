@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='classic-discovery-',dir=os.environ['RUN
     env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_CI_','TENSEKAI_PROBE_','TENSEKAI_','TENSEKAI_EXPERIMENTAL_')) and k!='GITHUB_ACTIONS'}
     env['PHP_INI_SCAN_DIR']=''
     with (root/'server.log').open('wb') as log:
-        proc=subprocess.Popen([str(runtime/'phrunner'),'--config',str(cfg)],env=env,stdout=log,stderr=subprocess.STDOUT)
+        proc=subprocess.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
             for _ in range(300):
                 assert proc.poll() is None,(proc.returncode,(root/'server.log').read_text()[-5000:])

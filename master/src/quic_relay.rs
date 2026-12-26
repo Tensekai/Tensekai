@@ -182,7 +182,7 @@ impl Relay{
         let udp=UdpSocket::bind(local)?;udp.set_nonblocking(true)?;
         let state=Arc::new(Mutex::new(State::new()));let stop=Arc::new(AtomicBool::new(false));
         let (worker_state,worker_stop)=(state.clone(),stop.clone());
-        let task=std::thread::Builder::new().name("saker-quic-relay".into()).spawn(move||{
+        let task=std::thread::Builder::new().name("tensekai-quic-relay".into()).spawn(move||{
             let mut packet=vec![0u8;MAX_PACKET+1];let mut message=vec![0u8;MAX_PACKET+25];let mut frame=Vec::with_capacity(MAX_PACKET+24);
             let mut reaped=Instant::now();
             while !worker_stop.load(Ordering::Acquire){

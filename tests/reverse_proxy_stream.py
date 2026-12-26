@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Streaming upload before completion, per-route connection reuse and live SSE."""
 import http.client,http.server,json,pathlib,signal,socket,subprocess,tempfile,threading,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner';PORT=18204
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime';PORT=18204
 first_chunk=threading.Event()
 class Backend(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
@@ -41,7 +41,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             self.send_response(201);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         except (OSError,ValueError):pass
     def log_message(self,*args):pass
-with tempfile.TemporaryDirectory(prefix='saker-proxy-stream-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-proxy-stream-') as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
     backend=http.server.ThreadingHTTPServer(('127.0.0.1',0),Backend)
     threading.Thread(target=backend.serve_forever,daemon=True).start()

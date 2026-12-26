@@ -7,7 +7,7 @@ import argparse,http.client,json,os,pathlib,signal,socket,subprocess,tempfile,ti
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser()
 p.add_argument('--vendor',required=True,type=pathlib.Path)
-p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/phrunner')
+p.add_argument('--binary',type=pathlib.Path,default=ROOT/'target/release/tensekai-runtime')
 p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/symfony-native')
 p.add_argument('--probe',action='store_true')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
@@ -23,20 +23,20 @@ assert version.startswith('8.2.'),version
 args.output.mkdir(parents=True,exist_ok=True)
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
 print('TENSEKAI_SYMFONY_VERSION',version,flush=True)
-with tempfile.TemporaryDirectory(prefix='saker-symfony-native-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-symfony-native-') as td:
     base=pathlib.Path(td);app=base/'app'
     for d in ['public','config','storage/logs','storage/framework/cache']:
         (app/d).mkdir(parents=True,exist_ok=True)
     (app/'vendor').symlink_to(vendor,target_is_directory=True)
-    (app/'composer.json').write_text(json.dumps({'name':'saker/symfony-fixture','require':{'symfony/framework-bundle':version}}))
-    (app/'compat.php').write_bytes((ROOT/'compat/phrunner.php').read_bytes())
+    (app/'composer.json').write_text(json.dumps({'name':'tensekai/symfony-fixture','require':{'symfony/framework-bundle':version}}))
+    (app/'compat.php').write_bytes((ROOT/'compat/tensekai.php').read_bytes())
     if args.official_only:
         assert args.export_app, 'official-only is restricted to exported fixtures'
         installed=json.loads((vendor/'composer/installed.json').read_text())
         packages=installed['packages'] if isinstance(installed,dict) else installed
         assert any(x['name']=='tensekai/adapter-symfony' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in packages), 'official Maseki not installed'
         assert (vendor/'tensekai/adapter-symfony/src/SnapshotDispatcher.php').is_file()
-    (app/'.phrunner-generation').write_text('fixture')
+    (app/'.tensekai-generation').write_text('fixture')
     (app/'Kernel.php').write_text(r'''<?php
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -53,14 +53,14 @@ final class FixtureState {
 final class FixtureUnresetState {
     public ?string $identity=null;
 }
-// Real Doctrine DBAL, shared identically by the reference and Saker arms.
+// Real Doctrine DBAL, shared identically by the reference and Tensekai arms.
 final class FixtureDatabase {
     private ?\Doctrine\DBAL\Connection $connection=null;
     public function run(callable $fn): mixed {
         $pg=getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres';
         $params=[
             'driver'=>$pg?'pdo_pgsql':'pdo_mysql','host'=>'127.0.0.1','port'=>$pg?15432:13306,
-            'dbname'=>'phrunner_ci','user'=>'phrunner_ci','password'=>'phrunner-ci-test-only',
+            'dbname'=>'tensekai_ci','user'=>'tensekai_ci','password'=>'tensekai-runtime-ci-test-only',
             'driverOptions'=>[\PDO::ATTR_PERSISTENT=>false,\PDO::ATTR_EMULATE_PREPARES=>false],
         ];
         if ($pg) {
@@ -126,26 +126,26 @@ final class FixtureKernel extends Kernel {
                     if ((int)$db->fetchOne('SELECT 1')!==1) throw new \RuntimeException('Connection probe failed');
                     return ['ok'=>true];
                 case 'user':
-                    $row=$db->fetchAssociative('SELECT id,name FROM phrunner_bench_authors WHERE id=?',[42]);
+                    $row=$db->fetchAssociative('SELECT id,name FROM tensekai_bench_authors WHERE id=?',[42]);
                     if ($row===false || (int)$row['id']!==42 || $row['name']!=='Author 42') throw new \RuntimeException('Unexpected author');
                     return ['id'=>(int)$row['id'],'name'=>$row['name']];
                 case 'search':
-                    $rows=$db->fetchAllAssociative('SELECT p.id,p.title,a.name AS author FROM phrunner_bench_posts p JOIN phrunner_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25',[100]);
+                    $rows=$db->fetchAllAssociative('SELECT p.id,p.title,a.name AS author FROM tensekai_bench_posts p JOIN tensekai_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25',[100]);
                     if (count($rows)!==25) throw new \RuntimeException('Unexpected search');
                     return array_map(static fn($r)=>['id'=>(int)$r['id'],'title'=>$r['title'],'author'=>$r['author']],$rows);
                 case 'crud':
                     $db->beginTransaction();
                     try {
                         if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
-                            $id=$db->fetchOne('INSERT INTO phrunner_bench_writes (value) VALUES (?) RETURNING id',['created']);
+                            $id=$db->fetchOne('INSERT INTO tensekai_bench_writes (value) VALUES (?) RETURNING id',['created']);
                             if ($id===false) throw new \RuntimeException('Insert failed');
                         } else {
-                            if ($db->insert('phrunner_bench_writes',['value'=>'created'])!==1) throw new \RuntimeException('Insert failed');
+                            if ($db->insert('tensekai_bench_writes',['value'=>'created'])!==1) throw new \RuntimeException('Insert failed');
                             $id=$db->lastInsertId();
                         }
-                        if ($db->update('phrunner_bench_writes',['value'=>'updated'],['id'=>$id])!==1
-                            || $db->fetchOne('SELECT value FROM phrunner_bench_writes WHERE id=?',[$id])!=='updated'
-                            || $db->delete('phrunner_bench_writes',['id'=>$id])!==1) throw new \RuntimeException('CRUD mismatch');
+                        if ($db->update('tensekai_bench_writes',['value'=>'updated'],['id'=>$id])!==1
+                            || $db->fetchOne('SELECT value FROM tensekai_bench_writes WHERE id=?',[$id])!=='updated'
+                            || $db->delete('tensekai_bench_writes',['id'=>$id])!==1) throw new \RuntimeException('CRUD mismatch');
                         $db->commit();
                     } catch (\Throwable $e) {
                         if ($db->isTransactionActive()) $db->rollBack();
@@ -156,25 +156,25 @@ final class FixtureKernel extends Kernel {
                     $db->beginTransaction();
                     try {
                         if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
-                            $id=$db->fetchOne('INSERT INTO phrunner_bench_writes (value) VALUES (?) RETURNING id',['rollback']);
+                            $id=$db->fetchOne('INSERT INTO tensekai_bench_writes (value) VALUES (?) RETURNING id',['rollback']);
                             if ($id===false) throw new \RuntimeException('Insert failed');
                         } else {
-                            if ($db->insert('phrunner_bench_writes',['value'=>'rollback'])!==1) throw new \RuntimeException('Insert failed');
+                            if ($db->insert('tensekai_bench_writes',['value'=>'rollback'])!==1) throw new \RuntimeException('Insert failed');
                             $id=$db->lastInsertId();
                         }
                     } finally {$db->rollBack();}
-                    if ($db->isTransactionActive() || (int)$db->fetchOne('SELECT COUNT(*) FROM phrunner_bench_writes WHERE id=?',[$id])!==0) throw new \RuntimeException('Rollback failed');
+                    if ($db->isTransactionActive() || (int)$db->fetchOne('SELECT COUNT(*) FROM tensekai_bench_writes WHERE id=?',[$id])!==0) throw new \RuntimeException('Rollback failed');
                     return ['rollback'=>true];
                 case 'isolation':
                     if (getenv('TENSEKAI_FIXTURE_DB_ENGINE')==='postgres') {
-                        $row=$db->fetchAssociative("SELECT current_setting('application_name') AS marker, current_database() AS db, CASE WHEN to_regclass('pg_temp.saker_pool_canary') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='saker_pool_probe') AND NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AND NOT EXISTS(SELECT 1 FROM pg_listening_channels()) THEN 1 ELSE 0 END AS clean");
-                        if ($row===false || $row['marker']!=='' || $row['db']!=='phrunner_ci' || (int)$row['clean']!==1 || $db->isTransactionActive()) throw new \RuntimeException('Dirty PostgreSQL pooled session');
-                        foreach (["SET application_name='synthetic'","CREATE TEMP TABLE saker_pool_canary(v int)","PREPARE saker_pool_probe AS SELECT 1","SELECT pg_advisory_lock(941338)","LISTEN saker_pool_channel"] as $sql) $db->executeStatement($sql);
+                        $row=$db->fetchAssociative("SELECT current_setting('application_name') AS marker, current_database() AS db, CASE WHEN to_regclass('pg_temp.tensekai_pool_canary') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='tensekai_pool_probe') AND NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AND NOT EXISTS(SELECT 1 FROM pg_listening_channels()) THEN 1 ELSE 0 END AS clean");
+                        if ($row===false || $row['marker']!=='' || $row['db']!=='tensekai_ci' || (int)$row['clean']!==1 || $db->isTransactionActive()) throw new \RuntimeException('Dirty PostgreSQL pooled session');
+                        foreach (["SET application_name='synthetic'","CREATE TEMP TABLE tensekai_pool_canary(v int)","PREPARE tensekai_pool_probe AS SELECT 1","SELECT pg_advisory_lock(941338)","LISTEN tensekai_pool_channel"] as $sql) $db->executeStatement($sql);
                         return ['clean'=>true];
                     }
-                    $row=$db->fetchAssociative("SELECT @saker_pool_canary AS marker, @@autocommit AS ac, DATABASE() AS db");
-                    if ($row===false || !array_key_exists('marker',$row) || $row['marker']!==null || (int)$row['ac']!==1 || $row['db']!=='phrunner_ci') throw new \RuntimeException('Dirty pooled session');
-                    $db->executeStatement("SET @saker_pool_canary = 'synthetic'");
+                    $row=$db->fetchAssociative("SELECT @tensekai_pool_canary AS marker, @@autocommit AS ac, DATABASE() AS db");
+                    if ($row===false || !array_key_exists('marker',$row) || $row['marker']!==null || (int)$row['ac']!==1 || $row['db']!=='tensekai_ci') throw new \RuntimeException('Dirty pooled session');
+                    $db->executeStatement("SET @tensekai_pool_canary = 'synthetic'");
                     return ['clean'=>true];
             }
             throw new \RuntimeException('Unknown operation');
@@ -239,7 +239,7 @@ if (getenv('TENSEKAI_COMPARE_SYMFONY_RUNTIME') === '1') {
 }
 require_once dirname(__DIR__).'/compat.php';
 if (getenv('TENSEKAI_COMPARE_CALLBACK') === '1') throw new RuntimeException('Historical callback comparison archived with the released checkpoint; use an independent Maseki.');
-$warm=phrunner_run_once(static function(){
+$warm=tensekai_run_once(static function(){
     require_once dirname(__DIR__).'/vendor/autoload.php';
     require_once dirname(__DIR__).'/Kernel.php';
     $autoload=bin2hex(random_bytes(8));
@@ -248,7 +248,7 @@ $warm=phrunner_run_once(static function(){
     $kernel->boot();
     return $kernel;
 });
-phrunner_on_request(static function() use($warm){
+tensekai_on_request(static function() use($warm){
     $kernel=is_string($warm)?new FixtureKernel($warm):$warm;
     $request=Request::createFromGlobals();
     $response=$kernel->handle($request);

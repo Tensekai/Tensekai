@@ -14,5 +14,5 @@ upstream = "127.0.0.1:8082"
 
 # Optional edge TLS (restart for certificate/listener updates).
 # [tls]
-# certificate = "/etc/phrunner/tls/fullchain.pem"
-# private_key = "/etc/phrunner/tls/key.pem"
+# certificate = "/etc/tensekai-runtime/tls/fullchain.pem"
+# private_key = "/etc/tensekai-runtime/tls/key.pem"

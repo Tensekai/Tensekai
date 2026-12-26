@@ -150,7 +150,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return supervisor::serve(std::path::Path::new(&args[2]))
     }
     if args.len()<4||args[1]!="handoff-dispatch"{
-        return Err("usage: phrunner-master --config PATH | handoff-dispatch LOOPBACK:PORT HOST=FD ...".into())
+        return Err("usage: tensekai-kami --config PATH | handoff-dispatch LOOPBACK:PORT HOST=FD ...".into())
     }
     let listen=args[2].parse::<SocketAddr>()?;
     let routes=handoff::routes(&args[3..])?;

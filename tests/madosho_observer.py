@@ -26,13 +26,13 @@ with tempfile.TemporaryDirectory() as td:
     (nested / "Madosho").write_text("isekai=false\n")
     (descendant / "Madosho").write_text("isekai=true\n")
     # Keep the already-supported legacy generation control in place.
-    (app / ".phrunner-generation").write_text("one\n")
+    (app / ".tensekai-generation").write_text("one\n")
     extra = other_public / "index.php"
     extra.write_text("<?php // deliberately not a configured HTTP entrypoint\n")
     (public / "index.php").write_text(
         """<?php
-$boot = phrunner_run_once(static fn() => bin2hex(random_bytes(8)));
-phrunner_on_request(static fn(array $request): array => [
+$boot = tensekai_run_once(static fn() => bin2hex(random_bytes(8)));
+tensekai_on_request(static fn(array $request): array => [
     'status' => 200, 'headers' => [], 'body' => $boot,
 ]);
 """
@@ -62,7 +62,7 @@ phrunner_on_request(static fn(array $request): array => [
     env.pop("TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP", None)
     with (OUT / "madosho-observer.log").open("wb") as log:
         child = subprocess.Popen(
-            [str(ROOT / "target/release/phrunner"), "--config", str(cfg)],
+            [str(ROOT / "target/release/tensekai-runtime"), "--config", str(cfg)],
             env=env, stdout=log, stderr=subprocess.STDOUT,
         )
         try:

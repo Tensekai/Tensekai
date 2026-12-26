@@ -139,7 +139,7 @@ static int native_close(php_stream *s,int close_handle) {
 static int native_flush(php_stream *s){(void)s;return 0;}
 static const php_stream_ops native_ops={
     native_write,native_read,native_close,native_flush,
-    "PHrunner native MySQL",NULL,NULL,NULL,NULL
+    "Tensekai native MySQL",NULL,NULL,NULL,NULL
 };
 static php_stream *native_stream(void *h){
     php_stream *s=php_stream_alloc(&native_ops,h,NULL,"r+");

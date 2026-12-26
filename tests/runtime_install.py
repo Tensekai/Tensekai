@@ -2,15 +2,15 @@
 """Install a pinned PHP runtime into a live catalog; explicit stage/approve only."""
 import hashlib,http.client,json,os,pathlib,platform,shutil,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18153
 assert os.geteuid()==0
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-runtime-install-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-runtime-install-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-runtime-install-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-runtime-install-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
         store=base/'store';store.mkdir(mode=0o755)
         def package(version,binary,memory):
@@ -24,8 +24,8 @@ try:
                 shutil.copyfile(ROOT/'dist/runtime-php-8.4.28-linux-x86_64/php-cli',cli);cli.chmod(0o555)
                 manifest.write_text(manifest.read_text().replace('schema=1','schema=2')+f'cli_sha256="{sha(cli)}"\n')
             return manifest
-        old=package('8.5.13',ROOT/'target/release/phrunner','128M')
-        new=package('8.4.28',ROOT/'target/php84/release/phrunner','256M')
+        old=package('8.5.13',ROOT/'target/release/tensekai-runtime','128M')
+        new=package('8.4.28',ROOT/'target/php84/release/tensekai-runtime','256M')
         initial=base/'catalog-initial.toml';initial.write_text('[runtimes]\n');initial.chmod(0o600)
         catalog_marker=base/'catalog.marker';catalog_marker.write_text(initial.name+'\n');catalog_marker.chmod(0o600)
         catalog_state=base/'.catalog.marker.last-good'
@@ -122,7 +122,7 @@ try:
             assert p.returncode==0,logfile.read_text()
         print('TENSEKAI_RUNTIME_INSTALL_OK verified local install live additive catalog automatic defaults explicit activation and rollback',flush=True)
 finally:
-    for group in parent.glob('saker-site-*'):
+    for group in parent.glob('tensekai-site-*'):
         (group/'cgroup.kill').write_text('1')
         for leaf in group.glob('generation-*'):
             for _ in range(100):

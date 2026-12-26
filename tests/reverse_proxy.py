@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Administrator-pinned upstream; preserve URL and body, sanitize forwarding."""
 import http.client,http.server,json,pathlib,signal,socket,ssl,subprocess,tempfile,threading,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner';PORT=18203
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime';PORT=18203
 post_received=threading.Event()
 class Backend(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
@@ -13,7 +13,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
         data=self.rfile.read(int(self.headers['Content-Length']))
         self.send_response(201);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
     def log_message(self,*args):pass
-with tempfile.TemporaryDirectory(prefix='saker-proxy-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-proxy-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True);(pub/'index.html').write_text('static')
     upstream=http.server.ThreadingHTTPServer(('127.0.0.1',0),Backend)
     tlsup=http.server.ThreadingHTTPServer(('0.0.0.0',0),Backend)

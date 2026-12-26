@@ -4,7 +4,7 @@ use std::{collections::BTreeMap,fs::File,os::unix::fs::MetadataExt,path::Path,sy
 use tokio::sync::Semaphore;
 use crate::{routing,static_http,Reply};
 pub const DIRECTIVE:&str="x-server-internal";
-const OLD_DIRECTIVE:&str="x-saker-internal";
+const OLD_DIRECTIVE:&str="x-tensekai-internal";
 const LEGACY:&str="x-accel-redirect";
 // Reserved at every trust boundary, including unsupported legacy names.
 pub fn is_control(name:&str)->bool{matches!(name,DIRECTIVE|OLD_DIRECTIVE|LEGACY|"x-sendfile") }

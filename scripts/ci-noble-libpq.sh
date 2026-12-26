@@ -4,7 +4,7 @@
 set -euo pipefail
 . /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 && "$GITHUB_ACTIONS" == true ]]
-sudo tee /etc/apt/preferences.d/saker-noble-libpq >/dev/null <<'EOF'
+sudo tee /etc/apt/preferences.d/tensekai-noble-libpq >/dev/null <<'EOF'
 Package: libpq5 libpq-dev
 Pin: release o=Ubuntu,n=noble
 Pin-Priority: 1001

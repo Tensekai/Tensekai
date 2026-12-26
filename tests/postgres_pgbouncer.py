@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Exercise stock PDO and pgsql through a real bounded PgBouncer session pool."""
 import pathlib,tempfile,subprocess,time,http.client,json,os,signal,concurrent.futures,shutil
-ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/phrunner'
+ROOT=pathlib.Path(__file__).resolve().parents[1];BIN=ROOT/'target/release/tensekai-runtime'
 with tempfile.TemporaryDirectory() as td:
     base=pathlib.Path(td);app=base/'app';(app/'public').mkdir(parents=True)
-    auth=base/'users.txt';auth.write_text('"phrunner_ci" "phrunner-ci-test-only"\n');auth.chmod(0o600)
+    auth=base/'users.txt';auth.write_text('"tensekai_ci" "tensekai-runtime-ci-test-only"\n');auth.chmod(0o600)
     conf=base/'pgbouncer.ini'
     conf.write_text(f'''[databases]
-phrunner_ci = host=127.0.0.1 port=15432 dbname=phrunner_ci
+tensekai_ci = host=127.0.0.1 port=15432 dbname=tensekai_ci
 [pgbouncer]
 listen_addr = 127.0.0.1
 listen_port = 16432
@@ -28,24 +28,24 @@ log_disconnections = 0
 ''')
     (app/'public/index.php').write_text(r'''<?php
 header('Content-Type: application/json');
-$pdo=new PDO('pgsql:host=127.0.0.1;port=16432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','phrunner-ci-test-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+$pdo=new PDO('pgsql:host=127.0.0.1;port=16432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','tensekai-runtime-ci-test-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
-if($path==='/setup'){$pdo->exec('CREATE TABLE IF NOT EXISTS phrunner_pool_ci (id int PRIMARY KEY)');echo '{"ok":true}';return;}
+if($path==='/setup'){$pdo->exec('CREATE TABLE IF NOT EXISTS tensekai_pool_ci (id int PRIMARY KEY)');echo '{"ok":true}';return;}
 if($path==='/dirty'){
-    $pdo->exec("SET application_name='private_canary'; CREATE TEMP TABLE phrunner_pool_temp (v int); PREPARE phrunner_pool_probe AS SELECT 1; SELECT pg_advisory_lock(941337)");
-    $pdo->beginTransaction();$pdo->exec('INSERT INTO phrunner_pool_ci VALUES (1)');
+    $pdo->exec("SET application_name='private_canary'; CREATE TEMP TABLE tensekai_pool_temp (v int); PREPARE tensekai_pool_probe AS SELECT 1; SELECT pg_advisory_lock(941337)");
+    $pdo->beginTransaction();$pdo->exec('INSERT INTO tensekai_pool_ci VALUES (1)');
     echo json_encode(['pid'=>(int)$pdo->query('SELECT pg_backend_pid()')->fetchColumn()]);return;
 }
 if($path==='/pgsql'){
-    $c=pg_connect('host=127.0.0.1 port=16432 dbname=phrunner_ci user=phrunner_ci password=phrunner-ci-test-only sslmode=disable',PGSQL_CONNECT_FORCE_NEW);
+    $c=pg_connect('host=127.0.0.1 port=16432 dbname=tensekai_ci user=tensekai_ci password=tensekai-runtime-ci-test-only sslmode=disable',PGSQL_CONNECT_FORCE_NEW);
     $v=pg_fetch_row(pg_query_params($c,'SELECT $1::int+1',[41]));pg_close($c);echo json_encode(['ok'=>(int)$v[0]===42]);return;
 }
 if($path==='/bad'){
-    try {new PDO('pgsql:host=127.0.0.1;port=16432;dbname=phrunner_ci;sslmode=disable','phrunner_ci','incorrect');}
+    try {new PDO('pgsql:host=127.0.0.1;port=16432;dbname=tensekai_ci;sslmode=disable','tensekai_ci','incorrect');}
     catch(PDOException $e){echo '{"rejected":true}';return;}
     echo '{"rejected":false}';return;
 }
-$row=$pdo->query("SELECT pg_backend_pid() AS pid, current_setting('application_name') <> 'private_canary' AS clean, to_regclass('pg_temp.phrunner_pool_temp') IS NULL AS temp_clean, NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='phrunner_pool_probe') AS prepared_clean, NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AS locks_clean, (SELECT count(*) FROM phrunner_pool_ci) AS rows")->fetch(PDO::FETCH_ASSOC);
+$row=$pdo->query("SELECT pg_backend_pid() AS pid, current_setting('application_name') <> 'private_canary' AS clean, to_regclass('pg_temp.tensekai_pool_temp') IS NULL AS temp_clean, NOT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE name='tensekai_pool_probe') AS prepared_clean, NOT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()) AS locks_clean, (SELECT count(*) FROM tensekai_pool_ci) AS rows")->fetch(PDO::FETCH_ASSOC);
 $q=$pdo->prepare('SELECT ?::int + 1');$q->execute([41]);$row['prepared_value']=(int)$q->fetchColumn();
 echo json_encode($row);
 ''')
@@ -68,7 +68,7 @@ echo json_encode($row);
                 with socket.create_connection(('127.0.0.1',16432),timeout=.2):break
             except OSError:time.sleep(.1)
         else:raise AssertionError('pooler not ready')
-        p=spawn([str(BIN),str(app),'18123','4','32'],'phrunner')
+        p=spawn([str(BIN),str(app),'18123','4','32'],'tensekai-runtime')
         for _ in range(100):
             assert p.poll() is None
             try:

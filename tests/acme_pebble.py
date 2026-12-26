@@ -2,13 +2,13 @@
 """Disposable actual Pebble CA; real HTTP-01 responder and root-only Rust test."""
 import json,os,pathlib,shutil,signal,socket,socketserver,ssl,struct,subprocess,sys,tempfile,threading,time,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 TEST=pathlib.Path(sys.argv[1]).resolve()
 assert len(sys.argv) in (2,3)
 EXPORT=pathlib.Path(sys.argv[2]) if len(sys.argv)==3 else None
 assert os.geteuid()==0
 IMAGE='ghcr.io/letsencrypt/pebble:2.10.1@sha256:5080492187bea12909c053d7a2b90a9e95104ef1c82381828e7823db71ce7e54'
-HOSTS=('a.saker.test','b.saker.test')
+HOSTS=('a.tensekai.test','b.tensekai.test')
 # Pebble's resolver uses this loopback-only test DNS server. No public DNS
 # or validation bypass; A records only for the two exact fixture names.
 def dns_reply(data):
@@ -39,14 +39,14 @@ class TCP(socketserver.StreamRequestHandler):
         if response:self.wfile.write(struct.pack('!H',len(response))+response)
 def run(args,**kw):
     return subprocess.run(args,check=True,timeout=60,**kw)
-with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-pebble-',dir='/var/lib') as td:
     base=pathlib.Path(td);base.chmod(0o755)
     challenge=base/'web/.well-known/acme-challenge';challenge.mkdir(parents=True,mode=0o755)
     (base/'deploy').mkdir(mode=0o700)
     # Only ephemeral CA/API keys inside this fixture; never add test roots to
     # host/system trust. The container gets a read-only mount of API material.
     api=base/'api';api.mkdir(mode=0o755)
-    run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=Saker disposable API CA','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout',str(base/'api-ca.key'),'-out',str(base/'api-ca.pem')],capture_output=True)
+    run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=Tensekai disposable API CA','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout',str(base/'api-ca.key'),'-out',str(base/'api-ca.pem')],capture_output=True)
     run(['openssl','req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=localhost','-keyout',str(api/'key.pem'),'-out',str(base/'api.csr')],capture_output=True)
     ext=base/'ext.cnf';ext.write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n')
     run(['openssl','x509','-req','-in',str(base/'api.csr'),'-CA',str(base/'api-ca.pem'),'-CAkey',str(base/'api-ca.key'),'-CAcreateserial','-days','2','-extfile',str(ext),'-out',str(api/'cert.pem')],capture_output=True)
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
     dns_udp=socketserver.ThreadingUDPServer(('127.0.0.1',8053),UDP)
     dns_tcp=socketserver.ThreadingTCPServer(('127.0.0.1',8053),TCP)
     for srv in (dns_udp,dns_tcp):threading.Thread(target=srv.serve_forever,daemon=True).start()
-    name='saker-pebble-'+str(os.getpid())
+    name='tensekai-pebble-'+str(os.getpid())
     log=base/'challenge.log'
     with log.open('wb') as out:
         responder=subprocess.Popen([str(binary),'tls-challenge-serve',str(cfg)],user=65534,group=65534,extra_groups=[],cwd='/',stdout=out,stderr=subprocess.STDOUT)
@@ -88,9 +88,9 @@ with tempfile.TemporaryDirectory(prefix='saker-pebble-',dir='/var/lib') as td:
             if EXPORT is not None:
                 # Root-private ephemeral handoff within this runner only, never
                 # a cache/artifact. Export only the two leaf pairs and trust root.
-                assert EXPORT.is_absolute() and EXPORT.parent==pathlib.Path('/var/lib') and EXPORT.name.startswith('saker-ci-pebble-')
+                assert EXPORT.is_absolute() and EXPORT.parent==pathlib.Path('/var/lib') and EXPORT.name.startswith('tensekai-ci-pebble-')
                 EXPORT.mkdir(mode=0o700)
-                state=base/'deploy/.sakerphp-test-local.acme'
+                state=base/'deploy/.tensekai-test-local.acme'
                 archives=list(state.glob('standby-leaf-*.json'));assert len(archives)==1,archives
                 for label,record in [('first',archives[0]),('second',state/'standby.json')]:
                     directory=json.loads(record.read_text())['directory']

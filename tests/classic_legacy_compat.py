@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unmodified multi-entrypoint PHP: stock and default Saker isolation."""
+"""Unmodified multi-entrypoint PHP: stock and default Tensekai isolation."""
 import concurrent.futures,http.client,json,os,pathlib,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 OUT=ROOT/'benchmark-results/native-legacy-compat';OUT.mkdir(parents=True,exist_ok=True)
@@ -34,7 +34,7 @@ function legacy_response(string $entry):void {
 ''')
     for script in ('index','other'):
         (public/(script+'.php')).write_text("<?php require_once dirname(__DIR__).'/common.php'; require_once dirname(__DIR__).'/common.php'; legacy_response('"+script+"');")
-    for mode in ('stock','saker'):
+    for mode in ('stock','tensekai'):
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         effects=base/(mode+'.effects')
         env=dict(os.environ,TENSEKAI_LEGACY_EFFECTS=str(effects))
@@ -42,7 +42,7 @@ function legacy_response(string $entry):void {
         cfg=base/(mode+'.toml')
         # Deliberately omit php.persistent: default must be classic.
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=2\nmax_inflight=16\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ROOT/"php.ini"))}\nentrypoints=["/index.php","/other.php"]\n')
-        argv=[str(ROOT/'target/release/phrunner'),'--config',str(cfg)]
+        argv=[str(ROOT/'target/release/tensekai-runtime'),'--config',str(cfg)]
         if mode=='stock':argv=[str(ROOT/'.build/php/bin/php'),'-n','-S',f'127.0.0.1:{port}','-t',str(public)]
         with (OUT/(mode+'.log')).open('wb') as log:
             p=subprocess.Popen(argv,cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
@@ -75,5 +75,5 @@ function legacy_response(string $entry):void {
                 if p.poll() is None:p.send_signal(signal.SIGINT)
                 try:p.wait(timeout=20)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
-            if mode=='saker':assert p.returncode==0,p.returncode
+            if mode=='tensekai':assert p.returncode==0,p.returncode
 print('TENSEKAI_DEFAULT_CLASSIC_LEGACY_OK multiple entrypoints, no adapters, isolation, exact-once effects',flush=True)

@@ -6,7 +6,7 @@ version=8.5.13
 prefix="$root/.build/php"
 mkdir -p .build
 patch_id="$(sha256sum "$root/scripts/patch-mysqlnd-handle.py" | cut -d' ' -f1)"
-if [[ -f "$prefix/lib/libphp.a" && -x "$prefix/bin/php-config" && -f "$prefix/.saker-mysqlnd-patch" && "$(cat "$prefix/.saker-mysqlnd-patch")" == "$patch_id" ]]; then
+if [[ -f "$prefix/lib/libphp.a" && -x "$prefix/bin/php-config" && -f "$prefix/.tensekai-mysqlnd-patch" && "$(cat "$prefix/.tensekai-mysqlnd-patch")" == "$patch_id" ]]; then
   echo "PHP already built: $prefix"
   exit 0
 fi
@@ -26,4 +26,4 @@ make -j"$(nproc)"
 make install
 test -f "$prefix/lib/libphp.a"
 "$prefix/bin/php" -n -r 'echo PHP_VERSION, " ZTS=", PHP_ZTS, PHP_EOL; if (!PHP_ZTS) exit(1);'
-printf '%s\n' "$patch_id" > "$prefix/.saker-mysqlnd-patch"
+printf '%s\n' "$patch_id" > "$prefix/.tensekai-mysqlnd-patch"

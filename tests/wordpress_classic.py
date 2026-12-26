@@ -63,7 +63,7 @@ add_action('template_redirect', static function(){
                           f'[php]\nini={json.dumps(str(ROOT / "php.ini"))}\n'
                           'persistent=false\npersistent_auto=false\nentrypoints=["/index.php","/wp-login.php"]\n')
         with log_path.open("wb") as log:
-            cmd = [ROOT / "target/release/phrunner", "--config", config]
+            cmd = [ROOT / "target/release/tensekai-runtime", "--config", config]
             env=dict(os.environ,TENSEKAI_EXPERIMENTAL_INSPECTOR_PHP=str(php))
             with sp.Popen(cmd, env=env, stdout=log, stderr=sp.STDOUT) as server:
                 try:

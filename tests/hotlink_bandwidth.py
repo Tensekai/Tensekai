@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import http.client,json,pathlib,signal,subprocess,tempfile,time
-ROOT=pathlib.Path(__file__).resolve().parents[1];RUNTIME=ROOT/'target/release/phrunner';PORT=18199
-with tempfile.TemporaryDirectory(prefix='saker-hotlink-') as td:
+ROOT=pathlib.Path(__file__).resolve().parents[1];RUNTIME=ROOT/'target/release/tensekai-runtime';PORT=18199
+with tempfile.TemporaryDirectory(prefix='tensekai-hotlink-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True);(pub/'index.html').write_text('public')
     (pub/'assets').mkdir();(pub/'assets'/'data.txt').write_bytes(b'x'*8192)
     cfg=base/'worker.toml';orig=f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n'

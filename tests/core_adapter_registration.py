@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as td:
     root=Path(td)
     app=root/"app"; (app/"public").mkdir(parents=True)
     shutil.copyfile(repo/"adapters/runtime/src/Runtime.php",app/"Runtime.php")
-    (app/".phrunner-generation").write_text("immutable-v1")
+    (app/".tensekai-generation").write_text("immutable-v1")
     (app/"public/index.php").write_text("""<?php
 require dirname(__DIR__).'/Runtime.php';
 \\Tensekai\\Runtime::run(
@@ -52,7 +52,7 @@ require dirname(__DIR__).'/Runtime.php';
             p=subprocess.Popen([str(binary),"--config",str(cfg)],env=case_env,stdout=output,stderr=subprocess.STDOUT)
             try:
                 deadline=time.monotonic()+30
-                while "PHrunner listening on" not in log.read_text():
+                while "Tensekai listening on" not in log.read_text():
                     assert p.poll() is None and time.monotonic()<deadline,log.read_text()
                     time.sleep(.02)
                 ids=[]

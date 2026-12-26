@@ -2,16 +2,16 @@
 """Protected, revision-scoped Madosho.rules state under real isolated cgroups."""
 import http.client,json,os,pathlib,shutil,signal,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-MASTER=ROOT/'target/master/release/phrunner-master'
+MASTER=ROOT/'target/master/release/tensekai-kami'
 PORT=18156
 assert os.geteuid()==0
-parent=pathlib.Path('/sys/fs/cgroup')/f'saker-state-ci-{os.getpid()}'
+parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-state-ci-{os.getpid()}'
 parent.mkdir()
 try:
     (parent/'cgroup.subtree_control').write_text('+cpu +memory +pids')
-    with tempfile.TemporaryDirectory(prefix='saker-state-',dir='/var/lib') as td:
+    with tempfile.TemporaryDirectory(prefix='tensekai-state-',dir='/var/lib') as td:
         base=pathlib.Path(td);base.chmod(0o755)
-        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/phrunner',runtime);runtime.chmod(0o755)
+        runtime=base/'runtime';shutil.copy2(ROOT/'target/release/tensekai-runtime',runtime);runtime.chmod(0o755)
         ini=base/'php.ini';shutil.copy2(ROOT/'php.ini',ini);ini.chmod(0o644)
         sites=[('a.test',23401),('b.test',23402)]
         states={h:base/f'.{h}.toml.{uid}.madosho_rules-state' for h,uid in sites}
@@ -88,15 +88,15 @@ try:
                 wait_for(lambda:logfile.read_text().count('TENSEKAI_HANDOFF_READY')==3)
                 assert get('a.test','/secret.txt')[0]==200 and get('b.test','/secret.txt')[0]==200
             finally:stop(p)
-        assert not list(parent.glob('saker-site-*'))
+        assert not list(parent.glob('tensekai-site-*'))
         # Corrupt committed state must not silently enable a permissive policy.
         states['a.test'].write_text('Deny [')
         rejected=subprocess.run([str(MASTER),'--config',str(cfg)],cwd='/',capture_output=True,timeout=25)
         assert rejected.returncode!=0
-        assert not list(parent.glob('saker-site-*'))
+        assert not list(parent.glob('tensekai-site-*'))
     print('TENSEKAI_MADOSHO_RULES_STATE_OK root-owned state live update worker crash master restart missing source explicit empty reset tenant read veto corrupt state rejection',flush=True)
 finally:
-    for g in parent.glob('saker-site-*'):
+    for g in parent.glob('tensekai-site-*'):
         (g/'cgroup.kill').write_text('1')
         for _ in range(100):
             try:g.rmdir();break

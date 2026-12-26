@@ -9,7 +9,7 @@ The automated HTTPS/TLS/ACME macroarea passed full CI and the closing benchmark 
 Worker [server.tls] certificate and private_key point to protected PEM files outside app root. Standalone listens only loopback; public master controls exact SNI/Host routing and each satellite terminates TLS. In dual mode choose https-only or both; redirect_https on TLS-only site handles bodyless HTTP GET/HEAD. No automatic redirect on both. See [configuration](configuration.md). For administrator rotation:
 
 ```sh
-sudo tensekai tls rotate /etc/sakerphp/master.toml shop.example.com /root/certs/fullchain.pem /root/certs/key.pem /etc/ssl/certs/ca-certificates.crt site-cert-v2.toml
+sudo tensekai tls rotate /etc/tensekai/master.toml shop.example.com /root/certs/fullchain.pem /root/certs/key.pem /etc/ssl/certs/ca-certificates.crt site-cert-v2.toml
 ```
 
 Absolute canonical protected root paths; source key private 0600, validate matching key, trust chain, hostname aliases and remaining validity. New immutable site-group-readable copy and revision, guarded publication and readiness; old certificate remains until successful generation change. Reconcile is idempotent on same leaf, requires later expiry for distinct leaf except initial pending mode. Rotate can intentionally replace with a shorter valid cert. Inspect accepted state; command success means publication requested.
@@ -21,22 +21,22 @@ Use dual public HTTP:80 / HTTPS:443, isolated runtime catalog, protected hot dep
 For first issuance without any certificate use site transport="both", initial_tls=true, acme_webroot, worker server.listen equal to HTTPS endpoint but omit server.tls. HTTP works, HTTPS rejects until validated certificate revision. Once active a certificate-free revision is rejected. See complete example in configuration.md. Do not use this mode for an application that cannot serve HTTP before TLS activation.
 
 ```sh
-sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --plan
-sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --dry-run
-sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com
+sudo tensekai tls issue /etc/tensekai/master.toml shop.example.com admin@example.com --plan
+sudo tensekai tls issue /etc/tensekai/master.toml shop.example.com admin@example.com --dry-run
+sudo tensekai tls issue /etc/tensekai/master.toml shop.example.com admin@example.com
 ```
 
 Plan offline; dry-run contacts staging, never deploys; normal command requests production certificate for all aliases, agrees to CA terms. Native Rust instant-acme pinned 0.8.5, no Certbot required; system OpenSSL and CA bundle remain used for certificate validation. --certbot and --certbot-dry-run explicitly use separately installed Certbot. State is private mode 0700 per-lineage directory adjacent to deploy revisions; account files 0600 separated production/staging, bounded order, exclusive webroot lock, challenge cleanup, unique issued key/cert. Hard kill can leave token file requiring administrator cleanup. Never serve the private state directory. Failed issuance/activation does not overwrite accepted generation. Real CA issuance not yet verified in CI.
 
 ## Automatic renewal
 
-acme_email on site enrolls ACME management; manual certs not enrolled by default. Administrator installs example sakerphp-acme-renew.service/.timer and enables timer after verifying paths:
+acme_email on site enrolls ACME management; manual certs not enrolled by default. Administrator installs example tensekai-acme-renew.service/.timer and enables timer after verifying paths:
 
 ```sh
-sudo tensekai tls renew-all /etc/sakerphp/master.toml --plan
+sudo tensekai tls renew-all /etc/tensekai/master.toml --plan
 sudo systemctl daemon-reload
-sudo systemctl enable --now sakerphp-acme-renew.timer
-sudo journalctl -u sakerphp-acme-renew.service
+sudo systemctl enable --now tensekai-acme-renew.timer
+sudo journalctl -u tensekai-acme-renew.service
 ```
 
 The timer unit files must first be copied into /etc/systemd/system, paths checked; installer automation is pending. renew-all checks enrolled sites, isolates per-site failure and reports aggregate exit status. Current policy candidate changes timer to hourly with jitter. Older verified checkpoint uses 30 days before expiry and twice-daily timer.
@@ -64,9 +64,9 @@ Automatic Certificate Failover: explicit manual-primary + native ACME standby; p
 When an automatic order is due, SakerPHP persists attempt state before the CA call, in root-only 0600 `renewal-attempt.json` inside the private lineage directory. The state is keyed by accepted leaf SHA-256 or `pending`. A crash or failure cannot reset the delay; successive attempts use 1, 2, 4, 8, 16, then 24 hours, with up to 15 minutes jitter capped at 24 hours. The hourly timer may observe the retry later. A different accepted leaf resets the sequence. Do not remove state to bypass CA limits. Explicit administrator issuance is separate. Issuance success records PublicationRequested, not verified deployment. Existing marker/readiness guards still apply. Corrupt or unsafe state fails closed. CA order-specific Retry-After is implemented in the following candidate; ARI refresh Retry-After remains separate. Automatic reuse is implemented by the following candidate; some failure cases still require manual reconciliation.
 
 ```sh
-sudo tensekai tls renew-all /etc/sakerphp/master.toml --status
-sudo tensekai tls issue /etc/sakerphp/master.toml shop.example.com admin@example.com --status
-sudo journalctl -u sakerphp-acme-renew.service
+sudo tensekai tls renew-all /etc/tensekai/master.toml --status
+sudo tensekai tls issue /etc/tensekai/master.toml shop.example.com admin@example.com --status
+sudo journalctl -u tensekai-acme-renew.service
 ```
 
 Status is read-only/offline and reports accepted leaf validity, strategy estimate, pending and retry outcome (Unix seconds); it does not contact the CA or assert live socket state. Journal events: TENSEKAI_ACME_ALERT with level pending, expired, critical (<=24h), warning (<=7 days), or renewal-failed; TENSEKAI_ACME_RETRY_DEFERRED includes attempts and next retry; TENSEKAI_ACME_PUBLICATION_REQUESTED marks successful request. Events may repeat on periodic checks; use system monitoring to deliver notifications. No email/webhook or panel notification delivery yet. Automatic failover is under development in the checkpoint below. Tests cover bounded backoff math, expiry levels and persisted interrupted order deferral without network; CI pending.
@@ -86,10 +86,10 @@ Opt in per site, without ordinary `acme_email`. This initial phase uses administ
 ```toml
 [sites.acme_fallback]
 email = "admin@example.com"
-primary_certificate = "/etc/sakerphp/certs/shop-manual.pem"
-primary_private_key = "/etc/sakerphp/certs/shop-manual.key"
-standby_certificate = "/etc/sakerphp/certs/shop-standby.pem"
-standby_private_key = "/etc/sakerphp/certs/shop-standby.key"
+primary_certificate = "/etc/tensekai/certs/shop-manual.pem"
+primary_private_key = "/etc/tensekai/certs/shop-manual.key"
+standby_certificate = "/etc/tensekai/certs/shop-standby.pem"
+standby_private_key = "/etc/tensekai/certs/shop-standby.key"
 prepare_days = 14
 activation_margin_minutes = 75
 auto_restore = true
@@ -98,8 +98,8 @@ auto_restore = true
 Paths canonical protected and immutable; private keys 0600. Optional trust_ca is a protected administrator-approved CA bundle for the two pre-provisioned pairs (default system trust); native ACME trust is unchanged. The standby may be omitted as a pair, but preparation-due is only an indication in phase 1. A valid primary is preferred outside the activation margin. During margin, a valid standby may replace it; use the lead time to avoid waiting for expiry. Restoration occurs when a new valid configured primary replaces the expired one while standby active and auto_restore=true; false keeps a usable standby, but restores a valid primary if standby becomes unusable. Never silently classify an unknown active leaf; reconcile configuration explicitly. Do not change standby paths while an older standby is still active without explicit reconciliation. No valid eligible certificate produces a critical error without publishing (existing revision remains; explicit server fail-closed expiry guard is a future requirement).
 
 ```sh
-sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --plan
-sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --apply
+sudo tensekai tls failover /etc/tensekai/master.toml shop.example.com --plan
+sudo tensekai tls failover /etc/tensekai/master.toml shop.example.com --apply
 ```
 
 Default is read-only plan, no CA call. Apply publishes a validated revision only when a switch is needed; existing host/key/trust/expiry checks and source hash under publication lock apply. Expiry need not extend active certificate when switching lineages. Inspect actual accepted marker and served certificate; publication-requested is not activation. If marker is pending/rejected, resolve before retry. No automatic timer in phase 1. Offline fixture uses a private trust bundle and simulated acceptance; live switching and native standby CA lifecycle remain pending. CI pending.
@@ -109,8 +109,8 @@ Default is read-only plan, no CA call. Apply publishes a validated revision only
 Omit both `standby_certificate` and `standby_private_key` in the opt-in `[sites.acme_fallback]` table. With the manual primary accepted, invoke:
 
 ```sh
-sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --prepare
-sudo tensekai tls failover /etc/sakerphp/master.toml shop.example.com --plan
+sudo tensekai tls failover /etc/tensekai/master.toml shop.example.com --prepare
+sudo tensekai tls failover /etc/tensekai/master.toml shop.example.com --plan
 ```
 
 `--prepare` checks the preparation lead time and global/site `acme_renewal.enabled`; before due it is a no-op. On first due issuance the native production client uses a distinct standby lineage/account, its own CA hold and persistent local retry/recovery. All aliases, public system trust, key match, validity and unchanged source are verified before committing private `standby.json`; no worker marker change. A previously valid standby is reused, not reissued. Plan/apply can use that native standby with the same existing selection/rotation checks. `trust_ca` applies to manual/pre-provisioned pairs only; native standby always uses system CA trust. If explicit standby paths are set, `--prepare` rejects (no implicit replacement). Corrupt state or source mismatch requires admin review. Logs TENSEKAI_TLS_STANDBY_READY, NOT_DUE, DISABLED, CA_DEFERRED and RETRY_DEFERRED identify outcome; READY means stored, not activated. No new TOML keys. Independent standby renewal (including if expired), automatic scheduler and live fail-closed switching remain subsequent work. Offline tests exercise protected CA hold and untrusted/tampered material; positive real CA issuance remains unverified. CI pending.
@@ -129,8 +129,8 @@ Default `reject_expired = false` preserves normal TLS behavior: clients that val
 
 ```toml
 [server.tls]
-certificate = "/etc/sakerphp/certs/site.pem"
-private_key = "/etc/sakerphp/certs/site.key"
+certificate = "/etc/tensekai/certs/site.pem"
+private_key = "/etc/tensekai/certs/site.key"
 reject_expired = true
 ```
 
@@ -142,15 +142,15 @@ Opt in at master level, before `[[sites]]`:
 
 ```toml
 [tls_notifications]
-directory = "/var/lib/sakerphp/tls-notifications"
-hook = "/usr/local/sbin/sakerphp-tls-alert"
+directory = "/var/lib/tensekai/tls-notifications"
+hook = "/usr/local/sbin/tensekai-tls-alert"
 ```
 
 Pre-create dedicated root-owned 0700 directory and keep ancestors protected. Hook is optional, protected canonical root-owned executable. Without it events remain queued. External email/webhook/monitoring integration is an administrator-supplied executable (no provider bundled), invoked as root with only absolute private JSON path as argument, PATH=/usr/bin:/bin, LC_ALL=C, no inherited environment/stdin/output. Return 0 only after acceptance; use protected provider credentials outside queue. Events schema v1: id, host, kind, optional detail and expires (Unix seconds), created (Unix seconds); no private keys, email or CA account credentials. Kind includes active-warning/critical/expired, standby-warning/critical/expired, certificate-pending, renewal-failed, standby-failed, failover-failed/unavailable, failover-publication-requested (not activation). Scheduled failures and active/standby expiry observed during applicable renewal/selection operations; disabled non-fallback renewals are not actively monitored by this feature. Plan/status never enqueue. Dedup by host/kind/detail/expiry and UTC hour (warning UTC day); may repeat at bucket boundary. Queue max 4096 JSON events, failures to queue are logged nonfatal. Independent delivery up to 16 oldest pending per invocation, ten-second hook timeout plus one-second termination grace, retries unsuccessful on subsequent runs; delivered IDs retained 48h and cleaned on delivery runs. At least once: deduplicate by id at receiver if a process crashes between successful external send and local receipt. No notification hook runs in serving or renewal/selector process. Optional five-minute sample timer, explicit installation; see deployment README.
 
 ```sh
-sudo tensekai tls notify /etc/sakerphp/master.toml --status
-sudo tensekai tls notify /etc/sakerphp/master.toml
+sudo tensekai tls notify /etc/tensekai/master.toml --status
+sudo tensekai tls notify /etc/tensekai/master.toml
 ```
 
 No full monitoring guarantee: failed queue writes, absent scheduler or hook, and disabled CA policy can prevent alerts. Inspect journal and outbox status. CI pending; actual provider/systemd deployment remains unverified.

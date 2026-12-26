@@ -36,14 +36,14 @@ try {
 
     // Destructive fault-injection fixture, used only by the disposable CI runner.
     if($path==='/fault-prepare'){
-        $p->exec('DROP TABLE IF EXISTS phrunner_native_fault');
-        $p->exec('CREATE TABLE phrunner_native_fault (id INT PRIMARY KEY, payload VARCHAR(32)) ENGINE=InnoDB');
+        $p->exec('DROP TABLE IF EXISTS tensekai_native_fault');
+        $p->exec('CREATE TABLE tensekai_native_fault (id INT PRIMARY KEY, payload VARCHAR(32)) ENGINE=InnoDB');
         echo json_encode(['id'=>$id]);return;
     }
     if($path==='/fault-transaction'){
         $p->beginTransaction();
-        $p->exec("INSERT INTO phrunner_native_fault VALUES (1,'must rollback')");
-        $p->exec("SET @phrunner_native_fault='must disappear'");
+        $p->exec("INSERT INTO tensekai_native_fault VALUES (1,'must rollback')");
+        $p->exec("SET @tensekai_native_fault='must disappear'");
         try{
             $p->query('SELECT SLEEP(15)')->fetchColumn();
         }catch(PDOException $e){
@@ -52,31 +52,31 @@ try {
         throw new RuntimeException('interrupted query unexpectedly succeeded');
     }
     if($path==='/fault-recover'){
-        check($p->query('SELECT @phrunner_native_fault')->fetchColumn()===null,'failed session variable leaked');
-        check((int)$p->query('SELECT COUNT(*) FROM phrunner_native_fault')->fetchColumn()===0,'failed transaction committed');
+        check($p->query('SELECT @tensekai_native_fault')->fetchColumn()===null,'failed session variable leaked');
+        check((int)$p->query('SELECT COUNT(*) FROM tensekai_native_fault')->fetchColumn()===0,'failed transaction committed');
         $p->beginTransaction();
         // Same PK proves the old transaction no longer owns the row lock.
-        $p->exec("INSERT INTO phrunner_native_fault VALUES (1,'recovered')");
+        $p->exec("INSERT INTO tensekai_native_fault VALUES (1,'recovered')");
         $p->commit();
         echo json_encode(['id'=>$id,'ok'=>true]);return;
     }
 
     if($path==='/fault-commit'){
         $p->beginTransaction();
-        $p->exec("INSERT INTO phrunner_native_fault VALUES (1,'committed')");
+        $p->exec("INSERT INTO tensekai_native_fault VALUES (1,'committed')");
         try{$p->commit();}
         catch(PDOException $e){echo json_encode(['id'=>$id,'failed'=>true]);return;}
         throw new RuntimeException('lost acknowledgement unexpectedly succeeded');
     }
     if($path==='/fault-commit-verify'){
-        check((int)$p->query('SELECT COUNT(*) FROM phrunner_native_fault')->fetchColumn()===1,'unexpected replay or lost committed row');
-        check($p->query('SELECT payload FROM phrunner_native_fault WHERE id=1')->fetchColumn()==='committed','commit not persisted');
+        check((int)$p->query('SELECT COUNT(*) FROM tensekai_native_fault')->fetchColumn()===1,'unexpected replay or lost committed row');
+        check($p->query('SELECT payload FROM tensekai_native_fault WHERE id=1')->fetchColumn()==='committed','commit not persisted');
         echo json_encode(['id'=>$id,'ok'=>true]);return;
     }
     if($path==='/fault-verify'){
-        check($p->query('SELECT payload FROM phrunner_native_fault WHERE id=1')->fetchColumn()==='recovered','recovered commit missing');
-        check((int)$p->query('SELECT COUNT(*) FROM phrunner_native_fault')->fetchColumn()===1,'unexpected replay or extra row');
-        $p->exec('DROP TABLE phrunner_native_fault');
+        check($p->query('SELECT payload FROM tensekai_native_fault WHERE id=1')->fetchColumn()==='recovered','recovered commit missing');
+        check((int)$p->query('SELECT COUNT(*) FROM tensekai_native_fault')->fetchColumn()===1,'unexpected replay or extra row');
+        $p->exec('DROP TABLE tensekai_native_fault');
         echo json_encode(['id'=>$id,'ok'=>true]);return;
     }
     if($path==='/metadata'){
@@ -86,30 +86,30 @@ try {
     }
     if($path==='/mutate'){
         $baseline=$p->query($q)->fetch(PDO::FETCH_NUM);
-        $p->exec('DROP TABLE IF EXISTS phrunner_native_test');
-        $p->exec('CREATE TABLE phrunner_native_test (id INT PRIMARY KEY, payload VARBINARY(64)) ENGINE=InnoDB');
-        $p->exec("SET @phrunner_native_secret='must disappear'");
-        $p->exec('CREATE TEMPORARY TABLE phrunner_native_temp(id INT)');
+        $p->exec('DROP TABLE IF EXISTS tensekai_native_test');
+        $p->exec('CREATE TABLE tensekai_native_test (id INT PRIMARY KEY, payload VARBINARY(64)) ENGINE=InnoDB');
+        $p->exec("SET @tensekai_native_secret='must disappear'");
+        $p->exec('CREATE TEMPORARY TABLE tensekai_native_temp(id INT)');
         $p->exec("SET time_zone='+03:00'");
-        check((int)$p->query("SELECT GET_LOCK('phrunner_native_reset_lock',0)")->fetchColumn()===1,'named lock not acquired');
+        check((int)$p->query("SELECT GET_LOCK('tensekai_native_reset_lock',0)")->fetchColumn()===1,'named lock not acquired');
         $p->exec("SET NAMES latin1");
         $p->exec("USE information_schema");
-        $p->exec("USE phrunner_ci");
+        $p->exec("USE tensekai_ci");
         $p->beginTransaction();
-        $st=$p->prepare('INSERT INTO phrunner_native_test VALUES (?,?)');
+        $st=$p->prepare('INSERT INTO tensekai_native_test VALUES (?,?)');
         $st->execute([1,"binary\0value"]);$st=null;
         $p->exec("USE information_schema");
         echo json_encode(['id'=>$id,'baseline'=>$baseline]);return;
     }
     if($path==='/verify'){
-        check($p->query('SELECT @phrunner_native_secret')->fetchColumn()===null,'variable leaked');
-        check((int)$p->query("SELECT IS_FREE_LOCK('phrunner_native_reset_lock')")->fetchColumn()===1,'named lock leaked');
-        check((int)$p->query('SELECT COUNT(*) FROM phrunner_native_test')->fetchColumn()===0,'transaction leaked');
-        try{$p->query('SELECT * FROM phrunner_native_temp');throw new RuntimeException('temp table leaked');}
+        check($p->query('SELECT @tensekai_native_secret')->fetchColumn()===null,'variable leaked');
+        check((int)$p->query("SELECT IS_FREE_LOCK('tensekai_native_reset_lock')")->fetchColumn()===1,'named lock leaked');
+        check((int)$p->query('SELECT COUNT(*) FROM tensekai_native_test')->fetchColumn()===0,'transaction leaked');
+        try{$p->query('SELECT * FROM tensekai_native_temp');throw new RuntimeException('temp table leaked');}
         catch(PDOException $e){check($e->getCode()==='42S02','wrong SQLSTATE');}
         $st=$p->prepare('WITH x AS (SELECT CAST(? AS BINARY) AS b) SELECT b FROM x');
         $st->execute(["binary\0value"]);check($st->fetchColumn()==="binary\0value",'native prepare mismatch');
-        $st=null;$p->exec('DROP TABLE phrunner_native_test');
+        $st=null;$p->exec('DROP TABLE tensekai_native_test');
         echo json_encode(['id'=>$id,'baseline'=>$p->query($q)->fetch(PDO::FETCH_NUM)]);return;
     }
     if($path==='/large'){
@@ -124,10 +124,10 @@ try {
         echo json_encode(['ok'=>true,'id'=>$id,'bytes'=>strlen($payload)]);return;
     }
     if($path==='/stress'){
-        check($p->query('SELECT @phrunner_native_token')->fetchColumn()===null,'prior request token leaked');
+        check($p->query('SELECT @tensekai_native_token')->fetchColumn()===null,'prior request token leaked');
         $token=(string)($_GET['token']??'');
-        $st=$p->prepare('SET @phrunner_native_token = ?');$st->execute([$token]);$st=null;
-        check($p->query('SELECT @phrunner_native_token')->fetchColumn()===$token,'wrong request token');
+        $st=$p->prepare('SET @tensekai_native_token = ?');$st->execute([$token]);$st=null;
+        check($p->query('SELECT @tensekai_native_token')->fetchColumn()===$token,'wrong request token');
         echo json_encode(['id'=>$id,'token'=>$token]);return;
     }
     http_response_code(404);echo '{}';

@@ -37,7 +37,7 @@ if ($path==='/stream' || $path==='/fatal' || $path==='/disconnect') {
         conn=http.client.HTTPConnection('127.0.0.1',18091,timeout=12)
         conn.request(method,path);return conn,conn.getresponse()
     with (OUT/'stream-server.log').open('wb') as log:
-        p=subprocess.Popen([str(ROOT/'target/release/phrunner'),str(app),'18091','2','16'],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
+        p=subprocess.Popen([str(ROOT/'target/release/tensekai-runtime'),str(app),'18091','2','16'],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
         try:
             for _ in range(100):
                 assert p.poll() is None

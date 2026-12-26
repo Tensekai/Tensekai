@@ -112,8 +112,8 @@ else:
                     if (!$pdo instanceof \PDO) throw new \RuntimeException('Missing native PDO');
                     $search=$operation==='search-raw';
                     $stmt=$pdo->prepare($search
-                        ? 'SELECT p.id,p.title,a.name AS author FROM phrunner_bench_posts p JOIN phrunner_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25'
-                        : 'SELECT id,name FROM phrunner_bench_authors WHERE id=?');
+                        ? 'SELECT p.id,p.title,a.name AS author FROM tensekai_bench_posts p JOIN tensekai_bench_authors a ON a.id=p.author_id WHERE p.id>=? ORDER BY p.id LIMIT 25'
+                        : 'SELECT id,name FROM tensekai_bench_authors WHERE id=?');
                     if (!$stmt) throw new \RuntimeException('PDO prepare failed');
                     try {
                         $stmt->bindValue(1,$search?100:42,\PDO::PARAM_INT);
@@ -145,7 +145,7 @@ import sys
 framework, root=sys.argv[1:]
 path=Path(root)/'public/index.php'
 source=path.read_text()
-anchor='$warm=phrunner_run_once(static function(){'
+anchor='$warm=tensekai_run_once(static function(){'
 assert source.count(anchor)==1
 adapter=(r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
     require_once dirname(__DIR__).'/vendor/autoload.php';
@@ -236,23 +236,23 @@ PHP_REGISTER
 case "$driver" in
  none) exit 0;;
  mysql)
-  docker run -d --name saker-fixture-db --network host -e MYSQL_ROOT_PASSWORD=phrunner-ci-root-only -e MYSQL_DATABASE=phrunner_ci -e MYSQL_USER=phrunner_ci -e MYSQL_PASSWORD=phrunner-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
-  for i in {1..90}; do docker exec saker-fixture-db mysql -N -B -h127.0.0.1 -P13306 -uphrunner_ci -pphrunner-ci-test-only phrunner_ci -e 'SELECT 1' && break; sleep 1; done
-  docker exec saker-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e 'SELECT VERSION(),@@GLOBAL.innodb_flush_log_at_trx_commit,@@GLOBAL.sync_binlog,@@GLOBAL.log_bin;' | tee "$out/db-durability.tsv"
-  test "$(docker exec saker-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e "SELECT CONCAT(@@GLOBAL.innodb_flush_log_at_trx_commit,'/',@@GLOBAL.sync_binlog);")" = 1/1
-  export TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=phrunner_ci;charset=utf8mb4'
+  docker run -d --name tensekai-fixture-db --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+  for i in {1..90}; do docker exec tensekai-fixture-db mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -pphrunner-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+  docker exec tensekai-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e 'SELECT VERSION(),@@GLOBAL.innodb_flush_log_at_trx_commit,@@GLOBAL.sync_binlog,@@GLOBAL.log_bin;' | tee "$out/db-durability.tsv"
+  test "$(docker exec tensekai-fixture-db mysql -N -B -uroot -pphrunner-ci-root-only -e "SELECT CONCAT(@@GLOBAL.innodb_flush_log_at_trx_commit,'/',@@GLOBAL.sync_binlog);")" = 1/1
+  export TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4'
  ;;
  postgres)
-  docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on
-  for i in {1..90}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
-  docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc "SELECT version(); SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('full_page_writes')" | tee "$out/db-durability.tsv"
+  docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on
+  for i in {1..90}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+  docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc "SELECT version(); SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('full_page_writes')" | tee "$out/db-durability.tsv"
   grep -Fx on/on/on "$out/db-durability.tsv"
-  export TENSEKAI_BENCH_DSN='pgsql:host=127.0.0.1;port=15432;dbname=phrunner_ci;sslmode=disable'
+  export TENSEKAI_BENCH_DSN='pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable'
  ;;
  *) exit 2;;
 esac
-docker image inspect "$(docker inspect --format '{{.Image}}' saker-fixture-db)" \
+docker image inspect "$(docker inspect --format '{{.Image}}' tensekai-fixture-db)" \
   --format '{{.Id}} {{json .RepoDigests}}' > "$out/db-image.txt"
-export TENSEKAI_BENCH_USER=phrunner_ci TENSEKAI_BENCH_PASSWORD=phrunner-ci-test-only TENSEKAI_BENCH_SEED=disposable-only TENSEKAI_BENCH_PERSISTENT=0
+export TENSEKAI_BENCH_USER=tensekai_ci TENSEKAI_BENCH_PASSWORD=tensekai-runtime-ci-test-only TENSEKAI_BENCH_SEED=disposable-only TENSEKAI_BENCH_PERSISTENT=0
 "$php" -n applications/mysql-benchmark/seed.php
 

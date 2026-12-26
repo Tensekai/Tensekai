@@ -2,9 +2,9 @@
 """Bounded static conditional/range/cache semantics, no PHP initialization."""
 import http.client,json,os,pathlib,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-RUNTIME=ROOT/'target/release/phrunner'
+RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18192
-with tempfile.TemporaryDirectory(prefix='saker-static-http-') as td:
+with tempfile.TemporaryDirectory(prefix='tensekai-static-http-') as td:
     base=pathlib.Path(td);app=base/'app';public=app/'public';public.mkdir(parents=True)
     asset=public/'asset.txt';body=b'0123456789';asset.write_bytes(body)
     old=int(time.time())-120;os.utime(asset,(old,old))

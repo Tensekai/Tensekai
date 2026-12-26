@@ -2,7 +2,7 @@
 """Direct origin admission must follow buffered response ownership."""
 import http.client,pathlib,signal,socket,subprocess,tempfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BIN=ROOT/'target/release/phrunner'
+BIN=ROOT/'target/release/tensekai-runtime'
 SIZE=12*1024*1024
 PORT=18126
 with tempfile.TemporaryDirectory() as td:

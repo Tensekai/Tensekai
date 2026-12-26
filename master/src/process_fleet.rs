@@ -129,7 +129,7 @@ impl Fleet{
             processes.extend(prepare(&root,&parent,e.uid,e.gid,site.php_cli.as_ref(),vec![e.spec.clone()])?);
         }
         let stop=Arc::new(AtomicBool::new(false));let signal=stop.clone();
-        let thread=thread::Builder::new().name("saker-process-manager".into()).spawn(move||{
+        let thread=thread::Builder::new().name("tensekai-process-manager".into()).spawn(move||{
             for (p,auto) in &mut processes{
                 if signal.load(Ordering::Acquire){break}
                 if p.boot(*auto).is_err(){eprintln!("TENSEKAI_PROCESS_BOOT_FAILED");}
@@ -194,7 +194,7 @@ mod integration{
     #[ignore="requires root and delegated Linux cgroup v2"]
     fn live_cli_registry_and_restore(){
         assert_eq!(unsafe{libc::geteuid()},0);
-        let name=format!("saker-process-ci-{}",std::process::id());
+        let name=format!("tensekai-process-ci-{}",std::process::id());
         let root=Path::new("/var/lib").join(&name);
         let parent=Path::new("/sys/fs/cgroup").join(&name);
         DirBuilder::new().mode(0o700).create(&root).unwrap();

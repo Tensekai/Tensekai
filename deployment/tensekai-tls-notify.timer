@@ -4,7 +4,7 @@ Description=Deliver SakerPHP TLS notifications every five minutes
 [Timer]
 OnCalendar=*:0/5
 Persistent=true
-Unit=sakerphp-tls-notify.service
+Unit=tensekai-tls-notify.service
 
 [Install]
 WantedBy=timers.target

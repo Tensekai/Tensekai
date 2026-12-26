@@ -14,8 +14,8 @@ try:
     with tempfile.TemporaryDirectory(prefix="tensekai-k128-", dir="/var/lib") as td:
         base = pathlib.Path(td)
         base.chmod(0o755)
-        binary = base / "phrunner"
-        master_binary = base / "phrunner-master"
+        binary = base / "tensekai-runtime"
+        master_binary = base / "tensekai-kami"
         for src, dst in ((runtime, binary), (master, master_binary)):
             shutil.copy2(src, dst)
             dst.chmod(0o755)
@@ -38,17 +38,17 @@ try:
             app = base / name
             (app / "public").mkdir(parents=True)
             (app / "Madosho").write_text("isekai=true\n")
-            (app / ".phrunner-generation").write_text("1\n")
+            (app / ".tensekai-generation").write_text("1\n")
             (app / "cache-probe.php").write_text("<?php return true;")
             (app / "public/asset.json").write_text(json.dumps({"asset":version}))
             (app / "version.php").write_text("<?php return " + json.dumps(version) + ";")
             (app / "public/index.php").write_text("""<?php
 final class DeployState { public static int $n = 0; }
-$boot = saker_run_once(static function() {
+$boot = tensekai_run_once(static function() {
     %s
     return ['version' => require dirname(__DIR__).'/version.php', 'id' => bin2hex(random_bytes(12))];
 });
-saker_on_request(static function() use ($boot) {
+tensekai_on_request(static function() use ($boot) {
     if (DeployState::$n !== 0) throw new LogicException('dirty state');
     DeployState::$n = 1;
     // Realpath uses libc-backed allocations, outside the Zend epoch.
@@ -158,7 +158,7 @@ saker_on_request(static function() use ($boot) {
                 os.chown(signals / "finish", uid, gid)
                 t.join(12)
                 assert not errors and len(slow_result) == 1 and slow_result[0]["version"] == "one" and slow_result[0]["pid"] == old["pid"], (errors, slow_result)
-                group = parent / f"saker-site-{uid}"
+                group = parent / f"tensekai-site-{uid}"
                 wait_for(lambda: not (group / "generation-0").exists())
                 assert "TENSEKAI_DEPLOY_DRAIN_TIMEOUT" not in log.read_text()
                 assert "TENSEKAI_DEPLOY_DRAIN_FAILED" not in log.read_text()
@@ -188,7 +188,7 @@ saker_on_request(static function() use ($boot) {
                 if t is not None: t.join(5)
                 print(log.read_text(), end="")
             assert p.returncode == 0, p.returncode
-            assert not list(parent.glob("saker-site-*"))
+            assert not list(parent.glob("tensekai-site-*"))
         # Automatic source publication uses a separate tenant-writable tree;
         # the active generation is always the protected copy, never this tree.
         with tempfile.TemporaryDirectory(prefix="tensekai-source-", dir="/var/lib") as incoming:
@@ -319,9 +319,9 @@ saker_on_request(static function() use ($boot) {
                     except subprocess.TimeoutExpired:p.kill();p.wait()
                     print(log.read_text(),end="")
                 assert p.returncode==0, p.returncode
-                assert not list(parent.glob("saker-site-*"))
+                assert not list(parent.glob("tensekai-site-*"))
 finally:
-    for group in parent.glob("saker-site-*"):
+    for group in parent.glob("tensekai-site-*"):
         (group / "cgroup.kill").write_text("1")
         for leaf in group.glob("generation-*"):
             for _ in range(100):
