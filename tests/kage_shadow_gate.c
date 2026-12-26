@@ -57,12 +57,13 @@ static void worker(int imagefd,const unsigned char *ref,int mode,int rank,int re
     _exit(0);
 }
 static void run_mode(int fd,const unsigned char *ref,int mode,const char *name){
-    int ready[2],go[2];assert(!pipe(ready)&&!pipe(go));pid_t ids[WORKERS];
+    int ready[2],go[WORKERS][2];assert(!pipe(ready));pid_t ids[WORKERS];
+    for(int i=0;i<WORKERS;i++)assert(!pipe(go[i]));
     for(int i=0;i<WORKERS;i++){
         ids[i]=fork();assert(ids[i]>=0);
-        if(!ids[i]){close(ready[0]);close(go[1]);worker(fd,ref,mode,i,ready[1],go[0]);}
+        if(!ids[i]){close(ready[0]);for(int j=0;j<WORKERS;j++){close(go[j][1]);if(j!=i)close(go[j][0]);}worker(fd,ref,mode,i,ready[1],go[i][0]);}
     }
-    close(ready[1]);close(go[0]);
+    close(ready[1]);for(int i=0;i<WORKERS;i++)close(go[i][0]);
     const char *phases[]={"prewarmed","before_k128","after_k128","after_257"};
     for(int phase=0;phase<4;phase++){
         for(int i=0;i<WORKERS;i++){
@@ -72,9 +73,9 @@ static void run_mode(int fd,const unsigned char *ref,int mode,const char *name){
         }
         long sum=pss(getpid());for(int i=0;i<WORKERS;i++)sum+=pss(ids[i]);
         printf("KAGE_MEMORY mode=%s phase=%s pss_kib=%ld worlds=%d\n",name,phases[phase],sum,WORKERS*WORLDS);fflush(stdout);
-        for(int i=0;i<WORKERS;i++){unsigned char b=1;assert(write(go[1],&b,1)==1);}
+        for(int i=0;i<WORKERS;i++){unsigned char b=1;assert(write(go[i][1],&b,1)==1);}
     }
-    close(go[1]);close(ready[0]);
+    for(int i=0;i<WORKERS;i++)close(go[i][1]);close(ready[0]);
     for(int i=0;i<WORKERS;i++){int st;assert(waitpid(ids[i],&st,0)==ids[i]&&WIFEXITED(st)&&WEXITSTATUS(st)==0);}
     printf("KAGE_MODE_OK %s\n",name);fflush(stdout);
 }

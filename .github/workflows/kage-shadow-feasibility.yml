@@ -1,7 +1,7 @@
 name: Kage cross-process shadow memory feasibility (no PHP runtime changes)
 on:
   push:
-    branches: [ci/kage-shadow-feasibility-20261226]
+    branches: [ci/kage-shadow-barrier-retry-20261226]
   workflow_dispatch:
 permissions:
   contents: read
