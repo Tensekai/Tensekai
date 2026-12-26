@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
     root=pathlib.Path(tmp);template=root/'template';template.mkdir()
     (template/'composer.json').write_text(json.dumps({'name':'tensekai/plain-qualification','require':{'tensekai/adapter-php':'dev-candidate'},
        'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{'tensekai/adapter-php':'dev-candidate'}}}]}))
-    sp.run([str(runtime/'php'),'-n',shutil.which('composer'),'--working-dir='+str(template),'install','--no-dev','--no-interaction','--no-scripts','--prefer-dist'],check=True,timeout=120)
+    sp.run([str(runtime/'php-cli'),'-n',shutil.which('composer'),'--working-dir='+str(template),'install','--no-dev','--no-interaction','--no-scripts','--prefer-dist'],check=True,timeout=120)
     shutil.copy2(template/'composer.lock',out/'composer.lock')
     installed=json.loads((template/'vendor/composer/installed.json').read_text())
     assert any(x['name']=='tensekai/adapter-php' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in installed['packages'])

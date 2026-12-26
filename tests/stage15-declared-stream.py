@@ -101,7 +101,7 @@ for mixed in (False,True):
 $app=require 'bootstrap/app.php';
 $app->instance('request',\Illuminate\Http\Request::create('/'));
 $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
-        sp.run([str(runtime/'php'),'-c',str(ini),'-r',neutral_boot],cwd=app,env=env,check=True,timeout=90)
+        sp.run([str(runtime/'php-cli' if (runtime/'php-cli').exists() else runtime/'php'),'-c',str(ini),'-r',neutral_boot],cwd=app,env=env,check=True,timeout=90)
         for manifest in ('packages.php','services.php'):
             assert (app/'bootstrap/cache'/manifest).is_file(),manifest
     p=port();label='mixed' if mixed else 'single';logpath=out/('stream-'+label+'.log')
