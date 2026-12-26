@@ -140,13 +140,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: probe-owner-pgo-runtime
-          path: runtime
-      - name: Verify runtime and install dependencies
+          name: packaged-unified-release
+          path: release
+      - name: Extract the actual distributable archive with no diagnostic php alias
         run: |
-          (cd runtime; sha256sum -c SHA256SUMS)
-          test "$(cat runtime/core-sha.txt)" = "$GITHUB_SHA"
-          chmod +x runtime/phrunner runtime/php
+          set -euo pipefail
+          (cd release; sha256sum -c phrunner-linux-x86_64.tar.gz.sha256)
+          mkdir -p runtime
+          tar -xzf release/phrunner-linux-x86_64.tar.gz -C runtime --strip-components=1
+          jq -e --arg sha "$GITHUB_SHA" '.release == $sha' runtime/release-manifest.json
+          test -x runtime/phrunner && test -x runtime/php-cli && test ! -e runtime/php
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          test "$(sha256sum runtime/phrunner | cut -d' ' -f1)" = "$(jq -r '.files.phrunner.sha256' runtime/release-manifest.json)"
+          test "$(sha256sum runtime/php-cli | cut -d' ' -f1)" = "$(jq -r '.files["php-cli"].sha256' runtime/release-manifest.json)"
+      - name: Install runtime dependencies
+        run: |
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time

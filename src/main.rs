@@ -1198,7 +1198,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if requested&&scripts.len()==1&&unsafe{libc::geteuid()}!=0{
                     use std::os::unix::fs::MetadataExt;
                     let executable=std::fs::canonicalize(std::env::current_exe()?)?;
-                    let cli=executable.parent().ok_or("runtime directory")?.join("php");
+                    let runtime_dir=executable.parent().ok_or("runtime directory")?;
+                    // Installed releases and managed runtime catalogs ship php-cli.
+                    // Qualification archives retain their historic php filename.
+                    let packaged_cli=runtime_dir.join("php-cli");
+                    let cli=match std::fs::symlink_metadata(&packaged_cli){
+                        Ok(_)=>packaged_cli,
+                        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>runtime_dir.join("php"),
+                        Err(e)=>return Err(e.into()),
+                    };
                     let cli=std::fs::canonicalize(cli).ok().filter(|p|!p.starts_with(&root));
                     if let Some(cli)=cli.filter(|p|std::fs::metadata(p).is_ok_and(|meta|
                         meta.is_file()&&(meta.uid()==0||meta.uid()==unsafe{libc::geteuid()})&&meta.mode()&0o6022==0&&meta.mode()&0o111!=0)){
@@ -1219,7 +1227,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let app_fleet=if scripts.len()>1&&app_ipc_sock.is_none()&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()&&unsafe{libc::geteuid()}!=0{
         use std::os::unix::fs::MetadataExt;
         let executable=std::fs::canonicalize(std::env::current_exe()?)?;
-        let cli=executable.parent().ok_or("runtime directory")?.join("php");
+        let runtime_dir=executable.parent().ok_or("runtime directory")?;
+                    // Installed releases and managed runtime catalogs ship php-cli.
+                    // Qualification archives retain their historic php filename.
+                    let packaged_cli=runtime_dir.join("php-cli");
+                    let cli=match std::fs::symlink_metadata(&packaged_cli){
+                        Ok(_)=>packaged_cli,
+                        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>runtime_dir.join("php"),
+                        Err(e)=>return Err(e.into()),
+                    };
         let cli=std::fs::canonicalize(cli).ok().filter(|p|!p.starts_with(&root)&&std::fs::metadata(p).is_ok_and(|meta|
             meta.is_file()&&(meta.uid()==0||meta.uid()==unsafe{libc::geteuid()})&&meta.mode()&0o6022==0&&meta.mode()&0o111!=0));
         let root_fd=std::fs::File::open(&root)?;

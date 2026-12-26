@@ -28,7 +28,11 @@ jobs:
             echo 'publish=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          if [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" != "$SHA" ]]; then
+            echo "Superseded checkpoint; refusing to publish a stale package."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo 'Release already exists; not replacing it.'
             test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"

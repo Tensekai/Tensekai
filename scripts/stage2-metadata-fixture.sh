@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 framework="$1"; driver="$2"; runtime="$3"; out="$4"
-php="$runtime/php"
+php="$runtime/php-cli"
+if [[ ! -e "$php" ]]; then php="$runtime/php"; fi
 export SAKER_FIXTURE_DB=1
 if [[ "$driver" == none ]]; then export SAKER_FIXTURE_DB=0; fi
 export SAKER_FIXTURE_DB_ENGINE="$driver"
