@@ -9,7 +9,7 @@
 | server | table, optional | Defaults below |
 | server.listen | socket string, 127.0.0.1:8080 | Nonzero loopback for standalone; managed public endpoint matches master |
 | server.php_threads | integer, available CPU count capped 128 (fallback 4) | 1–128; static-only does not start PHP threads |
-| server.max_inflight | integer, max(128, threads*4) | threads–4096 |
+| server.max_inflight | integer, max(128, threads*4) normally | threads–4096; explicit php.isekai table defaults to threads × count and requires exact equality; registered snapshot default width 32 requires at least threads × width |
 | server.hosts | string array, [] | Up to 128 valid DNS/IPv4 names; managed explicit nonempty exact allowlist |
 | server.tls | optional table | certificate + private_key required if present |
 | server.tls.certificate | path | PEM, regular file outside application root |
@@ -31,12 +31,12 @@
 | php.persistent | bool, false | Experimental callback mode, single /index.php |
 | php.persistent_bootstrap | optional path | Legacy separate private PHP bootstrap, relative to app root; conflicts with persistent=true |
 | php.persistent_auto | bool, false | Legacy automatic registration experiment. Requires PHP entrypoints; conflicts with explicit persistent or persistent_bootstrap. Do not use for normal Madosho admission. |
-| php.persistent_watch_exclude | optional path array | Validated observer exclusions; cannot exclude protected entrypoint/declaration. See persistent_watch.rs. |
-| php.restore_verify_interval | positive integer, 1024 | Supplementary complete-byte verification period; mandatory restore always executes. |
+| php.persistent_watch_exclude | optional path array | Up to 128 relative normalized paths, <=1024 bytes each; excludes cannot cover public/index.php or generation marker. Default excludes .git, node_modules, storage/logs, storage/framework/cache, storage/framework/sessions, storage/framework/views, public/uploads, routing error log. Do not hide deployed application source. See persistent_watch.rs. |
+| php.restore_verify_interval | positive integer, 1024 | Supplementary complete-byte verification period; mandatory restore always executes. Non-default values rejected outside registered snapshot/fleet or restricted owner diagnostics. |
 | php.restore_verify_step | integer, 1 | Additional checks per interval, 0 through interval. Zero disables supplementary sampling only. |
 | php.isekai.count | integer, 32 when table supplied | Parser 1–32; registered production Isekai requires 2–32 prewarmed worlds. Explicit table requires persistent=true, 1–4 owners and no automatic/alternate bootstrap. |
 | php.isekai.prewarm | optional integer, defaults count | Parser 0..count; production requires exactly count. |
-| php.isekai.adaptive | bool, true | Historical experimental selection; not a promise of dynamic production world resizing. |
+| php.isekai.adaptive | bool, true | Historical experimental selection; not a promise of dynamic production world resizing. Use default registered admission; see [tuning](tuning.md). |
 
 
 Extension and locked lists require PHP entrypoints. Classic default supports normal PHP; persistent mode requires its adapter and private .phrunner-generation marker, see [PHP guide](php-databases.md). TLS settings for first pending managed ACME site differ: omit server.tls initially while server.listen remains primary HTTPS endpoint.

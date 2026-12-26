@@ -1,37 +1,42 @@
-# Quick start and architecture
+# Quick start — Tensekai release candidate
 
-[Manual index](README.md)
+[Manual index](README.md) · [Configuration](configuration.md) · [Madosho](madosho.md) · [Tuning](tuning.md)
 
-## Install and run locally
+## 1. Download and verify
 
-Linux x86_64 (Ubuntu 24.04 used by CI); native package contains the embedded ZTS PHP binary, separate PHP-free master, launcher, demo and documentation. Verify the archive against the published checksum, then extract and start the included demo:
+Use Linux x86_64 (Ubuntu 24.04 in qualification). Download the archive and checksum from [Releases](https://github.com/Tensekai/Tensekai/releases). The first checkpoint retains historical archive/config/internal names; the public launcher is already **tensekai**. Do not rename native siblings or create a substitute PHP executable. The next naming cleanup updates the package layout as a separately qualified change.
+
+For the first checkpoint use the exact downloaded filenames:
 
 ```sh
 sha256sum -c phrunner-linux-x86_64.tar.gz.sha256
 tar -xzf phrunner-linux-x86_64.tar.gz
 cd phrunner-linux-x86_64
-./sakerphp run --config phrunner.toml
-curl http://127.0.0.1:8080/ping
+./tensekai version
+./tensekai config check phrunner.toml
+./tensekai run --config phrunner.toml
 ```
 
-Use a fully successful build artifact. See [deployment](../DEPLOYMENT.md) for system libraries/build prerequisites; check ldd and system-libraries.txt. Composer/CLI must use a separately suitable matching PHP CLI; the embedded HTTP runtime is not a general-purpose replacement for the PHP command. Run standalone as an unprivileged user. Full installer, signed distribution, Docker and final production validation are still roadmap work.
+Open http://127.0.0.1:8080/ping in another terminal/browser. Run as an unprivileged user. Keep the release manifest and its checksum; verify required shared libraries in system-libraries.txt. The archive's matching `php-cli` is for PHP CLI and Composer; the HTTP runtime is not a general-purpose PHP CLI. Keep executable, launcher and CLI in the unpacked layout.
 
-## Application layout
+## 2. Classic application
+
+The private application root contains source, Composer dependencies and optionally Madosho. The public directory must be a strict child.
 
 ```text
 /srv/sites/shop/
-  SakerFile
+  Madosho
   vendor/
   src/
   public/
     index.php
     assets/
-    api/index.php
-/etc/sakerphp/shop.toml
-/etc/sakerphp/shop.ini
+    admin/index.php
+/etc/tensekai/shop.toml
+/etc/tensekai/shop.ini
 ```
 
-Example worker TOML:
+The following config assumes the files exist and the service account is authorized to read them. Relative paths in TOML resolve from the TOML file unless indicated.
 
 ```toml
 [server]
@@ -45,32 +50,34 @@ root = "/srv/sites/shop"
 public = "public"
 
 [php]
-ini = "/etc/sakerphp/shop.ini"
-entrypoints = ["/index.php", "/api/index.php"]
+ini = "/etc/tensekai/shop.ini"
+entrypoints = ["/index.php", "/admin/index.php"]
 ```
 
-Both scripts must exist. Check and run:
-
 ```sh
-sakerphp config check /etc/sakerphp/shop.toml
-sakerphp run --config /etc/sakerphp/shop.toml
+./tensekai config check /etc/tensekai/shop.toml
+./tensekai run --config /etc/tensekai/shop.toml
 curl -H 'Host: localhost' http://127.0.0.1:8080/
 ```
 
-For a conventional single-entrypoint PHP application omit the nested entrypoint. For a pure static site set `entrypoints = []`, no PHP initialization or INI needed. Put index.html and assets under public. Public must be a strict child directory of application root; private code/config must stay outside it. Static MIME allowlist and confined opens are enforced; arbitrary uploaded PHP is never executable merely because of its extension. [SakerFile](sakerfile.md) explains rewrites and SPA fallback.
+Classic is the default if no eligible Isekai registration is found. For static-only sites set `entrypoints = []`; this avoids initialization of PHP threads and does not require an INI. If omitted, entrypoint discovery finds bounded eligible public regular PHP files. In upload-enabled sites prefer an explicit trusted allowlist and place writable uploads outside executable paths. PHP source must never be served as a static asset.
 
-## Serving models
+## 3. Isekai application
 
-- `sakerphp run`: direct loopback HTTP(S), Zend in the Rust process; classic PHP request lifecycle by default, no FPM or external reverse proxy.
-- `sakerphp host --config MASTER_TOML`: native supervisor routes original accepted TCP descriptors to site satellites; each isolated site has separate UID/GID, PHP pool and resource cgroup. Public HTTPS/HTTP requires explicit protected catalog and hot-deploy setup. Dual transport shares a satellite per site. No generic proxy hop.
-- `sakerphp serve --config EDGE_TOML`: older loopback-only buffered HTTP edge, separate upstream processes; limited protocol support, not the planned general reverse proxy.
+Install the official Maseki for [Laravel](https://github.com/Tensekai/adapter-laravel) or [Symfony](https://github.com/Tensekai/adapter-symfony) from its own repository, using the exact compatible release/commit. Follow its README to register neutral bootstrap and per-request handler. In the private application root create case-sensitive `Madosho`, no extension:
 
-See [configuration](configuration.md) for the three different schemas. Do not interchange them.
+```toml
+isekai = true
+```
 
-## Deploy and rollback
+Use four owner threads or fewer, full prewarming (32 worlds by default), and enough in-flight slots (4 × 32 = 128 for the reference). Do not enable legacy callback flags merely to activate Isekai. Confirm actual registered admission in startup logs; a successful HTTP response alone does not prove Isekai. See [Madosho](madosho.md) and [tuning](tuning.md) for restrictions. A nested separate application may declare its own mode. A static asset bypasses PHP. Declare dynamic Isekai streaming paths explicitly; ordinary buffered routes do not require it.
 
-Classic source files can be replaced atomically with OPcache revalidation configured appropriately; this alone does not guarantee atomic multi-file releases. Persistent application code needs a generation/process replacement because PHP definitions and objects may survive requests. Managed supervisor deploy uses protected immutable revision TOMLs and a root-private marker containing the revision basename (e.g. site-v2.toml). Keep older config, runtime, ini and certificate files for rollback. Supervisor validates a new generation and waits for readiness, commits last-good then swaps the site route slot. Other sites remain separate. Prior generation drains within a bounded retirement deadline (10 seconds); long-lived connections are not guaranteed to survive. A rejected candidate leaves the accepted revision serving. Restore the marker to the accepted revision before another administrative publication; never mutate a rejected/accepted immutable revision in place. Use config stage/approve for managed PHP migration and tls rotate/reconcile for certs. See [CLI](cli.md), [HOT-DEPLOY](../HOT-DEPLOY.md). Global master config changes may require a master restart; the live catalog and site revision markers have their own watchers.
+## 4. Hosting, deploy and rollback
 
-## Not yet a production deployment
+- `tensekai run --config PATH`: standalone loopback PHP/static server.
+- `tensekai host --config MASTER_TOML`: Kami supervises site satellites; configure isolated users, site-specific PHP runtime, resource limits and protected routing. Qualified public ingress capabilities depend on the exact deployment profile.
+- `tensekai serve --config EDGE_TOML`: separately configured older loopback edge. Do not interchange its schema with the worker or Kami configuration.
 
-Do not expose a development candidate to untrusted tenants or public Internet traffic before final ingress/security audit. Generic public reverse proxy, load balancing, HTTP/3, Gzip/Brotli, broad static HTTP semantics, process manager, complete installer and panel are planned, not enabled by these examples. Fixed-original paired benchmarks remain separate from the final release benchmark.
+Use atomic application-code deployment. Classic needs appropriate OPcache timestamp handling. For Isekai, Observer replaces the relevant application generation when watched source changes; use authenticated administration rather than a public URL to trigger reset. `tensekai reset` is run from the writable application Madosho root. Keep old immutable catalog/config/INI/certificate revisions for managed rollback. A rejected managed revision must leave the last-good generation serving. Long-lived connections may hit the bounded retirement deadline.
+
+This checkpoint is not a blanket certification of mixed public ingress, all PHP versions/extensions, or every combination of features. Read the source-backed configuration restrictions and qualify publicly reachable deployment and rollback before exposing tenants.

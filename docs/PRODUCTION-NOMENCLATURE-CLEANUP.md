@@ -2,6 +2,10 @@
 
 Status: accepted work plan, not completed. Start from the verified unified checkpoint release; use one temporary branch. No changes to the accepted request path merely to rename symbols. The owner requires Tensekai naming throughout the shipped product and official manuals, and one canonical main branch after qualification.
 
+## 0. Refresh public documentation first
+
+Root README replaced with a concise product introduction, anime-inspired vocabulary, two execution modes, current Maseki links, matched benchmark evidence, status and manual. Keep logo/tagline. Manual index, installation and tuning must be source-backed and useful for the website. Exact release package still contains historical archive identifiers; do not invent new filenames before packaging changes pass. Continue reference-by-reference audit, including explicit supported combinations and defaults. Remove historical narratives from user-facing pages; retain prior evidence through Git history and links.
+
 ## A. Remove duplicate application adapters correctly
 
 - Public Composer packages are the authoritative Maseki implementations: [Laravel](https://github.com/Tensekai/adapter-laravel), [Symfony](https://github.com/Tensekai/adapter-symfony), [PHP](https://github.com/Tensekai/adapter-php).
