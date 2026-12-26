@@ -13,13 +13,25 @@ if [[ "${TENSEKAI_LEGACY_BUILD:-0}" == 1 ]]; then
   license="$PWD/.build/php-8.5.13/LICENSE"
 else
   if [[ -z "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then
-    ISEKAI_QUALIFY_K128=1 bash scripts/isekai-core-pgo.sh
-    TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/isekai-core-pgo/runtime"
+    rustup component add llvm-tools-preview
+    # Pinned public official training adapter, separate from held-out workloads.
+    # Never install this fixture into a user's application.
+    training_ref=ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+    if [[ ! -d _training_adapter/.git ]]; then
+      test ! -e _training_adapter
+      git init -q _training_adapter
+      git -C _training_adapter remote add origin https://github.com/Tensekai/adapter-symfony.git
+      git -C _training_adapter fetch --depth=1 origin "$training_ref"
+      git -C _training_adapter checkout --detach FETCH_HEAD
+    fi
+    test "$(git -C _training_adapter rev-parse HEAD)" = "$training_ref"
+    bash scripts/probe-product-pgo.sh
+    TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/probe-product-pgo/runtime"
   fi
   artifact="$(realpath "$TENSEKAI_CORE_ARTIFACT")"
   test "$(cat "$artifact/core-sha.txt")" = "$(git rev-parse HEAD)"
   (cd "$artifact" && sha256sum -c SHA256SUMS)
-  test "$(cat "$artifact/core-feature.txt")" = core-default
+  test "$(cat "$artifact/core-feature.txt")" = probe-owner-integration
   binary="$artifact/phrunner"
   cli="$artifact/php"
   license="$artifact/PHP-LICENSE"

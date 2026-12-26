@@ -1,7 +1,5 @@
 name: Stage 18 - profile exact checkpoint vs actual runtime hot path
 on:
-  push:
-    branches: [integration/957c3e1-stage15-declared-streaming]
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,5 +1,5 @@
 # Relative paths are resolved from this file. Keep it outside the application.
-# Experimental: loopback only. One application per process.
+# Loopback example. Classic and Isekai share the same server executable.
 [server]
 listen = "127.0.0.1:8080"
 php_threads = 4
@@ -11,9 +11,8 @@ public = "public"
 
 [php]
 ini = "php.ini"
-# Additional complete restore checks in the original owner benchmark.
+# Supplementary byte-level restoration verification; mandatory reset runs every request.
 restore_verify_interval = 1024
 restore_verify_step = 1
 
-# Optional, experimental: use the same public/index.php with native callbacks.
-# persistent = true
+# Isekai admission is declared in each application's Madosho and requires an eligible adapter.
