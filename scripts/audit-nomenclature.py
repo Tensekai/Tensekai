@@ -49,4 +49,27 @@ for f in manuals:
 strict={'README.md','docs/manual/README.md','docs/manual/quick-start.md','docs/manual/tuning.md','docs/manual/benchmarks.md','docs/manual/madosho.md','docs/manual/runtime-glossary.md'}
 bad=[x for x in links if x['document'] in strict]
 print(json.dumps({'counts':report['occurrences'],'old_filenames':len(path_names),'all_missing_manual_links':len(links),'new_manual_links_missing':bad},indent=2))
+# Read-only branch hygiene report. A branch being unmerged is not
+# permission to delete its unique work. Tag/checkpoint inventory first.
+def git(*args):
+ return subprocess.check_output(['git',*args],cwd=root,text=True).strip()
+try:
+ main=git('rev-parse','refs/remotes/origin/main')
+ refs=git('for-each-ref','--format=%(refname:short)%09%(objectname)%09%(committerdate:iso8601)%09%(subject)','refs/remotes/origin').splitlines()
+ tags=git('for-each-ref','--format=%(refname:short)%09%(objectname)%09%(*objectname)','refs/tags').splitlines()
+ tag_targets=collections.defaultdict(list)
+ for row in tags:
+  name,sha,deref=row.split('\t') if row.count('\t')==2 else (row+'\t').split('\t')[:3]
+  tag_targets[deref or sha].append(name)
+ branches=[]
+ for row in refs:
+  parts=row.split('\t',3)
+  if len(parts)<4 or parts[0]=='origin/HEAD':continue
+  name,sha,date,subject=parts
+  merged=subprocess.run(['git','merge-base','--is-ancestor',sha,main],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+  branches.append({'name':name,'sha':sha,'date':date,'subject':subject,'merged_to_main':merged,'exact_tags':tag_targets[sha]})
+ (output/'branch-inventory.json').write_text(json.dumps({'main':main,'branches':branches},indent=2)+'\n')
+ print(json.dumps({'branches_total':len(branches),'merged_to_main':sum(b['merged_to_main'] for b in branches),'exact_tagged_tips':sum(bool(b['exact_tags']) for b in branches)},indent=2))
+except subprocess.CalledProcessError as exc:
+ print('Full branch history unavailable; no branch cleanup action authorized by this report:',exc)
 if bad: sys.exit(1)

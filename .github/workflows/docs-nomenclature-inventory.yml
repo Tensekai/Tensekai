@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify public launcher names and exact dispatch arguments
         run: bash tests/public_php_cli.sh
       - name: Inventory actual tracked names and manual links
