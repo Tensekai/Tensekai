@@ -38,20 +38,31 @@ if framework=='symfony':
 BOOT_CALLBACK=r"""
     register_shutdown_function(static function(){
         $token=$_GET['shutdown_id']??'neutral';
-        file_put_contents(dirname(__DIR__).'/storage/shutdown.log','boot:'.$token."\n",FILE_APPEND|LOCK_EX);
+        file_put_contents(getenv('FIXTURE_SHUTDOWN_LOG'),'boot:'.$token."\n",FILE_APPEND|LOCK_EX);
         echo '|boot-'.$token;
     });
 """
 CALLBACK=r"""
     $token=$_GET['shutdown_id']??'invalid';
+    $resources=static function(string $phase){
+        $summary=[];
+        foreach(get_resources() as $id=>$resource){
+            $type=get_resource_type($resource);
+            $summary[$id]=[$type,$type==='stream'?(stream_get_meta_data($resource)['uri']??''):''];
+        }
+        error_log('TENSEKAI_SHUTDOWN_RESOURCE_DIAG '.$phase.' '.json_encode($summary));
+    };
+    if($token==='ready')$resources('handler');
     $fiber=\Fiber::getCurrent();
-    register_shutdown_function(static function() use($token,$fiber){
+    register_shutdown_function(static function() use($token,$fiber,$resources){
+        if($token==='ready')$resources('shutdown-tail');
         if(($_GET['shutdown_id']??null)!==$token||\Fiber::getCurrent()!==$fiber)throw new \RuntimeException('shutdown context changed');
         echo '|request-'.$token;
     });
 """
 with tempfile.TemporaryDirectory(prefix='stage10-shutdown-',dir=os.environ['RUNNER_TEMP']) as td:
     work=pathlib.Path(td);app=work/'app';shutil.copytree(source,app)
+    env['FIXTURE_SHUTDOWN_LOG']=str(work/'shutdown-events.txt')
     (app/'Madosho').write_text('isekai=true\n')
     (app/'.phrunner-generation').unlink(missing_ok=True)
     (app/'storage').mkdir(exist_ok=True)
@@ -95,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='stage10-shutdown-',dir=os.environ['RUNN
                 except sp.TimeoutExpired:proc.kill();proc.wait()
             print(logpath.read_text()[-12000:])
         assert proc.returncode==0,proc.returncode
-    lines=(app/'storage/shutdown.log').read_text().splitlines()
+    lines=(work/'shutdown-events.txt').read_text().splitlines()
     assert all(lines.count('boot:req-'+str(i))==1 for i in range(128)),lines[-20:]
     assert 'boot:neutral' not in lines,'generation teardown ran logical bootstrap callback'
     assert len(lines)==129,lines[-20:]

@@ -568,7 +568,12 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 assert len(hits)==workers and all((variant in ('demand','lazy','reactor','pressure','grace25','grace75','demand1000','pressure1000','pressuregrace25') or int(n)>0) and int(w)==width for _,w,n in hits),(arm,hits)
             if sched:
                 if product:
-                    registered={tuple(map(int,m)) for m in re.findall(r'TENSEKAI_STAGE1_REGISTERED owner=(\d+) world=(\d+)',output)}
+                    if 'archive' in arm_config(arm)[1]:
+                        # This exact preserved runtime predates registration logging.
+                        # Prove the same owner/world topology from native capture records.
+                        registered={(int(o),int(w)) for w,o in re.findall(r'ISEKAI_MEMORY_BASELINE world=(\d+) heap_bytes=\d+ tsrm_bytes=\d+ owner=(\d+)',output)}
+                    else:
+                        registered={tuple(map(int,m)) for m in re.findall(r'TENSEKAI_STAGE1_REGISTERED owner=(\d+) world=(\d+)',output)}
                     assert registered=={(o,w) for o in range(workers) for w in range(width)},(arm,len(registered),output[-4000:])
                 prewarmed=re.findall(r'TENSEKAI_PROBE_PREWARMED owner=(\d+) worlds=(\d+) preborn=(\d+)',output)
                 assert len(prewarmed)==workers and {(int(o),int(w)) for o,w,_ in prewarmed}=={(o,width) for o in range(workers)},(arm,prewarmed)
