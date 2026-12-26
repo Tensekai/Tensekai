@@ -31,9 +31,12 @@ env.update(PHP_INI_SCAN_DIR="",USE_ZEND_ALLOC="1")
 pool=dict(TENSEKAI_DB_POOL_MAX_TOTAL="64",TENSEKAI_PG_POOL_COUNT="1",TENSEKAI_PG_POOL_1_NAME="patchgate",
  TENSEKAI_PG_POOL_1_MAX="64",TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS="0",
  TENSEKAI_PG_POOL_1_DSN="host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only")
+skip_classic_probe=os.getenv("TENSEKAI_PATCH_GATE_CANARY_SKIP_CLASSIC_PROBE")=="1"
+if skip_classic_probe: assert os.environ.get("GITHUB_REF")!="refs/heads/main","Publication gate may not omit any case"
 cases=[]
 for mode in ("classic","isekai"):
     for path,expected,sql in (("/probe",'{"ok":true}',False),("/lookup",'{"n":24}',True)):
+        if skip_classic_probe and mode=="classic" and path=="/probe": continue
         row={"mode":mode,"route":path,"baseline":[],"candidate":[]}
         for repetition in range(4):
             for name,runtime in ([("baseline",baseline),("candidate",candidate)] if repetition%2==0 else [("candidate",candidate),("baseline",baseline)]):
@@ -74,6 +77,7 @@ for mode in ("classic","isekai"):
                             if proc.poll() is None:proc.terminate()
                             try:proc.wait(timeout=40)
                             except sp.TimeoutExpired:proc.kill();proc.wait();raise
+                    if proc.returncode!=0:print(logpath.read_text()[-8000:],flush=True)
                     assert proc.returncode==0 and "zend_mm_heap corrupted" not in logpath.read_text(),logpath
         ratios=[new["rps"]/old["rps"] for old,new in zip(row["baseline"],row["candidate"])]
         tails=[new["p99_us"]/max(1,old["p99_us"]) for old,new in zip(row["baseline"],row["candidate"])]
