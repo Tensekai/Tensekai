@@ -1,0 +1,31 @@
+name: Apply canonical runtime binary and native symbol names
+on:
+  push:
+    branches: [docs/tensekai-nomenclature-audit]
+    paths: ['.github/workflows/apply-runtime-symbols.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: docs/tensekai-nomenclature-audit
+          fetch-depth: 0
+      - name: Apply reviewed source-only namespace map
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6a43d5ff5a9f7da0e624b23abaef271b36233840
+          test "$(git branch --show-current)" = docs/tensekai-nomenclature-audit
+          python3 scripts/migrate-runtime-symbols.py
+          git diff --check
+          git diff --stat
+          git config user.name 'Tensekai CI'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A src native master/src master/Cargo.toml Cargo.toml build.rs adapters/runtime compat tests scripts docs/manual docs/SAKER-NATIVE-ROADMAP.md docs/TENSEKAI-NATIVE-ROADMAP.md deployment applications examples extensions experiments/isekai-memory/laravel.php experiments/isekai-memory/symfony.php ROADMAP.md
+          git commit -m 'branding: canonical binary names, native symbols and live file names'
+          git push origin HEAD:refs/heads/docs/tensekai-nomenclature-audit
+          git rev-parse HEAD
