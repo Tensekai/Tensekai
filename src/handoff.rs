@@ -22,6 +22,16 @@ pub fn inherited(raw:RawFd)->io::Result<UnixDatagram>{
     if unsafe{libc::fcntl(raw,libc::F_SETFD,libc::FD_CLOEXEC)}<0{return Err(io::Error::last_os_error())}
     Ok(sock)
 }
+// Protected deployment authorization must come from a supervising root
+// process, not from a worker-supplied environment value or request metadata.
+pub(crate) fn protected_parent(sock:&UnixDatagram)->bool{
+    let mut peer:libc::ucred=unsafe{std::mem::zeroed()};
+    let mut len=std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    unsafe{libc::geteuid()!=0&&
+        libc::getsockopt(sock.as_raw_fd(),libc::SOL_SOCKET,libc::SO_PEERCRED,
+                        (&mut peer as *mut libc::ucred).cast(),&mut len)==0&&
+        len as usize==std::mem::size_of::<libc::ucred>()&&peer.uid==0&&peer.pid==libc::getppid()}
+}
 fn send_fd(sock:&UnixDatagram,fd:RawFd)->io::Result<()>{
     let mut tag=[1u8];
     let mut iov=libc::iovec{iov_base:tag.as_mut_ptr().cast(),iov_len:1};
@@ -212,22 +222,26 @@ impl HandoffListener{
     }
     pub fn new_public_mode(sock:UnixDatagram,local:SocketAddr,public_tls:bool,public_http:bool)->io::Result<Self>{
         if public_tls&&public_http{return Err(invalid("conflicting public handoff modes"))}
-        Self::new_inner(sock,local,None,public_tls,public_http,false,false)
+        Self::new_inner(sock,local,None,public_tls,public_http,false,false,false)
     }
     pub fn new_dual(sock:UnixDatagram,local:SocketAddr,http:SocketAddr,acme:bool)->io::Result<Self>{
         if local.port()==http.port()||http.port()==0||(http.port()<1024&&http.port()!=80){return Err(invalid("invalid secondary HTTP endpoint"))}
-        Self::new_inner(sock,local,Some(http),true,false,acme,false)
+        Self::new_inner(sock,local,Some(http),true,false,acme,false,false)
     }
     pub fn new_pending_tls(sock:UnixDatagram,local:SocketAddr,http:SocketAddr)->io::Result<Self>{
         if local.port()==http.port()||http.port()==0||(http.port()<1024&&http.port()!=80){return Err(invalid("invalid initial HTTP endpoint"))}
         // Accept only the actual HTTP endpoint; descriptors from the reserved
         // HTTPS port are dropped, never interpreted as plaintext.
-        Self::new_inner(sock,http,None,false,true,true,true)
+        Self::new_inner(sock,http,None,false,true,true,true,false)
     }
-    fn new_inner(sock:UnixDatagram,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,public_http:bool,acme:bool,pending:bool)->io::Result<Self>{
+    pub(crate) fn new_probe_deploy(sock:UnixDatagram,local:SocketAddr)->io::Result<Self>{
+        if !local.ip().is_loopback()||!protected_parent(&sock){return Err(invalid("invalid protected probe handoff"))}
+        Self::new_inner(sock,local,None,false,false,false,false,true)
+    }
+    fn new_inner(sock:UnixDatagram,local:SocketAddr,secondary:Option<SocketAddr>,public_tls:bool,public_http:bool,acme:bool,pending:bool,probe_deploy:bool)->io::Result<Self>{
         let listener=Self{sock:AsyncFd::new(sock)?,local,secondary,public_tls:public_tls||public_http};
         if std::env::var("PHRUNNER_HANDOFF_READY_ACK").as_deref()==Ok("1"){
-            let ack:&[u8]=if pending{b"SAKER-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"SAKER-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"SAKER-HANDOFF/3 DUAL READY"}else if public_tls{b"SAKER-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"SAKER-HANDOFF/2 PUBLIC HTTP READY"}else{b"PHRUNNER-HANDOFF/1 READY"};
+            let ack:&[u8]=if probe_deploy{b"TENSEKAI-PROBE-HANDOFF/1 READY"}else if pending{b"SAKER-HANDOFF/5 INITIAL TLS PENDING"}else if acme{b"SAKER-HANDOFF/4 DUAL ACME READY"}else if secondary.is_some(){b"SAKER-HANDOFF/3 DUAL READY"}else if public_tls{b"SAKER-HANDOFF/2 PUBLIC TLS READY"}else if public_http{b"SAKER-HANDOFF/2 PUBLIC HTTP READY"}else{b"PHRUNNER-HANDOFF/1 READY"};
             let n=listener.sock.get_ref().send(ack)?;
             if n!=ack.len(){return Err(invalid("short worker readiness message"))}
         }

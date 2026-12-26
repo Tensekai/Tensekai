@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as td:
                 r=c.getresponse(); body=r.read()
                 assert r.status==200,(action,token,r.status,body,log.read_text()[-6000:])
                 value=json.loads(body)
-                if action not in ('bad','saturated'):
+                if action not in ('bad','saturated','ping'):
                     assert value['token']==token,value
                     if jit!='off':
                         a=value['accel'];j=a['jit']
@@ -75,18 +75,31 @@ with tempfile.TemporaryDirectory() as td:
                 if jit!='disable':
                     assert any(r['accel']['jit']['buffer_free']<r['accel']['jit']['buffer_size'] for r in rows),rows
             assert call('bad')=={'rejected':True}
-            # Two worlds retain distinct leases through suspension. A third
-            # must fail fast rather than block the owner that can release it.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            # Reactor suspends a capacity waiter; the old non-Reactor path rejects it.
+            reactor='ISEKAI_PRODUCTION_REACTOR owner=0' in log.read_text()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
                 a=ex.submit(call,'hold',101); b=ex.submit(call,'hold',102)
                 wait_for(lambda:all(marker(t,'ready').exists() for t in (101,102)),1.5)
                 ids={int(marker(t,'ready').read_text()) for t in (101,102)}
                 assert len(ids)==2 and first in ids,ids
-                start=time.monotonic()
-                assert call('saturated')=={'rejected':True}
-                assert time.monotonic()-start<1.2,'checkout blocked the owner'
-                assert not a.done() and not b.done(),'leases already released'
-                assert {a.result()['pid'],b.result()['pid']}==ids
+                if reactor:
+                    start=time.monotonic()
+                    queued=ex.submit(call,'queue',103)
+                    wait_for(lambda:marker(103,'checkout').exists(),0.8)
+                    assert not queued.done() and not a.done() and not b.done()
+                    ping_start=time.monotonic()
+                    assert call('ping')=={'ping':True}
+                    assert time.monotonic()-ping_start<0.8 and not a.done() and not b.done() and not queued.done()
+                    assert {a.result()['pid'],b.result()['pid']}==ids
+                    assert queued.result(timeout=5)['pid'] in ids
+                    assert time.monotonic()-start<5
+                    print('ISEKAI_POSTGRES_COOPERATIVE_CAPACITY_OK',flush=True)
+                else:
+                    start=time.monotonic()
+                    assert call('saturated')=={'rejected':True}
+                    assert time.monotonic()-start<1.2,'checkout blocked the owner'
+                    assert not a.done() and not b.done(),'leases already released'
+                    assert {a.result()['pid'],b.result()['pid']}==ids
             assert all(call('clean',i)['pid'] in ids for i in range(40,72))
             # The caller does not explicitly suspend. On a single owner the
             # fast request must finish while PostgreSQL delays a prepared query.
@@ -122,7 +135,12 @@ with tempfile.TemporaryDirectory() as td:
     data=log.read_text()
     if default:assert_default(data)
     m=re.search(r'POSTGRES_LIBPQ_POOL_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+) saturated=(\d+) drained=true',data)
-    assert m and int(m[1])==2 and int(m[2])>=64 and int(m[3])>=int(m[2]) and int(m[4])==0 and int(m[5])>=1,data[-6000:]
+    assert m and int(m[1])==2 and int(m[2])>=64 and int(m[3])>=int(m[2]) and int(m[4])==0 and (reactor or int(m[5])>=1),data[-6000:]
+    if reactor:
+        fifo=re.search(r'POSTGRES_FIFO_WAITERS peak=(\d+) grants=(\d+) cancelled=(\d+) remaining=0',data)
+        reset=re.search(r'POSTGRES_ASYNC_RESET submitted=(\d+) completed=(\d+)',data)
+        assert fifo and int(fifo[1])>=1 and int(fifo[2])>=1,data[-6000:]
+        assert reset and int(reset[1])>0 and reset[1]==reset[2],data[-6000:]
     drains=re.findall(r'ISEKAI_WARM_FIXED32_DRAINED admitted=(\d+) completed=(\d+) abandoned=(\d+) peak=(\d+) owner=(\d+)',data)
     assert len(drains)==owners and sum(int(d[2]) for d in drains)==1 and all(int(d[0])==int(d[1])+int(d[2]) for d in drains),drains
     print(f'ISEKAI_SYNC_PG_GATE_OK owners={owners} jit={jit} physical=2 exclusive rollback reset saturation cancellation drain',flush=True)

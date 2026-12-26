@@ -641,3 +641,33 @@ s=s.replace(old,r'''    int isekai_slot=-1;
 #endif
 	context->stack = zend_fiber_stack_allocate(stack_size,isekai_slot);''')
 p.write_text(s)
+
+# Files-session flock must not park the only OS thread while another Isekai
+# Fiber on that owner holds the lock. Standalone PHP and Classic use stock
+# flock; the weak hook is eligible only in a registered snapshot request.
+p=root/'ext/session/mod_files.c'
+s=p.read_text()
+anchor='static void ps_files_open(ps_files *data, /* const */ zend_string *key)'
+assert s.count(anchor)==1
+s=s.replace(anchor,r'''#if defined(__linux__)
+extern int pr_snapshot_session_flock(int fd) __attribute__((weak));
+#endif
+'''+anchor)
+old='''\t\t\tdo {
+\t\t\t\tret = flock(data->fd, LOCK_EX);
+\t\t\t} while (ret == -1 && errno == EINTR);'''
+assert s.count(old)==1
+s=s.replace(old,r'''#if defined(__linux__)
+            int handled = pr_snapshot_session_flock ? pr_snapshot_session_flock(data->fd) : 0;
+            if (handled < 0) {
+                int error = errno;
+                ps_files_close(data);
+                php_error_docref(NULL, E_WARNING, "Session lock failed: %s (%d)", strerror(error), error);
+                return;
+            }
+            if (handled == 0)
+#endif
+            {
+'''+old+'''
+            }''')
+p.write_text(s)

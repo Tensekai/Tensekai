@@ -3,14 +3,30 @@ set -euo pipefail
 framework="$1"; driver="$2"; runtime="$3"; out="$4"
 php="$runtime/php"
 export SAKER_FIXTURE_DB=1
+if [[ "$driver" == none ]]; then export SAKER_FIXTURE_DB=0; fi
 export SAKER_FIXTURE_DB_ENGINE="$driver"
 mkdir -p "$RUNNER_TEMP/vendor" "$out"
 case "$framework" in
  laravel) packages='"laravel/framework":"13.46.0","laravel/octane":"2.28.0","cairophp/laravel":"0.4.0"';;
- symfony) packages='"symfony/framework-bundle":"8.2.1","symfony/runtime":"8.2.1","doctrine/dbal":"^4.3"';;
+ symfony) packages='"symfony/framework-bundle":"8.2.1","symfony/runtime":"8.2.1","symfony/console":"8.2.1","doctrine/dbal":"^4.3"';;
  *) exit 2;;
 esac
 printf '{"name":"tensekai/sql-comparison","require":{%s},"config":{"platform":{"php":"8.5.13"},"allow-plugins":{"symfony/runtime":true}}}\n' "$packages" > "$RUNNER_TEMP/vendor/composer.json"
+# Official package comparison: Composer installs a copy from an exact
+# checked-out adapter commit, also usable inside competitor containers.
+if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
+ python3 - "$framework" "$RUNNER_TEMP/vendor/composer.json" "$SQL_ADAPTER_SOURCE" <<'PYADAPTER'
+from pathlib import Path
+import json,sys
+framework,config,source=sys.argv[1:]
+p=Path(config);d=json.loads(p.read_text());name='tensekai/adapter-'+framework
+assert json.loads((Path(source)/'composer.json').read_text())['name']==name
+d['repositories']=[{'type':'path','url':str(Path(source).resolve()),'options':{'symlink':False,'versions':{name:'dev-main'}}}]
+d['require'][name]='dev-main'
+p.write_text(json.dumps(d))
+PYADAPTER
+ git -C "$SQL_ADAPTER_SOURCE" rev-parse HEAD > "$out/adapter-sha.txt"
+fi
 "$php" -n "$(command -v composer)" --working-dir="$RUNNER_TEMP/vendor" install --no-dev --no-interaction --prefer-dist
 cp "$RUNNER_TEMP/vendor/composer.lock" "$out/composer.lock"
 python3 "tests/${framework}_native_lifecycle.py" --vendor "$RUNNER_TEMP/vendor/vendor" --export-app "$RUNNER_TEMP/framework-app" --output "$out/fixture"
@@ -60,7 +76,25 @@ if framework=='laravel':
 });
 
 """+needle)
+    # route:cache boots a fresh application in the same PHP process and
+    # cached routes bypass routes/database.php on later boot. Keep helper
+    # declarations in a require_once file loaded by bootstrap in both modes.
+    start=s.index('function fixtureRawRead(')
+    end=s.index("Route::get('/db/user-raw'",start)
+    helper=s[start:end]
+    assert helper.rstrip().endswith('}')
+    (path.parent/'database-raw-read.php').write_text('<?php\nuse Illuminate\\Support\\Facades\\DB;\n'+helper)
+    s=s[:start]+s[end:]
     path.write_text(s)
+    boot=Path(root)/'bootstrap/app.php'
+    source=boot.read_text()
+    needle='$builder=Application::configure(basePath: dirname(__DIR__));'
+    assert source.count(needle)==1
+    boot.write_text(source.replace(needle,"""if (getenv('SAKER_FIXTURE_DB')==='1') {
+    require_once dirname(__DIR__).'/routes/database-author.php';
+    require_once dirname(__DIR__).'/routes/database-raw-read.php';
+}
+"""+needle))
 else:
     path=Path(root)/'Kernel.php'
     s=path.read_text()
@@ -98,18 +132,74 @@ else:
 PYROUTES
 if [[ "$framework" == laravel ]]; then
  "$php" -n -l "$RUNNER_TEMP/framework-app/routes/database.php"
+ "$php" -n -l "$RUNNER_TEMP/framework-app/routes/database-raw-read.php"
+ "$php" -n -l "$RUNNER_TEMP/framework-app/bootstrap/app.php"
 else
  "$php" -n -l "$RUNNER_TEMP/framework-app/Kernel.php"
 fi
+if [[ "${SQL_RELEASE_MATRIX:-0}" == 1 ]]; then
+ test -n "${SQL_ADAPTER_SOURCE:-}"
+ python3 - "$framework" "$RUNNER_TEMP/framework-app" <<'PYOFFICIAL'
+from pathlib import Path
+import sys
+framework, root=sys.argv[1:]
+path=Path(root)/'public/index.php'
+source=path.read_text()
+anchor='$warm=phrunner_run_once(static function(){'
+assert source.count(anchor)==1
+adapter=(r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
+    require_once dirname(__DIR__).'/vendor/autoload.php';
+    if (\Tensekai\Adapters\Laravel\Laravel::serve(static fn()=>fixture_application('official'))) return;
+}
+''' if framework=='laravel' else r'''if (getenv('TENSEKAI_BENCH_OFFICIAL')==='1') {
+    require_once dirname(__DIR__).'/vendor/autoload.php';
+    require_once dirname(__DIR__).'/Kernel.php';
+    if (\Tensekai\Adapters\Symfony\Symfony::serve(static fn()=>new FixtureKernel('official'))) return;
+}
+''')
+path.write_text(source.replace(anchor,adapter+anchor))
+PYOFFICIAL
+ "$php" -n -l "$RUNNER_TEMP/framework-app/public/index.php"
+fi
+if [[ "${SQL_RELEASE_MATRIX:-0}" != 1 || "${SQL_COMPARE_OWNERS:-0}" == 1 ]]; then
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
 sed "s/getenv('SAKER_FIXTURE_DB') === '1'/getenv('SAKER_FIXTURE_DB') !== '1'/;s/getenv('SAKER_FIXTURE_DB')==='1'/getenv('SAKER_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
-grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
-if [[ "$framework" == laravel ]]; then
+if [[ "$driver" == none ]]; then
+ cp "experiments/isekai-memory/$framework.php" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+else
+ grep -q "GITHUB_ACTIONS.*SAKER_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+fi
+if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then
+ cp "$RUNNER_TEMP/framework-sql-bootstrap.php" "$RUNNER_TEMP/framework-sql-reference.php"
+ python3 - "$framework" "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'PYDISPATCH'
+from pathlib import Path
+import sys
+framework,path=sys.argv[1:];p=Path(path);s=p.read_text()
+start=s.index('function tensei_http_dispatch(')
+end=s.index('\n}',start)+2
+# Keep only the fixture's neutral boot/prewarm; all measured request
+# construction, framework handle/terminate and Laravel DB release are package code.
+if framework=='laravel':
+    s=s.replace("$app->instance('request',Request::create('/'));\n$kernel=$app->make(Kernel::class);\n$kernel->bootstrap();", r"$kernel=\Tensekai\Adapters\Laravel\Lifecycle::bootstrap($app,Request::create('/'));")
+    start=s.index('function tensei_http_dispatch(')
+    end=s.index('\n}',start)+2
+    call=r"\Tensekai\Adapters\Laravel\SnapshotDispatcher::dispatch($GLOBALS['tensei_laravel_app'],$GLOBALS['tensei_laravel_kernel'],$method,$uri,$body,$headers)"
+else:
+    call=r"\Tensekai\Adapters\Symfony\SnapshotDispatcher::dispatch($GLOBALS['tensei_kernel'],$method,$uri,$body,$headers,$detail ? static fn()=>$GLOBALS['tensei_kernel']->getContainer()->get('fixture.state')->tenseiResetCount : null)"
+detail="    static $detail=null;$detail??=getenv('TENSEI_DETAIL')==='1';\n" if framework=='symfony' else ''
+s=s[:start]+ 'function tensei_http_dispatch(string $method,string $uri,string $body,array $headers):array{\n'+detail+'    return '+call+';\n}'+s[end:]
+p.write_text(s)
+PYDISPATCH
+ "$php" -n -l "$RUNNER_TEMP/vendor/vendor/tensekai/adapter-$framework/src/SnapshotDispatcher.php"
+fi
+if [[ "$framework" == laravel && "$driver" != none ]]; then
  # Keep the application's established, explicit SQL lifecycle (including
  # nested rollback, PDO release, purge), not just the engine lease assertion.
  cp benchmarks/fixtures/laravel-sql-lifecycle.php "$RUNNER_TEMP/laravel-sql-lifecycle.php"
- python3 - "$RUNNER_TEMP/framework-sql-bootstrap.php" <<'INNER'
+ reference="$RUNNER_TEMP/framework-sql-bootstrap.php"
+ if [[ -n "${SQL_ADAPTER_SOURCE:-}" ]]; then reference="$RUNNER_TEMP/framework-sql-reference.php"; fi
+ python3 - "$reference" <<'INNER'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]);s=p.read_text()
@@ -130,7 +220,9 @@ p.write_text(s.replace(a,b))
 INNER
 fi
 "$php" -n -l "$RUNNER_TEMP/framework-sql-bootstrap.php"
+fi
 case "$driver" in
+ none) exit 0;;
  mysql)
   docker run -d --name saker-fixture-db --network host -e MYSQL_ROOT_PASSWORD=phrunner-ci-root-only -e MYSQL_DATABASE=phrunner_ci -e MYSQL_USER=phrunner_ci -e MYSQL_PASSWORD=phrunner-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
   for i in {1..90}; do docker exec saker-fixture-db mysql -N -B -h127.0.0.1 -P13306 -uphrunner_ci -pphrunner-ci-test-only phrunner_ci -e 'SELECT 1' && break; sleep 1; done
@@ -147,5 +239,7 @@ case "$driver" in
  ;;
  *) exit 2;;
 esac
+docker image inspect "$(docker inspect --format '{{.Image}}' saker-fixture-db)" \
+  --format '{{.Id}} {{json .RepoDigests}}' > "$out/db-image.txt"
 export PHRUNNER_BENCH_USER=phrunner_ci PHRUNNER_BENCH_PASSWORD=phrunner-ci-test-only PHRUNNER_BENCH_SEED=disposable-only PHRUNNER_BENCH_PERSISTENT=0
 "$php" -n applications/mysql-benchmark/seed.php

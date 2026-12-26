@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as td:
                 r=c.getresponse(); body=r.read()
                 assert r.status==200,(action,token,r.status,body,log.read_text()[-6000:])
                 value=json.loads(body)
-                if action not in ('bad','saturated'):
+                if action not in ('bad','saturated','ping'):
                     assert value['token']==token,value
                     if jit!='off':
                         a=value['accel'];j=a['jit']
@@ -125,18 +125,34 @@ with tempfile.TemporaryDirectory() as td:
                         assert not fast_first and elapsed>=0.60,(fast,slow_id,elapsed)
                     print(f'ISEKAI_MYSQL_WIRE_FIBER_PROOF enabled={wait_probe} fast_first={fast_first} fast_ms={elapsed*1000:.1f}',flush=True)
 
-            # Two worlds retain distinct leases through suspension. A third
-            # must fail fast rather than block the owner that can release it.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            # The production Reactor cooperatively waits on pool capacity;
+            # the older synchronous path must still reject saturated checkout.
+            # Both contracts must allow the owner to make progress and keep
+            # exactly two physical sessions with acknowledged reset.
+            reactor='ISEKAI_PRODUCTION_REACTOR owner=0' in log.read_text()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
                 a=ex.submit(call,'hold',101); b=ex.submit(call,'hold',102)
                 wait_for(lambda:all(marker(t,'ready').exists() for t in (101,102)),1.5)
                 ids={int(marker(t,'ready').read_text()) for t in (101,102)}
                 assert len(ids)==2 and first in ids,ids
-                start=time.monotonic()
-                assert call('saturated')=={'rejected':True}
-                assert time.monotonic()-start<1.2,'checkout blocked the owner'
-                assert not a.done() and not b.done(),'leases already released'
-                assert {a.result()['pid'],b.result()['pid']}==ids
+                if reactor:
+                    start=time.monotonic()
+                    queued=ex.submit(call,'queue',103)
+                    wait_for(lambda:marker(103,'checkout').exists(),0.8)
+                    assert not queued.done() and not a.done() and not b.done(), 'capacity bypassed or holders released early'
+                    ping_start=time.monotonic()
+                    assert call('ping')=={'ping':True}
+                    assert time.monotonic()-ping_start<0.8 and not a.done() and not b.done() and not queued.done(), 'checkout blocked owner or reused a held lease'
+                    assert {a.result()['pid'],b.result()['pid']}==ids
+                    assert queued.result(timeout=5)['pid'] in ids, 'queued lease was not reused'
+                    assert time.monotonic()-start<5, 'capacity wait unbounded'
+                    print('ISEKAI_MYSQL_COOPERATIVE_CAPACITY_OK',flush=True)
+                else:
+                    start=time.monotonic()
+                    assert call('saturated')=={'rejected':True}
+                    assert time.monotonic()-start<1.2,'checkout blocked the owner'
+                    assert not a.done() and not b.done(),'leases already released'
+                    assert {a.result()['pid'],b.result()['pid']}==ids
             assert all(call('clean',i)['pid'] in ids for i in range(40,72))
             # Drop an actual HTTP connection while its PDO transaction is live.
             with socket.create_connection(('127.0.0.1',port),timeout=3) as s:
@@ -182,6 +198,11 @@ with tempfile.TemporaryDirectory() as td:
     physical=re.search(r'MYSQL_NATIVE_PHYSICAL leases=(\d+)',data)
     assert auth and physical and int(auth[1])==int(physical[1])==int(m[3])+int(fd_cancel),data[-6000:]
     assert 'MYSQL_NATIVE_RESET_PATH sync=true' in data,data[-6000:]
+    if reactor:
+        pending=re.search(r'MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted=(\d+) finished=(\d+) active=0 drained=true',data)
+        reset=re.search(r'MYSQL_NATIVE_ASYNC_RESET submitted=(\d+) completed=(\d+)',data)
+        assert pending and int(pending[1])>0 and pending[1]==pending[2],data[-6000:]
+        assert reset and int(reset[1])>0 and reset[1]==reset[2],data[-6000:]
     drains=re.findall(r'ISEKAI_WARM_FIXED32_DRAINED admitted=(\d+) completed=(\d+) abandoned=(\d+) peak=(\d+) owner=(\d+)',data)
     assert len(drains)==owners and sum(int(d[2]) for d in drains)==1+int(fd_cancel) and all(int(d[0])==int(d[1])+int(d[2]) for d in drains),drains
     if os.environ.get('ISEKAI_MYSQL_FIBER_GATE')=='1':

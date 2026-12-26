@@ -15,6 +15,10 @@ $boot=saker_run_once(static function():string{
 saker_on_request(static function()use($boot):void{
     $action=$_GET['action']??'clean';$token=(int)($_GET['token']??0);
     header('Content-Type: application/json');
+    if($action==='ping'){echo '{"ping":true}';return;}
+    if($action==='queue'){
+        file_put_contents(dirname(__DIR__,2).'/signals/'.$token.'.checkout','1');
+    }
     if($action==='bad'||$action==='saturated'){
         try{$p=isekai_mysql_db($action==='bad'?'invalid':'isekai-ci-password');}
         catch(PDOException $e){

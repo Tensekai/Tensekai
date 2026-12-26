@@ -10,8 +10,8 @@ build = "build.rs"
 experimental-fixed32 = ["dep:isekai-fixed32-readiness"]
 # Consolidated PGO build with the patched private-heap SDK.
 core-default = ["experimental-fixed32"]
-# Migration gate: original probe owner linked into the complete HTTP executable.
-# Deliberately CI-only until generic lifecycle and DB/reset gates are qualified.
+# Package feature for the linked snapshot engine and official adapter registration.
+# The release build selects Classic or Isekai from normal application configuration.
 probe-owner-integration = ["core-default"]
 # Integration fixture only; disabled in normal release builds.
 experimental-ci-snapshot-bridge = []
