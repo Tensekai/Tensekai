@@ -256,7 +256,7 @@ $factory()->handleRequest(\Illuminate\Http\Request::capture());
         (app/'public/index.php').write_text(front.replace('WARMUP',warm if arm.endswith(('-frontwarm','-frontprod','-frontoff','-frontold')) else '$warmup=null;'))
     ini=folder/'php.ini';ini.write_text(ini_text)
     e=base.copy();proc=None;stream=None;tracer=None
-    if arm.startswith('tensekai-release-candidate'):
+    if arm.startswith('tensekai-release-candidate') and (pure_diag or arm.endswith('-legacy')):
         adapter=app/'vendor/tensekai/adapter-laravel/src/SnapshotDispatcher.php'
         body=adapter.read_text()
         anchor='        if($nativeLifecycle&&!'
@@ -454,8 +454,9 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
             for k,v in e.items():
                 if k.startswith(('SAKER_','APP_','SESSION_','CACHE_','LOG_','OCTANE_','FRANKENPHP_','MAX_REQUESTS')):common+=['-e',f'{k}={v}']
             if arm=='apache-classic':
-                cfg=folder/'apache.conf';cfg.write_text('Listen 127.0.0.1:18080\n<VirtualHost 127.0.0.1:18080>\nDocumentRoot /app/public\n<Directory /app/public>\nAllowOverride None\nRequire all granted\nDirectoryIndex index.php\nFallbackResource /index.php\n</Directory>\n</VirtualHost>\n')
-                common+=['-v',f'{cfg}:/etc/apache2/sites-enabled/000-default.conf:ro','saker-competitive-apache']
+                cfg=folder/'apache.conf';cfg.write_text('Listen 127.0.0.1:18080\n<VirtualHost 127.0.0.1:18080>\nDocumentRoot /app/public\nProxyTimeout 15\n<Directory /app/public>\nAllowOverride None\nRequire all granted\nDirectoryIndex index.php\nFallbackResource /index.php\n</Directory>\n<FilesMatch "\\.php$">\nSetHandler "proxy:fcgi://127.0.0.1:19000"\n</FilesMatch>\n</VirtualHost>\n')
+                fpm=folder/'apache-fpm.conf';fpm.write_text('[www]\nlisten=127.0.0.1:19000\npm=static\npm.max_children=4\npm.max_requests=0\nclear_env=no\ncatch_workers_output=yes\n')
+                common+=['-v',f'{cfg}:/etc/apache2/sites-enabled/000-default.conf:ro','-v',f'{fpm}:/usr/local/etc/php-fpm.d/zzzz-benchmark.conf:ro','saker-competitive-apache']
             elif arm=='nginx-fpm':
                 fpm=folder/'fpm.conf';fpm.write_text('[www]\nlisten=127.0.0.1:19000\npm=static\npm.max_children=4\npm.max_requests=0\nclear_env=no\ncatch_workers_output=yes\n')
                 cfg=folder/'nginx.conf';shutil.copyfile(ROOT/'benchmark-preflight/docker/nginx.conf',cfg)
