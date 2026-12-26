@@ -36,6 +36,7 @@ repetitions=4
 stage_diag=False
 final_matrix=True
 smoke=os.environ.get('SQL_FINAL_SMOKE')=='1'
+exact_pair=os.environ.get('SQL_EXACT_PAIR')=='1'
 pure_diag=os.environ.get('SQL_DIAG_PURE')=='1'
 baseline_runtime=pathlib.Path(os.environ['SQL_BASELINE_RUNTIME']).resolve() if release_sweep else None
 pgo_training=os.environ.get('SQL_PGO_STAGE')=='training'
@@ -551,7 +552,7 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                 assert len(canonical)==workers and all(int(state)==1 for _,state in canonical),(arm,canonical)
                 print('STAGE5_NEGOTIATED_OWNERS',arm,canonical,flush=True)
                 assert output.count('TENSEKAI_KAGE_BASELINE owner=')==(0 if arm.endswith('-frontoff') else workers*width),(arm,'typed Kage selection mismatch')
-                if not arm.endswith('-frontold'):
+                if exact_pair or not arm.endswith('-frontold'):
                     choices={int(o):(int(w),int(b),int(old)) for o,w,b,old in re.findall(r'TENSEKAI_PREFERRED_IDLE_WORLD owner=(\d+) slot=(\d+) bytes=(\d+) original_slot0_bytes=(\d+)',output)}
                     assert set(choices)==set(range(workers)) and all(0<=w<width and b<=old for w,b,old in choices.values()),(arm,choices)
                     restore_counts={(int(o),int(w)):int(n) for o,w,n in re.findall(r'TENSEKAI_PROBE_SCHEDULER_WORLD owner=(\d+) slot=(\d+) restores=(\d+)',output)}
@@ -733,6 +734,11 @@ if stage_diag:
             fixture.write_text(src)
 
 
+if exact_pair:
+    assert release_sweep and final_matrix and not stage_diag and not pure_diag
+    control='tensekai-worker-local4x32-historic-reactor-archive'
+    arms=['tensekai-release-baseline','tensekai-release-candidate'] if classic_sweep else [control+'-frontold',control+'-frontprod']
+
 rows=[];failures={}
 for rep in range(0 if profile_only else 1 if pgo_training else repetitions):
     order=arms[rep%len(arms):]+arms[:rep%len(arms)]
@@ -853,20 +859,22 @@ if release_sweep:
     report['paired_candidate_over_baseline']={}
     for _,route,_ in cases:
         for c in concurrencies:
-            for control in (a for a in arms if a=='tensekai-release-baseline' or a.endswith('-archive')):
-                if not all((arm,route,c,i) in pairs for arm in (control,'tensekai-release-candidate') for i in range(repetitions)):continue
+            for control in (a for a in arms if a=='tensekai-release-baseline' or a.endswith('-archive') or (exact_pair and a.endswith('-frontold'))):
+                pair_candidate=next((a for a in arms if a.endswith('-frontprod')),'tensekai-release-candidate') if exact_pair and not classic_sweep else 'tensekai-release-candidate'
+                if not all((arm,route,c,i) in pairs for arm in (control,pair_candidate) for i in range(repetitions)):continue
                 metrics={}
                 for key in ('rps','p95_ms','p99_ms','cpu_us_per_response','rss_kib','pss_kib'):
-                    ratios=[pairs['tensekai-release-candidate',route,c,i][key]/pairs[control,route,c,i][key] for i in range(repetitions)]
+                    ratios=[pairs[pair_candidate,route,c,i][key]/pairs[control,route,c,i][key] for i in range(repetitions)]
                     metrics[key]=dict(median=statistics.median(ratios),min=min(ratios),max=max(ratios))
                 report['paired_candidate_over_baseline'].setdefault(control,{}).setdefault(route,{})[str(c)]=metrics
+if exact_pair:report['limitations']=['Exact two package artifacts, same official Composer adapter and fixed request workload. No competitor or additional tuning variant. Historical diagnostic artifact not measured.']
 if pgo_training:report['pgo_stage']='training'
 (out/'summary.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SQL_SUMMARY',json.dumps(report),flush=True)
 if failures:raise SystemExit('Incomplete comparison; valid samples retained')
 
 candidate_arms=['tensekai-release-candidate'] if classic_sweep else [a for a in arms if a.endswith(('-frontprod','-frontoff'))]
-baseline_arm='tensekai-release-baseline' if classic_sweep else next(a for a in arms if a.endswith('-archive'))
+baseline_arm='tensekai-release-baseline' if classic_sweep else next(a for a in arms if a.endswith('-frontold' if exact_pair else '-archive'))
 competitors=[a for a in arms if not a.startswith('tensekai-')]
 by={(r['arm'],r['route'],r['c']):r for r in summary}
 cells=[]
