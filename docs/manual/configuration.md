@@ -39,9 +39,9 @@
 | php.isekai.adaptive | bool, true | Historical experimental selection; not a promise of dynamic production world resizing. Use default registered admission; see [tuning](tuning.md). |
 
 
-Extension and locked lists require PHP entrypoints. Classic default supports normal PHP; persistent mode requires its adapter and private .phrunner-generation marker, see [PHP guide](php-databases.md). TLS settings for first pending managed ACME site differ: omit server.tls initially while server.listen remains primary HTTPS endpoint.
+Extension and locked lists require PHP entrypoints. Classic supports normal PHP; normal registered Isekai is declared by Madosho and qualifying Maseki, without a manual generation marker. Legacy callback mode has a different private-marker contract; see [PHP guide](php-databases.md). TLS settings for first pending managed ACME site differ: omit server.tls initially while server.listen remains primary HTTPS endpoint.
 
-## Master / supervisor TOML
+## Kami / supervisor TOML
 
 | Key | Type / default | Meaning |
 |---|---|---|
@@ -56,7 +56,11 @@ Extension and locked lists require PHP entrypoints. Classic default supports nor
 | sites | required array of tables | 1–64 sites, <=256 hosts total |
 | runtimes | map, {} | Runtime catalog |
 | catalog_marker | optional path | Protected live catalog marker; isolated mode |
-| acme_renewal | optional table | Candidate global policy; see below |
+| acme_renewal | optional table | Global policy; see below |
+| audit_log | bool, false | Structured master audit events |
+| http3 | bool, false | Requires isolated public TLS, cgroup parent, concrete listen IP; see HTTP/3 |
+| tls_notifications | optional table | Protected event queue and optional delivery hook |
+| process_state_dir | optional absolute path | Root-owned 0700 existing state directory; isolated root/cgroups required |
 
 Single-listener mode omit site.transport. Dual-listener mode requires site.transport exactly http, https or both. Public handoff requires isolated cgroups, catalog runtime and hot deploy for every site; privileged listener port must be 80 for HTTP or 443 for HTTPS, nonprivileged test ports permitted. ACME scheduling/issuance specifically requires standard ports 80 and 443.
 
@@ -79,19 +83,46 @@ Single-listener mode omit site.transport. Dual-listener mode requires site.trans
 | acme_webroot | optional absolute path | Unique protected challenge root with .well-known/acme-challenge |
 | initial_tls | bool, false | Dual both + ACME root; permits first revision without TLS; no downgrade after activation |
 | acme_email | optional string | Enroll managed ACME; standard ports, catalog/deploy required |
-| acme_renewal | optional table | Candidate per-site overrides; no enrollment by itself |
+| acme_renewal | optional table | Per-site overrides; no enrollment by itself |
+| acme_fallback | optional table | Manual-primary / standby policy; see below |
+| shared_downloads | bool, false | Shared site download broker; isolated cgroups required |
+| processes | array of tables, [] | Managed foreground processes; command and limits required, auto_start false; see process manager |
+
+### Resource and generation limits
 
 Resource limits [sites.limits]: `cpu_millis` 10–128000 (1000 ≈ one logical CPU quota); `memory_mib` 64–1048576; `pids_max` 16–4096. All required if limits configured. [sites.deploy]: required `marker` path, `generation_memory_mib` 64 to half site memory and `generation_pids_max` 16 to half site PID budget. Reserve permits simultaneous active and candidate generations. Root-owned protected directory, root-private marker containing only local .toml basename, immutable revisions. Never re-use an old revision filename with changed contents. Master keeps .MARKER.last-good. Site config/private key mode 0640 root:site-group is a suitable convention; root master and marker 0600. Protected parent directories must not be group/world writable.
+
+Additional [sites.deploy] settings (optional):
+
+| Key | Type/default | Purpose / constraints |
+|---|---|---|
+| require_k128 | bool, false | Require the protected K128 profile; immutable release validation and all 32 contexts prewarmed per owner. Retirement deadline becomes 60 s rather than ordinary 10 s. |
+| source_root | path, absent | Enable automatic immutable source deployment; requires require_k128=true, unique canonical source directory. |
+| source_observer_root | path, absent | Wider authorized source observation scope; requires source_root. |
+| source_owner_uid | optional integer | Authorized source owner, >=1000, not 65534 or u32::MAX; requires source_root. |
+
+Use the protected managed source deployment workflow, not arbitrary request-driven reload. Do not combine these keys with unqualified public/mixed Isekai profiles. Reserve enough CPU, memory, PIDs and DB connections for overlapping generations.
 
 ### Runtime catalog and packages
 
 ```toml
 [runtimes.php85]
-binary = "/opt/sakerphp/runtimes/8.5.13/runtime"
+binary = "/opt/tensekai/runtimes/8.5.13/runtime"
 php_version = "8.5.13"
 ```
 
-Each runtime requires binary and exact php_version, optional package table (manifest absolute path, sha256 trusted lowercase hex digest) and extensions map. Package manifest keys: schema=1, php_version, architecture, binary_sha256, defaults_sha256; adjacent files runtime and defaults.ini. Verify trusted digest independently; hash is not a signature. Each [runtimes.ID.extensions.NAME] requires path, version, sha256; requires defaults to [] module dependencies. Extension paths are protected approved .so files, dependency closure checked, no arbitrary tenant loading. Live catalog revisions retain previous identities and use root-private marker, structure [runtimes.ID] as above. See [CLI](cli.md), [extensions](../EXTENSIONS.md), [runtime architecture](../MULTI-PHP.md).
+Each runtime requires binary and exact php_version. Optional package table: manifest canonical absolute path named manifest.toml and sha256 trusted lowercase hex digest. Manifest schema=1 has php_version, architecture, binary_sha256, defaults_sha256 and adjacent runtime/defaults.ini. Schema=2 adds cli_sha256 and matching adjacent php-cli; the catalog CLI pin must match the package. Verify trusted digest independently; hash is not a signature.
+
+| Key in runtimes.ID | Type/default | Rules |
+|---|---|---|
+| binary | path, required | Protected native HTTP runtime |
+| php_version | string, required | Exact version |
+| package | optional table | Isolated catalog; manifest and sha256 required |
+| cli | optional table | Isolated catalog; binary and sha256 required; different from HTTP runtime |
+| extensions | map, {} | Up to 128 approved shared modules, dependency validation |
+| isekai_owner | optional table | Historical separate owner pin, not normal registered Isekai admission; isolated catalog, binary/sha256/protocol=wordpress-frontend-v1 required. Do not infer WordPress Isekai support. |
+
+ Each [runtimes.ID.extensions.NAME] requires path, version, sha256; requires defaults to [] module dependencies. Extension paths are protected approved .so files, dependency closure checked, no arbitrary tenant loading. Live catalog revisions retain previous identities and use root-private marker, structure [runtimes.ID] as above. See [CLI](cli.md), [extensions](../EXTENSIONS.md), [runtime architecture](../MULTI-PHP.md).
 
 ### ACME renewal policy (candidate under CI)
 
@@ -112,11 +143,11 @@ tls = true
 public_tls = true
 isolate_users = true
 restart_workers = true
-cgroup_parent = "/sys/fs/cgroup/sakerphp"
+cgroup_parent = "/sys/fs/cgroup/tensekai"
 acme_renewal = { enabled = true, strategy = "ari", percent = 67 }
 
 [runtimes.php85]
-binary = "/opt/sakerphp/runtimes/8.5.13/runtime"
+binary = "/opt/tensekai/runtimes/8.5.13/runtime"
 php_version = "8.5.13"
 
 [[sites]]
@@ -124,11 +155,11 @@ hosts = ["shop.example.com"]
 transport = "both"
 initial_tls = true
 runtime_id = "php85"
-config = "/etc/sakerphp/shop/site-v1.toml"
+config = "/etc/tensekai/shop/site-v1.toml"
 uid = 12001
 gid = 12001
 persist_sakerfile = true
-acme_webroot = "/var/lib/sakerphp/acme/shop"
+acme_webroot = "/var/lib/tensekai/acme/shop"
 acme_email = "admin@example.com"
 acme_renewal = { strategy = "percent", percent = 75 }
 
@@ -138,7 +169,7 @@ memory_mib = 1024
 pids_max = 128
 
 [sites.deploy]
-marker = "/etc/sakerphp/shop/active.marker"
+marker = "/etc/tensekai/shop/active.marker"
 generation_memory_mib = 512
 generation_pids_max = 64
 ```
@@ -157,21 +188,21 @@ root = "/srv/sites/shop"
 public = "public"
 
 [php]
-ini = "/etc/sakerphp/shop/php.ini"
+ini = "/etc/tensekai/shop/php.ini"
 entrypoints = ["/index.php"]
 ```
 
-Marker contains site-v1.toml. Omit server.tls only for explicit initial_tls pending mode. After issuance reconcile publishes TLS fields and a new immutable revision. Manual TLS site: remove initial_tls and acme_email, add [server.tls] to worker, set transport="https" and optionally redirect_https=true on site. Keep challenge root only when ACME is actually required. No manual-certificate fallback setting exists yet. For an HTTP-only site under dual master use transport="http", worker listen matching port 80, no TLS/redirect/ACME.
+Marker contains site-v1.toml. Omit server.tls only for explicit initial_tls pending mode. After issuance reconcile publishes TLS fields and a new immutable revision. Manual TLS site: remove initial_tls and acme_email, add [server.tls] to worker, set transport="https" and optionally redirect_https=true on site. Keep challenge root only when ACME is actually required. To add managed standby failover for a manual primary, use the separate acme_fallback policy below. For an HTTP-only site under dual master use transport="http", worker listen matching port 80, no TLS/redirect/ACME.
 
 ## Legacy buffered edge TOML
 
-Used by sakerserver serve, not host. `listen` required loopback socket; `max_inflight` default 128, 1–4096; `max_buffered_mib` default 512, 24–4096; optional [tls] certificate/private_key; [[sites]] hosts array, upstream loopback socket. Max 256 sites. Example in deployment/phrunner-edge.toml. SIGHUP reloads host routes only. No WebSockets/SSE/CONNECT. 8 MiB request/16 MiB response budget; each request reserves 24 MiB. Separate from descriptor-handoff supervisor.
+Used by tensekai serve, not host. `listen` required loopback socket; `max_inflight` default 128, 1–4096; `max_buffered_mib` default 512, 24–4096; optional [tls] certificate/private_key; [[sites]] hosts array, upstream loopback socket. Max 256 sites. Example in deployment/phrunner-edge.toml. SIGHUP reloads host routes only. No WebSockets/SSE/CONNECT. 8 MiB request/16 MiB response budget; each request reserves 24 MiB. Separate from descriptor-handoff supervisor.
 
 ## Standalone ACME challenge responder
 
-sakerserver tls challenge-serve uses separate TOML: required listen socket, [hosts] hostname-to-protected-webroot map, optional public_http=false and redirect_https=false. Dedicated reserved HTTP-01 path only; prefer unified ingress for ordinary hosting. See [TLS reference](../TLS-ROTATION.md).
+tensekai tls challenge-serve uses separate TOML: required listen socket, [hosts] hostname-to-protected-webroot map, optional public_http=false and redirect_https=false. Dedicated reserved HTTP-01 path only; prefer unified ingress for ordinary hosting. See [TLS reference](../TLS-ROTATION.md).
 
-Database environment settings are listed in [PHP and databases](php-databases.md); internal PHRUNNER_HANDOFF*, PUBLIC_*_HANDOFF, DUAL_* and other reserved startup flags are not operator parameters. Never set them to bypass security. Future failover, compression, access policy and process-manager config must be added here only when implemented.
+Database environment settings are listed in [PHP and databases](php-databases.md); internal PHRUNNER_HANDOFF*, PUBLIC_*_HANDOFF, DUAL_* and other reserved startup flags are not operator parameters. Never set them to bypass security. The sections below list the implemented schema. Experimental or reserved values are not supported production controls.
 
 ### Renewal retry/status candidate
 
@@ -181,7 +212,7 @@ Issued-material recovery candidate adds no user-facing TOML keys; protected inte
 
 Native CA Retry-After candidate adds no TOML keys; per-lineage production and staging CA-imposed deadlines are protected internal state, separate from the local retry interval and ARI polling. See [TLS](tls.md).
 
-### Manual-primary failover (phase 1 candidate)
+### Manual-primary and standby failover
 
 Optional `[sites.acme_fallback]` table; absent means disabled. Requires isolated dual public TLS:443/HTTP:80 site with catalog and deploy marker, protected unique ACME webroot, DNS aliases, no `initial_tls` or ordinary `acme_email`. Place table after site-level keys and before/alongside `[sites.deploy]` and `[sites.limits]`. Current fields:
 
@@ -190,20 +221,16 @@ Optional `[sites.acme_fallback]` table; absent means disabled. Requires isolated
 | email | required string | ACME contact reserved for native standby issuance |
 | primary_certificate | required absolute path | Immutable protected manual fullchain |
 | primary_private_key | required absolute path | Root-private matching key |
-| standby_certificate | optional absolute path | Administrator-provisioned standby PEM in this phase |
+| standby_certificate | optional absolute path | Administrator-provisioned standby PEM; optional pair |
 | standby_private_key | optional absolute path | Required together with standby_certificate; separate private key |
 | trust_ca | optional absolute path | Admin-approved trust bundle for both pre-provisioned pairs; default system CA bundle |
-| prepare_days | integer 14 | 1–30 days before primary expires; reports preparation due, does not issue yet |
+| prepare_days | integer 14 | 1–30 days before primary expires; preparation lead time |
 | activation_margin_minutes | integer 75 | 5–1440, cannot exceed preparation lead time; advance switching window |
 | auto_restore | bool true | Restore valid configured primary while standby is active; if standby unusable and primary valid, restore even if false |
 
-All paths root-owned, canonical, non-symlink and protected; private keys root-only. Keep paths immutable, upload new cert/key under new names and change root config explicitly. See [TLS](tls.md) for phase limitations, selection and CLI. No native standby emission or automatic timer yet.
+All paths root-owned, canonical, non-symlink and protected; private keys root-only. Keep paths immutable, upload new cert/key under new names and change root config explicitly. See [TLS](tls.md) for selection and CLI.
 
-Phase 2 candidate: omit both standby paths for native standby management; `email` becomes native contact, `prepare_days` gates first `--prepare`, and global/site `acme_renewal.enabled` vetoes preparation. Native standby always uses system trust regardless of `trust_ca` for manual pairs. No new TOML fields; explicit standby paths remain supported. Independent renewal/timer pending.
-
-Phase 3 candidate: existing `acme_renewal.strategy` and `percent` now apply to native standby leaf lifetime (not manual primary); enabled veto remains. No additional TOML keys. See [TLS](tls.md).
-
-Phase 4 candidate: presence of acme_fallback enables local automatic selection when separate failover timer installed. Existing global/site acme_renewal.enabled gates native standby preparation/renewal, not local selection. Omit fallback table to disable local selection after reconciling active certificate. No new fields; default 75-minute margin and five-minute example selector cadence are best-effort (same-site locks, many sites). See TLS.
+Omit both standby paths for native standby management. Global/site acme_renewal.enabled vetoes native standby issuance, not local selection; strategy and percent apply to native standby lifetime. The separate local failover selector may use the example timer after explicit administrator setup. Default 75-minute margin and five-minute example cadence are best-effort, not a deadline.
 
 Optional worker `[server.tls] reject_expired = true` (candidate) applies only to worker TLS, including direct and managed dual transport; default false preserves prior behavior. Boolean only; absent TLS table is still required for initial pending mode. Change via approved immutable worker revision/hot deploy or restart; certificate rotation preserves existing setting. Strict guard uses leaf interval and system clock at certificate resolution, disables TLS resumption and early data; no per-request check, no forced termination of established sessions. Does not configure legacy edge or replace chain/revocation policy. See TLS.
 
@@ -228,7 +255,7 @@ Optional top-level `[tls_notifications]` table (absent disables). `directory` re
 | static.spa_index | string, "/index.html" | Canonical public HTML path |
 | static.mime_types | table, {} | Up to 64 new extensions (lowercase alphanumeric, 1–24 characters), lowercase type/subtype <=127 characters; no parameters or built-in overrides |
 
-See [Static HTTP](static-http.md) for exact precedence, examples, limitations, verification and rollback. Verified development candidate [72ac727](https://github.com/StefanoV1989/Phrunner/commit/72ac727f1009447b08ce58e02f03d8a21c56ffcd), [full CI and performance gate](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100156), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100197). All three static integration suites passed. [Raw benchmark data](https://github.com/StefanoV1989/Phrunner/actions/runs/48510100156/artifacts/16386062655). This verifies the automated macroarea, not production readiness or dedicated compression throughput.
+See [Static HTTP](static-http.md) for exact precedence, examples, limitations, verification and rollback. Verified development candidate [72ac727](https://github.com/Tensekai/Tensekai/commit/72ac727f1009447b08ce58e02f03d8a21c56ffcd), [full CI and performance gate](https://github.com/Tensekai/Tensekai/actions/runs/48510100156), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48510100197). All three static integration suites passed. [Raw benchmark data](https://github.com/Tensekai/Tensekai/actions/runs/48510100156/artifacts/16386062655). This verifies the automated macroarea, not production readiness or dedicated compression throughput.
 
 ## HTTP access, response and resource limits — verified
 
@@ -257,7 +284,7 @@ See [Static HTTP](static-http.md) for exact precedence, examples, limitations, v
 | response.routes | array of tables, [] | Up to 32 unique canonical slash-terminated prefixes and header maps |
 | response.errors | string-to-path map, {} | Up to 16 entries; allowed codes 403/404/405/406/413/429/500/502/503/504 |
 
-Verified at [1df1382](https://github.com/StefanoV1989/Phrunner/commit/1df1382d81e01fcbc0d1c850e55e2c8a7f137b56), [full regression and benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011462), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011437) and [raw performance artifact](https://github.com/StefanoV1989/Phrunner/actions/runs/48528011462/artifacts/16395604626). Automated feature gate passed; not a stable production release.
+Verified at [1df1382](https://github.com/Tensekai/Tensekai/commit/1df1382d81e01fcbc0d1c850e55e2c8a7f137b56), [full regression and benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48528011462), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48528011437) and [raw performance artifact](https://github.com/Tensekai/Tensekai/actions/runs/48528011462/artifacts/16395604626). Automated feature gate passed; not a stable production release.
 
 See [HTTP access guide](access.md) for exact behavior, precedence, supported headers, security, examples and rollback.
 
@@ -277,7 +304,7 @@ See [HTTP access guide](access.md) for exact behavior, precedence, supported hea
 | logging.redact_php_diagnostics | true | bool; suppress raw request SAPI diagnostic stderr when enabled |
 | master audit_log | false | bool, optional structured stderr events |
 
-Verified source [b1bba37](https://github.com/StefanoV1989/Phrunner/commit/b1bba37d9350904089614b6f02e933f1285f6145), [regression + original baseline](https://github.com/StefanoV1989/Phrunner/actions/runs/48669949931), [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48669949796), [artifact](https://github.com/StefanoV1989/Phrunner/actions/runs/48669949931/artifacts/16467910682).
+Verified source [b1bba37](https://github.com/Tensekai/Tensekai/commit/b1bba37d9350904089614b6f02e933f1285f6145), [regression + original baseline](https://github.com/Tensekai/Tensekai/actions/runs/48669949931), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48669949796), [artifact](https://github.com/Tensekai/Tensekai/actions/runs/48669949931/artifacts/16467910682).
 
 See [logging manual](logging.md) for events, metrics names, examples, retention, privacy, failure handling and rollback.
 
@@ -310,7 +337,7 @@ See [logging manual](logging.md) for events, metrics names, examples, retention,
 | websocket_idle_timeout_ms | 30000 when enabled | 100–300000, <= WebSocket lifetime |
 | websocket_origins | [] | Up to 32 unique exact HTTP(S) origins, <=512 bytes each |
 
-Verified source [effdaf6](https://github.com/StefanoV1989/Phrunner/commit/effdaf6400a153ad8d131f9521265b0779a5b807), [full regression and paired benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861944), [public CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861925), [raw results](https://github.com/StefanoV1989/Phrunner/actions/runs/48729861944/artifacts/16494790895).
+Verified source [effdaf6](https://github.com/Tensekai/Tensekai/commit/effdaf6400a153ad8d131f9521265b0779a5b807), [full regression and paired benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48729861944), [public CLI](https://github.com/Tensekai/Tensekai/actions/runs/48729861925), [raw results](https://github.com/Tensekai/Tensekai/actions/runs/48729861944/artifacts/16494790895).
 
 See [reverse proxy manual](proxy.md) for endpoint constraints, TLS, precedence, authorization, upload/response limits, SSE, WebSocket, managed deployment, failures and rollback.
 
@@ -332,29 +359,9 @@ See [reverse proxy manual](proxy.md) for endpoint constraints, TLS, precedence, 
 | ca_file | absent | protected PEM trust roots, required for TLS |
 | weight | 1 | 1–100; must be 1 for round_robin |
 
-Verified source [f117c48](https://github.com/StefanoV1989/Phrunner/commit/f117c48246075a6c37b5cee7084a1a4bec4eee89), [full regression and paired benchmark](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312500), [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312535), [raw results](https://github.com/StefanoV1989/Phrunner/actions/runs/48733312500/artifacts/16495114513).
+Verified source [f117c48](https://github.com/Tensekai/Tensekai/commit/f117c48246075a6c37b5cee7084a1a4bec4eee89), [full regression and paired benchmark](https://github.com/Tensekai/Tensekai/actions/runs/48733312500), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48733312535), [raw results](https://github.com/Tensekai/Tensekai/actions/runs/48733312500/artifacts/16495114513).
 
 See [load balancing](load-balancing.md) for configuration compatibility, failure/recovery, resource bounds and rollback.
-
-
-## Protected internal file delivery — batch A (candidate)
-
-Load Balancing verified and separately documented. Initial native implementation `private_delivery` table, 1..16 named mappings to disjoint existing directories relative to application root, outside public tree; no public URL location or symlinks. `allow_php` false default, `max_file_mib` 1..16384 default1024, `stream_timeout_seconds` 30..3600 default900, `max_inflight` 1..128 default16 separate admission. PHP completed HTTP 200 may return `X-Server-Internal: mapping/relative-file` to authorize GET/HEAD; duplicate/malformed targets fail closed; path ASCII segment restrictions, normalized protected-path rules, no PHP-like files, pinned directory/openat2 confined regular file and nlink==1; use already-open descriptor for bounded static range/HEAD streaming, attachment octet-stream/nosniff/private no-store, no compression; discard originating body/headers, transfer request lease and apply site response policy/pacing. Strip internal control headers from client CGI and PHP responses, never cache control responses; PHP cache bypass site-wide when allow_php enabled to ensure authorization executes for every request. PHP flush cannot authorize delivery, rejected. Legacy X-Accel-Redirect header stripped, not interpreted. Existing deployment trust assumptions for private roots/hard links/mounts remain; not a sandbox against malicious OS-level tenant code. Candidate, not verified; proxy opt-in integration, end-to-end tests, security review and final full gate remain. No intermediate native regression.
-
-
-## Protected delivery — batch B: neutral PHP contract (candidate)
-
-Owner-approved full scope: native `X-Server-Internal`, opaque expiring links, session/credential binding, revocation, limited-use and completed-transfer tracking with safe Range/resume, optional IP binding, dynamic bounded memory/private spool, streaming, shared atomic state across satellites, audit/redaction and cleanup. Public PHP API names planned as `server_create_download`, `server_create_download_from_data`, `server_revoke_download` (not implemented in this checkpoint). No brand prefix in new PHP/control interfaces. Keep existing standard CGI `SERVER_SOFTWARE=PHrunner/0.1` for compatibility; local trusted `SERVER_PRIVATE_DELIVERY=1` if PHP private delivery enabled, otherwise 0. Client-supplied HTTP headers cannot populate that CGI variable; never trust HTTP_* or the software string for authorization. Old candidate X-Saker-Internal fails closed; X-Accel-Redirect and X-Sendfile are stripped, not interpreted. New control is stripped in both directions of ordinary proxy routes, PHP CGI and buffered/streaming response handling, and vetoes cache. Native functions are capability-checked via function_exists when implemented. One lightweight functional CI at grouped midpoint, no benchmark there; full functional/security regression and fixed original paired benchmark only at macroarea close, followed by separate verified manual sign-off. Batch B source candidate, not yet tested. Next registry + authorized issue/redeem and delivery tests, then midpoint CI. Do not mark complete yet.
-
-
-## Protected delivery — batch E: generated files (candidate)
-
-Midpoint verified green on [c9f4e5c](https://github.com/StefanoV1989/Phrunner/commit/c9f4e5c1bde9b90962c73f4f3ea180097d1e0a03), [focused CI](https://github.com/StefanoV1989/Phrunner/actions/runs/48741804826) and [CLI](https://github.com/StefanoV1989/Phrunner/actions/runs/48741804841). Full regression/benchmark intentionally skipped. Added native `server_create_download_from_data(data, filename, options=[]): string|false` with the same cookie, token and policy contract. Binary-safe input; ASCII safe attachment name; zero-length supported. <=1 MiB uses anonymous sealed memfd, larger uses explicit `dynamic_spool_mapping` selecting an existing private mapping and Linux O_TMPFILE (no named fallback); <=64 MiB per call and existing max_file_mib cap. Per-process quota 64 MiB memory / 512 MiB disk in KiB units, held with the registry entry/lease, descriptor cleanup on last reference or crash. Larger generated files can be built incrementally into private application storage and issued with the existing file API; native incremental upload API not implemented. Existing pinned-file rules unchanged. Real fixture extended for binary/empty/memory/spool delivery, invalid filename and no named temporary files. Source candidate; no second CI requested yet. Next shared generation/satellite state and tests, operational audit, final full gate with baseline then documentation.
-
-
-## Protected delivery — batch H: final candidate and full gate requested
-
-Operational hardening: per-token successful acquisition budget = max_downloads + 128 (includes cancelled/partial ranges; invalid credentials do not consume it), impossible byte accounting revokes grant, expired/revoked broker leases pruned on channel requests, local stream checks liveness after read and checks final completion, metadata revalidated after static response construction. Direct private and ghost responses enforce private/no-store, no-referrer, nosniff and strip filesystem-derived validators after custom response policy; conditional cache validators ignored. Optional existing worker structured logging emits fixed download_issued / download_authorized / download_denied / download_consumed / download_revoked events without raw token, proof, filename or query; normal access telemetry records body outcome. No global log ownership retained. Audit is not a client-storage receipt. Added retry/invalid accounting unit tests and hostile referrer-policy integration test. Existing per-site ingress controls still apply. Shared broker is opt-in with isolated cgroups, no cross-master replication; in-flight buffers cannot be recalled, current authorization remains valid until TTL/revoke. Final full regression and paired benchmark requested against original 4f446dc7006d7b8d6c10e1817e3bbeecc186c3db. **Pending actual CI and benchmark results, not signed off.** Final docs/sign-off only after green; later dedicated security hardening macroarea remains planned.
 
 
 ## Protected delivery — verified keys
@@ -362,31 +369,16 @@ Operational hardening: per-token successful acquisition budget = max_downloads +
 See [protected delivery](private-delivery.md) for exact PHP signatures and examples. All worker keys are under top-level private_delivery: allow_php bool false, ghost_links bool false (requires allow_php), mappings required table of 1–16 disjoint private roots relative to app, max_file_mib integer 1–16384 default1024, stream_timeout_seconds integer 30–3600 default900, max_inflight integer 1–128 default16, dynamic_spool_mapping optional existing mapping name (requires ghost_links). Master [[sites]].shared_downloads bool false, requires isolate_users and cgroup_parent. Apply via restart/approved worker revision; shared registry setting requires master restart. No CLI additions. Historical candidate notes above superseded by verified manual.
 
 
-### HTTP/3 standalone (unverified candidate)
-
-Optional server.http3 table; absent disables. Requires TLS and explicit DNS hosts, standalone loopback only. See [HTTP/3](http3.md) for ranges/defaults, security and limitations. No Alt-Svc or managed support yet.
-
-
-## HTTP/3 batch D4 — supervisor and worker integration (candidate)
-
-Master top-level `http3 = true` enables shared UDP on the concrete public TLS `listen` address (isolated UID/cgroup required; wildcard binding deliberately rejected until pktinfo/multi-address support). Each TLS site's optional `[server.http3]` enables only that satellite. Private inherited generation channel, bootstrap keys, reserved CLOEXEC FD, config agreement; Quinn virtual UDP socket and master Retry validation. Publish after readiness and accepted revision, retain old channel through bounded drain; disable/crash removes routing. Alt-Svc on successful actual TLS responses only, not cleartext dual ingress. No tenant TLS keys in master. Source candidate, not compiled; managed integration tests and closing gate remain.
-
-
-## HTTP/3 closing candidate — acceptance and operational constraints
-
-All main code batches are present; focused standalone test passed on earlier 805f130. Added per-satellite global 256 H3 request slots, eight streaming upload permits, opt-in limits, ACME path rejection on TLS, health/drain-aware Alt-Svc (successful actual TLS only; clear on local endpoint drain/failure; removing config bounds cached hints to 60 seconds). New independent managed acceptance: two isolated TLS satellites on the same concrete public UDP/TCP port, distinct certs and PIDs, SNI/authority isolation, source peer, in-flight old-generation request during certificate rotation, new connection verifies replacement-only certificate, unrelated host continuity, unknown SNI and disabling H3 while TCP remains available. Master unit test denies unvalidated and cross-generation egress, including expired peers. Standalone large POST fixture added. Full CI now exercises master and worker unit tests, independent standalone and managed real H3 tests, existing HTTP/PHP functional/security regressions, and original fixed paired PHP benchmark. Candidate is not verified; no production claim. Managed UDP currently QUIC v1 on one concrete IP per master, no wildcard/multi-address pktinfo, no migration/NAT rebinding, no ECH, no 0-RTT, extended CONNECT/WebTransport not supported; HTTP/1.1/2 fallback. Public UDP is optional and master-level config restart required; per-site H3 can change through approved revision. Enabled QUIC-specific throughput/soak and independent dependency/security review remain production acceptance (direct PHP benchmark measures disabled path, not QUIC throughput).
-
-
-### Verified HTTP/3 configuration
+## HTTP/3 configuration
 
 See [HTTP/3 manual](http3.md). Optional master top-level `http3 = true` (default false) requires public_tls, tls, isolate_users, cgroup parent and concrete listen IP. Optional worker `[server.http3]` requires active TLS and explicit DNS hosts; standalone loopback or managed inherited relay. Keys max_connections 1–4096 default128, max_streams 1–128 default32, idle_seconds 5–120 default30, max_header_bytes 4096–65536 default32768. Worker table absent disables H3. Master restart for listener change; approved site revision for worker enable/disable. Same TCP/UDP port; no wildcard/migration/ECH/0-RTT in managed profile. Earlier candidate notes superseded by verified manual.
 
 
-## Native Database Multi-Pool — automated verification complete
+## Native database multi-pool
 
 Per-process opt-in indexed profiles under root-private master [sites.env]: PHRUNNER_DB_POOL_MAX_TOTAL (1–256), PHRUNNER_MYSQL_POOL_COUNT / PHRUNNER_PG_POOL_COUNT (0–16 each). Contiguous 1-based profile keys: NAME unique across engines, MAX (MySQL 1–64 / PG 1–256), optional IDLE_SECONDS 1–3600 default60. MySQL UPSTREAM numeric loopback, USER, DB, PASSWORD, optional RSA_PUBLIC_KEY PEM for caching_sha2_password cold auth. PG DSN exact supported libpq fields (explicit loopback, port, dbname, user, password, sslmode=disable, connect_timeout 2–10). Sum of all MAX values must fit aggregate budget; slots include leased, idle and reset/connection creation. New mode lazy; legacy single-profile env still accepted separately, never mixed. Exact matching picks native pool; nonmatching profile uses stock driver; no silent fallback on matching auth/acquisition failures. No DB SQL grants/provisioning in server. Aggregate bound is per generation, not a master-wide shared quota: overlapping old/new generations may temporarily use both budgets; reserve database capacity accordingly. Root-private site.env changes require master restart. DB role grants remain the real authorization boundary. Separate tenants should use separate satellites. Both engines retain original loopback/protocol restrictions; remote TLS, arbitrary DSN options, persistent PDO handles, cross-host pooling remain outside scope.
 
-Final gate adds real MySQL 8.4 and PostgreSQL 17 disposable service tests, legacy MySQL and PG fixtures, multi-pool fixture through isolated master with cold RSA authentication (no priming), simultaneous profiles, direct unmatched profile, wrong password, actual DB grants, per-profile saturation/reset/idle reaping, deployment and shutdown, plus original full regression and fixed PHP benchmark. Functional regression and unchanged paired benchmark retry passed; benchmark remains direct uncached PHP regression, enabled-pool throughput measurement still separate. Saker Panel database provisioning and quotas remain future work.
+Historical standalone macroarea gate used real MySQL 8.4 and PostgreSQL 17 disposable service tests, legacy MySQL and PG fixtures, multi-pool fixture through isolated master with cold RSA authentication (no priming), simultaneous profiles, direct unmatched profile, wrong password, actual DB grants, per-profile saturation/reset/idle reaping, deployment and shutdown, plus original full regression and fixed PHP benchmark. Functional regression and unchanged paired benchmark retry passed; benchmark remains direct uncached PHP regression, enabled-pool throughput measurement still separate. Kantei database provisioning and quotas remain future work.
 
 See the [indexed configuration example and PDO contract](php-databases.md#indexed-profiles-configuration-example) for exact keys, trusted RSA PEM, migration and limits.
 

@@ -1,12 +1,16 @@
-# PHP runtime, INI, extensions and database pools
+# PHP runtime, INI, extensions and native database pools
 
-[Manual index](README.md)
+[Manual index](README.md) · [Madosho](madosho.md) · [Configuration](configuration.md) · [Tuning](tuning.md)
 
-## Classic and persistent PHP
+## Classic and Isekai
 
-Classic is default: embedded Zend ZTS runs a fresh PHP request lifecycle, with OPcache as configured. No PHP-FPM required, no translation to Rust. Native pooled physical database connections are independent of persistent PHP application objects. Exact runtimes 8.5.13 and 8.4.28 have previous CI coverage; other versions, broader extension compatibility and release distribution are not yet certified.
+Classic is the default: embedded Zend ZTS runs the ordinary PHP request lifecycle, with OPcache as configured. No PHP-FPM is required. Native physical SQL connection pooling is independent of whether PHP application contexts persist.
 
-Experimental persistent mode: set [php] persistent=true, exactly one /index.php, private .phrunner-generation marker, and use phrunner_run_once / phrunner_on_request adapter. See [working contract and examples](../PERSISTENT-CALLBACK-EXPERIMENT.md) and [README](../../README.md). It initializes stable objects once per worker and runs registered callbacks per request (recycle 10000). Explicitly clean mutable request state and DB leases in finally; do not assume arbitrary globals/statics reset. Native sessions, uploads, php://input, arbitrary output/exit and streaming are not supported by the callback mode. Replace generation/process after persistent code/vendor/INI changes. Legacy persistent_bootstrap is separate private PHP file, conflicts with persistent=true and legacy env PHRUNNER_EXPERIMENTAL_PERSISTENT_BOOTSTRAP. Prefer classic for unadapted frameworks.
+Isekai uses the same runtime and an eligible official Maseki, with a registered neutral bootstrap and per-request handler. Place Madosho in the private application root and enable isekai; the real guarded Composer entrypoint is required. Tensei restores mutable per-request state before reuse; SQL scheduling can suspend a Fiber only for eligible waits. User requests are never replayed in Classic after dispatch. Explicit dynamic streaming routes, sessions and uploaded files are qualified within the tested release scope.
+
+Laravel and Symfony packages live independently, not in the core repository. The framework-free PHP Maseki is a separate candidate. PHP 8.5.13 is the reference runtime for the unified qualification; other versions and framework/extension combinations require their own tests. Use Classic where an application is not eligible.
+
+The first checkpoint still contains historical callback/config and database environment identifiers. The tables below show the **actual accepted names for this checkpoint**; they will be renamed in a separately qualified migration. Do not enable legacy experimental callback flags or set internal startup flags just to enter Isekai. Do not claim future names are accepted before that release.
 
 ## INI and modules
 
@@ -26,7 +30,7 @@ export PHRUNNER_PROXY_DB=shop
 export PHRUNNER_PROXY_PASSWORD='<secret>'
 export PHRUNNER_PROXY_UPSTREAM_PASSWORD='<secret>'
 export PHRUNNER_PROXY_MAX=16
-sakerphp run --config /etc/sakerphp/shop.toml
+tensekai run --config /etc/tensekai/shop.toml
 ```
 
 Use same ordinary PDO DSN and credentials as configured. Native pool max 1–64, username/database 1–64 bytes, nonempty passwords <=1024 bytes, numeric loopback socket nonzero. No secret logging. Master [sites.env] can carry the exact PHRUNNER_ string values in root-private master config. Documented native options:
@@ -50,7 +54,7 @@ Ordinary PDO_PGSQL/pgsql uses libpq, direct connection by default. Optional lega
 ```sh
 export PHRUNNER_PG_POOL_DSN='host=127.0.0.1 port=5432 dbname=shop user=shop password=<secret> sslmode=disable connect_timeout=5'
 export PHRUNNER_PG_POOL_SIZE=16
-sakerphp run --config /etc/sakerphp/shop.toml
+tensekai run --config /etc/tensekai/shop.toml
 ```
 
 Application uses matching standard PDO DSN with sslmode=disable, timeout 5 and same credentials. Require explicit trusted local plaintext profile and password authentication; unrelated profiles remain direct, matching failures do not silently bypass. Do not use persistent PDO or pg_pconnect. Reset/discard on uncertainty; no SQL replay. For remote direct libpq use verified TLS and appropriate trusted CA; native loopback pool is not remote TLS pooling. Separate internal tokio-postgres service is not wired to PDO. External PgBouncer is optional, see [POSTGRESQL.md](../POSTGRESQL.md) for exact behavior, configuration and verified checkpoint; example in deployment/pgbouncer.ini.example. Other database engines not covered.
@@ -77,12 +81,6 @@ PHRUNNER_PG_POOL_SIZE = "8"
 
 Each site's configuration can enable either, both or neither pool. Credentials and physical sessions are not shared across sites. A replacement generation starts its own pools; overlapping generations can temporarily consume the sum of their connection limits. Legacy mode has one native profile per engine per process; indexed mode supports multiple profiles per engine. Nonmatching DSNs remain direct driver connections; native remote TLS pooling is not supported. Database users/roles and grants must enforce access to only the authorized databases; pooling is not an outbound-connection ACL and cannot prevent an application from using additional valid credentials. Keep the master config private; do not delegate root-managed credentials or unrestricted configuration edits to tenants. Per-site network isolation and aggregate connection quotas are distinct hosting controls. Changes to site.env require master configuration restart. Source-reviewed configuration example, not a new integration test or production certification.
 
-
-## Historical design brief (2026-12-11; superseded by indexed configuration below)
-
-Schedule after HTTP/3/QUIC closure, before optional process/cron and installer/production acceptance. Existing native MySQL and PostgreSQL pools are per satellite and independent, one exact local profile per engine; both can be enabled simultaneously by site.env. Add multiple named native profiles per engine within the same satellite (e.g. two PHP apps/subdirectories using distinct DB users and schemas), including concurrent MySQL + PostgreSQL. Preserve standard PDO/mysqlnd/libpq DSNs and normal direct connections for nonmatching profiles; exact normalized connection identity including credentials and security options, no cross-profile lease reuse, no fallback on matching pool failure, no write replay. Lazy physical connections on demand, bounded per-profile and aggregate satellite connections, configurable idle eviction, acquisition deadlines, reset/discard, safe shutdown/overlapping generation accounting and redacted metrics. Keep legacy single-profile environment compatibility until explicit migration; design root-private config/secret references, validation and safe generation replacement. Verify multiple users/databases per engine, both engines simultaneously, direct unmatched profile, saturation, reset/transaction isolation, cross-site denial, deploy and performance against original baseline. No new syntax committed yet. One optional focused midpoint, full final regression/benchmark and consolidated manual at closure.
-
-Saker Panel separate provisioning scope: database/user/role creation, deletion, grants, quotas per hosting plan (counts, storage, connection budgets), policy enforcement via actual engine privileges and supported storage/quota mechanisms, monitoring, backups and audit. Do not add a database server or commercial hosting quota/provisioning engine to Saker Server. A 1GB per-database quota is not a universal MySQL/PostgreSQL native hard limit; specify enforceable semantics, monitoring and safe over-limit handling, no misleading hard-limit claims. Server enforces native pool resource ceilings, not DB ownership or disk quota. Use DB grants as authorization boundary, not pool selection. Panel integration is a separate roadmap task, not implemented here.
 
 
 ## Native Database Multi-Pool — automated verification complete
@@ -123,7 +121,7 @@ PHRUNNER_PG_POOL_1_MAX = "8"
 
 For MySQL cold caching_sha2_password authentication, add the corresponding `PHRUNNER_MYSQL_POOL_N_RSA_PUBLIC_KEY` as the trusted server's actual PEM public key, represented as a TOML multiline string. Without it, cold full authentication is not guaranteed (fast authentication only). Never obtain the trusted key from an unverified network peer. Use ordinary matching PDO DSNs, e.g. `mysql:host=127.0.0.1;port=3306;dbname=orders;charset=utf8mb4` with the orders credentials. For PostgreSQL use matching host, port, database, credentials and sslmode=disable. No PHP API changes or profile-name DSN syntax. Do not use persistent PDO handles. Unknown/mismatched profiles go direct only when the identity does not match a configured pool; matching authentication or acquisition failures do not bypass the pool. Each profile creates physical connections lazily. The configured maximum includes idle and leased slots; a reload can temporarily double a site's generation budget. Keep actual credentials private, provision engine grants separately, restart the master to apply site.env changes, and reserve database capacity for overlapping generations.
 
-Verified with [real DB acceptance](https://github.com/StefanoV1989/Phrunner/actions/runs/48807389624) and [fixed baseline retry](https://github.com/StefanoV1989/Phrunner/actions/runs/48816590225); production acceptance remains separate. The example is illustrative, not a separately executed fixture.
+Verified with [real DB acceptance](https://github.com/Tensekai/Tensekai/actions/runs/48807389624) and [fixed baseline retry](https://github.com/Tensekai/Tensekai/actions/runs/48816590225); production acceptance remains separate. The example is illustrative, not a separately executed fixture.
 
 ### Native Database Keep-alive A1 — stale MySQL checkout guard (candidate)
 

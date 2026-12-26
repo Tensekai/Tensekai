@@ -9,9 +9,9 @@ Place the exact file named Madosho (uppercase M, no extension) in the private ap
 | Key | Type / default | Meaning and restrictions |
 |---|---|---|
 | isekai | optional boolean, omitted means no explicit opt-in | true requests Isekai; false requests Classic. An installed eligible Maseki and valid guarded entrypoint are still required; application code is never replayed if it already executed. |
-| kage | optional boolean, defaults true when admitted | Enable Kage's shared read-only restoration source. Only allowed with explicit isekai=true. Writable world state stays private. |
+| kage | optional boolean, defaults true when admitted | Enable Kage's shared read-only restoration source. Only allowed with explicit isekai=true. The default shares proven identical read-only baseline pages; private writable memory is not shared. Writable world state stays private. |
 | streaming_routes | string array, default [] | Up to 64 distinct exact absolute URI paths, only with isekai=true when nonempty. No query, wildcard, encoded alias, double slash, dot traversal or trailing slash (except /). Max 1024 ASCII characters per path; letters/digits and / _ - . ~. |
-| observer.extra_files | string array, default [] | Up to 64 distinct approved relative file paths, only with isekai=true when nonempty. Extra source files watched for generation refresh; not HTTP endpoints. Paths max 1024 characters, max 32 components, no empty/./../Madosho/generation-marker components, backslashes or control characters; must be regular owned files within allowed observer scope, not symlinks/hardlinks. |
+| observer.extra_files | string array, default [] | Up to 64 distinct approved relative file paths in the authorized observer scope, only with isekai=true when nonempty. Extra source files watched for generation refresh; not HTTP endpoints. Paths max 1024 characters, max 32 components, no empty/./../Madosho/generation-marker components, backslashes or control characters; must be regular owned files within allowed observer scope, not symlinks/hardlinks. |
 
 The observer table rejects unknown keys; application admission recognizes the explicit allowed Madosho key set. Invalid/ambiguous declarations must never silently authorize a snapshot. Old historical mode syntax is not the recommended public API and will be removed during nomenclature cleanup.
 
