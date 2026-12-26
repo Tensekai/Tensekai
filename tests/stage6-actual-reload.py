@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='stage6-',dir=os.environ['RUNNER_TEMP'])
     src=src.replace(anchor,"        Route::get('/__reload_version',static fn()=>response('version-1'));\n"+anchor)
     routes.write_text(src)
     ini=work/'php.ini';ini.write_text(INI)
-    sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env={**env,'TENSEI_APP':str(app),'TENSEI_BOOTSTRAP':str(bootstrap)},check=True,timeout=90)
+    sp.run([str(runtime/'php'),'-c',str(ini),'-r','require getenv("TENSEI_BOOTSTRAP");'],cwd=app,env={**env,'GITHUB_ACTIONS':'true','TENSEI_APP':str(app),'TENSEI_BOOTSTRAP':str(bootstrap)},check=True,timeout=90)
     p,q=port(),port();assert p!=q
     logp=out/'app.log';logc=out/'classic.log'
     with logp.open('wb') as lp,logc.open('wb') as lc:
