@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Train the probe-derived product executable on actual Symfony HTTP and Classic.
-# Never train on the held-out Laravel comparison.
+# Retain the original isolated probe/Classic training and add actual
+# Madosho/registered-product training with separate synthetic routes.
+# Never train on the held-out Laravel comparison or timed holdout endpoints.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 workspace="$PWD"
@@ -36,7 +37,15 @@ export CFLAGS="-O2 -fno-lto"
 core_feature=probe-owner-integration
 # Pin a training framework independent of held-out Laravel.
 mkdir -p "$root/training-vendor"
-printf '%s\n' '{"name":"tensekai/probe-training","require":{"symfony/framework-bundle":"8.2.1"},"config":{"platform":{"php":"8.5.13"}}}' > "$root/training-vendor/composer.json"
+test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = ab1cf6c9452dc5c35c3d5698d962fd2f8ae699f5
+python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" <<'PYTRAIN'
+import json, pathlib, sys
+p=pathlib.Path(sys.argv[1]);adapter=sys.argv[2]
+p.write_text(json.dumps({"name":"tensekai/probe-training",
+    "repositories":[{"type":"path","url":adapter,"options":{"symlink":False,"versions":{"tensekai/adapter-symfony":"dev-training"}}}],
+    "require":{"symfony/framework-bundle":"8.2.1","tensekai/adapter-symfony":"dev-training"},
+    "config":{"platform":{"php":"8.5.13"}}}))
+PYTRAIN
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
 cp "$root/training-vendor/composer.lock" "$results/training-composer.lock"
 python3 tests/symfony_native_lifecycle.py --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture"
@@ -44,6 +53,17 @@ python3 benchmarks/competitive_suite.py symfony "$root/training-suite.json"
 train_owner(){
   local label="$1"
   python3 -u tests/probe_owner_integration.py "$CARGO_TARGET_DIR/release/phrunner" "$CARGO_TARGET_DIR/release/phrunner" "$prefix/bin/php" "$root/training-app" "$root/training-suite.json" "$results/$label" 
+}
+# The held-out benchmark also uses PG but the training data is just a
+# distinct bounded synthetic SELECT, not the held-out application dataset.
+docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+trap 'docker rm -f tensekai-pgo-training >/dev/null 2>&1 || true' EXIT
+for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+docker exec -e PGPASSWORD=phrunner-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+train_actual_product(){
+  local label="$1"
+  ln -sfn "$prefix/bin/php" "$CARGO_TARGET_DIR/release/php"
+  python3 -u tests/stage13-pgo-actual-product.py "$CARGO_TARGET_DIR/release/phrunner" "$root/training-app" "$results/$label"
 }
 export TENSEKAI_PROBE_TRAIN=1
 # This repository does not currently track Cargo.lock. Resolve once, then pin
@@ -53,6 +73,7 @@ cp Cargo.lock "$results/Cargo.lock"
 TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin phrunner --features "$core_feature"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/php-training.log"
 train_owner php-ise-runs
+train_actual_product php-actual-product
 find "$profile" -name '*.gcda' -type f -size +0c | sort > "$results/gcc-files.txt"
 grep -E 'Zend.*zend_execute.*gcda' "$results/gcc-files.txt"
 grep -E 'Zend.*zend_alloc.*gcda' "$results/gcc-files.txt"
@@ -83,6 +104,7 @@ RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bi
 export LLVM_PROFILE_FILE="$rust_profile/%m-%p.profraw"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/phrunner" train "$results/rust-training.log"
 train_owner rust-ise-runs
+train_actual_product rust-actual-product
 profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
 test -x "$profdata"
 mapfile -t profiles < <(find "$rust_profile" -name '*.profraw' -type f -size +0c)
