@@ -1,0 +1,80 @@
+name: Frozen checkpoint forward - stock service warmup
+on:
+  push:
+    branches: [integration/checkpoint-forward-service-warmup]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [laravel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: ba69c6d9043af256ff86e6f612c87f12ba7ed7eb
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51803665885
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-owner-pgo-runtime
+          run-id: 51882259152
+          github-token: ${{ github.token }}
+          path: runtime
+      - name: Verify frozen binaries and dependencies
+        run: |
+          set -euo pipefail
+          (cd baseline; sha256sum -c SHA256SUMS)
+          (cd runtime; sha256sum -c SHA256SUMS)
+          test "$(cat baseline/core-sha.txt)" = "957c3e1d8bc120eda32bc52565a7319fa89583b5"
+          test "$(cat runtime/core-sha.txt)" = "45750cfdd727b65265fb73b0589a847f2bca3bb1"
+          chmod +x runtime/phrunner runtime/php baseline/phrunner baseline/php
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/drained_http.go
+          mkdir -p results
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Identical Laravel fixture and pinned adapter
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash scripts/feature-cost-fixture.sh laravel none "$PWD/runtime" "$PWD/results"
+      - name: Start idle indexed PostgreSQL for the historical scheduler guard (no SQL in measured requests)
+        run: |
+          docker run -d --name saker-fixture-db --network host -e POSTGRES_USER=phrunner_ci -e POSTGRES_PASSWORD=phrunner-ci-test-only -e POSTGRES_DB=phrunner_ci postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec saker-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=phrunner-ci-test-only saker-fixture-db psql -w -h 127.0.0.1 -p 15432 -U phrunner_ci -d phrunner_ci -Atc 'SELECT 1'
+          db_cpu=$(python3 -c 'import os; print(sorted(os.sched_getaffinity(0))[-1])')
+          docker update --cpuset-cpus="$db_cpu" saker-fixture-db
+      - name: Short matched C64 diagnostics only
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_DEDICATED_CPUS: "1"
+          SQL_POOL_LIMIT: "64"
+        run: |
+          export SQL_HISTORIC_RUNTIME="$PWD/baseline"
+          SQL_BASELINE_RUNTIME="$PWD/baseline" DRAINED_HTTP="$RUNNER_TEMP/drained-http" \
+            python3 -u benchmarks/checkpoint-forward-services.py laravel none "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/framework-sql-bootstrap.php" unused "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkpoint-services-${{ matrix.workload }}
+          path: results
