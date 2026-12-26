@@ -21,9 +21,9 @@
 #include "zend_exceptions.h"
 #include "zend_fibers.h"
 #include "TSRM.h"
-extern int saker_tsrm_probe_create(int);
-extern int saker_tsrm_probe_select(int);
-extern int saker_tsrm_probe_destroy(int);
+extern int tensekai_tsrm_probe_create(int);
+extern int tensekai_tsrm_probe_select(int);
+extern int tensekai_tsrm_probe_destroy(int);
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr,"ISEKAI_HTTP_FAIL %s (line %d)\n",m,__LINE__); fflush(stderr); _Exit(1); } } while (0)
 enum { CAP=32 };
 #ifdef ISEKAI_TOKIO
@@ -49,7 +49,7 @@ static void *router_root_cache,*router_root_heap;
 static pthread_t owner;
 static void select_slot(int id) {
     CHECK(pthread_equal(owner,pthread_self()),"owner thread");
-    CHECK(saker_tsrm_probe_select(id),"TSRM select");
+    CHECK(tensekai_tsrm_probe_select(id),"TSRM select");
 }
 static request *current(void) { return (request *)SG(server_context); }
 static void append(char *dst,size_t cap,size_t *used,const char *src,size_t n) {
@@ -154,7 +154,7 @@ static void verify(int id) {
 }
 static void begin(int id,int create,void *root_cache,void *root_heap) {
     request *r=&slots[id];
-    if(create)CHECK(saker_tsrm_probe_create(id),"create slot");
+    if(create)CHECK(tensekai_tsrm_probe_create(id),"create slot");
     select_slot(id);
     sapi_initialize_empty_request();
     SG(server_context)=r; SG(options)|=SAPI_OPTION_NO_CHDIR;
@@ -201,7 +201,7 @@ static void finish_php(int id,int destroy,int abandoned) {
     SG(server_context)=NULL;
     select_slot(-1);
     CHECK(!zend_fiber_switch_blocked(),"root guard unaffected by request shutdown");
-    if(destroy)CHECK(saker_tsrm_probe_destroy(id),"destroy slot");
+    if(destroy)CHECK(tensekai_tsrm_probe_destroy(id),"destroy slot");
     CHECK(!zend_fiber_switch_blocked(),"root guard unaffected by slot destruction");
 }
 
@@ -251,7 +251,7 @@ int main(int argc,char **argv) {
             receive_request(&slots[i],fd);
             begin(i,!reuse||g==0,root_cache,root_heap);
         }
-        CHECK(!saker_tsrm_probe_create(0)&&!saker_tsrm_probe_select(CAP),"slot guard");
+        CHECK(!tensekai_tsrm_probe_create(0)&&!tensekai_tsrm_probe_select(CAP),"slot guard");
         /* Native guard semantics: nested block in slot 0 must survive
          * switching to root and a live sibling, but never affect them.
          * No PHP executes under the deliberately blocked guard. */
@@ -344,7 +344,7 @@ int main(int argc,char **argv) {
     CHECK(isekai_ready_shutdown()==1,"Tokio broker shutdown");
     printf("ISEKAI_TOKIO_GATE_OK width=%d rounds=%d mode=%s\n",width,rounds,reuse?"reuse":"fresh");
 #endif
-    if(reuse)for(int i=0;i<width;i++)CHECK(saker_tsrm_probe_destroy(i),"destroy reused slot");
+    if(reuse)for(int i=0;i<width;i++)CHECK(tensekai_tsrm_probe_destroy(i),"destroy reused slot");
     close(listener);
     php_embed_shutdown();
     printf("ISEKAI_HTTP_GATE_OK width=%d rounds=%d mode=%s completed=%d cancelled=%d\n",width,rounds,reuse?"reuse":"fresh",rounds*width,cancelled);
@@ -451,7 +451,7 @@ int isekai_router_shutdown(void) {
     CHECK(isekai_ready_pending()==0,"router broker drained");
     for(int i=0;i<CAP;i++) {
         CHECK(!router_live[i],"router slot drained");
-        if(router_created[i])CHECK(saker_tsrm_probe_destroy(i),"router destroy slot");
+        if(router_created[i])CHECK(tensekai_tsrm_probe_destroy(i),"router destroy slot");
     }
     CHECK(isekai_ready_shutdown()==1,"router broker shutdown");
     php_embed_shutdown();

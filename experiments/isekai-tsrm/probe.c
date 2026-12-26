@@ -16,9 +16,9 @@
 #include "zend_exceptions.h"
 #include "TSRM.h"
 
-extern int saker_tsrm_probe_create(int);
-extern int saker_tsrm_probe_select(int);
-extern int saker_tsrm_probe_destroy(int);
+extern int tensekai_tsrm_probe_create(int);
+extern int tensekai_tsrm_probe_select(int);
+extern int tensekai_tsrm_probe_destroy(int);
 
 #define CHECK(cond, step) do { if (!(cond)) { \
     fprintf(stderr,"SAKER_TSRM_EXPERIMENT_FAIL step=%s\n",step); \
@@ -53,7 +53,7 @@ static long pss_kib(void){
 }
 static void select_slot(int id){
     CHECK(pthread_equal(owner,pthread_self()),"owner thread");
-    CHECK(saker_tsrm_probe_select(id),"select");
+    CHECK(tensekai_tsrm_probe_select(id),"select");
 }
 static void eval_ok(const char *script,const char *label){
     volatile int ok=0;
@@ -76,7 +76,7 @@ static void eval_ok(const char *script,const char *label){
     CHECK(ok,label);
 }
 static void start_request(int id,int generation,int create){
-    if(create)CHECK(saker_tsrm_probe_create(id),"create TSRM resources");
+    if(create)CHECK(tensekai_tsrm_probe_create(id),"create TSRM resources");
     select_slot(id);
     probe *p=&slots[id];
     p->marker=generation*100+id+1;
@@ -203,7 +203,7 @@ static void end_request(int id,int destroy){
     phase("request-shutdown-complete",id,-1);
     SG(server_context)=NULL;
     select_slot(-1);
-    if(destroy){phase("tsrm-destroy",id,-1);CHECK(saker_tsrm_probe_destroy(id),"destroy TSRM resources");phase("tsrm-destroy-complete",id,-1);}
+    if(destroy){phase("tsrm-destroy",id,-1);CHECK(tensekai_tsrm_probe_destroy(id),"destroy TSRM resources");phase("tsrm-destroy-complete",id,-1);}
 }
 int main(int argc,char **argv){
     int rounds=argc>1?atoi(argv[1]):16;
@@ -223,12 +223,12 @@ int main(int argc,char **argv){
     CHECK(php_embed_init(argc,argv)==SUCCESS,"embed startup");
     void *root_cache=tsrm_get_ls_cache(),*root_heap=zend_mm_get_heap();
     eval_ok("ini_set('max_execution_time','0');","root init");
-    CHECK(!saker_tsrm_probe_create(CAPACITY)&&!saker_tsrm_probe_create(-1),"capacity limit");
+    CHECK(!tensekai_tsrm_probe_create(CAPACITY)&&!tensekai_tsrm_probe_create(-1),"capacity limit");
     uint64_t started=now_ns(),cpu=clock_ns(CLOCK_PROCESS_CPUTIME_ID);
     long active_pss=-1,end_pss=-1;
     for(int g=0;g<rounds;g++){
         for(int i=0;i<width;i++)start_request(i,g,!reuse||g==0);
-        CHECK(!saker_tsrm_probe_create(0)&&!saker_tsrm_probe_select(CAPACITY),"duplicate and invalid slot rejected");
+        CHECK(!tensekai_tsrm_probe_create(0)&&!tensekai_tsrm_probe_select(CAPACITY),"duplicate and invalid slot rejected");
         for(int i=0;i<width;i++){
             CHECK(slots[i].cache!=root_cache&&slots[i].heap!=root_heap,"root distinct");
             for(int j=0;j<i;j++){
@@ -252,7 +252,7 @@ int main(int argc,char **argv){
         }
     }
     if(reuse){
-        for(int i=width-1;i>=0;i--)CHECK(saker_tsrm_probe_destroy(i),"destroy reused resources");
+        for(int i=width-1;i>=0;i--)CHECK(tensekai_tsrm_probe_destroy(i),"destroy reused resources");
     }
     double ms=(now_ns()-started)/1000000.0,cpu_ms=(clock_ns(CLOCK_PROCESS_CPUTIME_ID)-cpu)/1000000.0;
     struct rusage usage;CHECK(getrusage(RUSAGE_SELF,&usage)==0,"rusage");

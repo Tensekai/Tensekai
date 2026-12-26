@@ -47,11 +47,11 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
         for(unsigned i=0;i<width;i++){
             /* Reserve the same size Zend would allocate in start(), before
              * readiness. No PHP arguments or continuation have run. */
-            CHECK(saker_tsrm_probe_select(i),"prewarm stack select");
+            CHECK(tensekai_tsrm_probe_select(i),"prewarm stack select");
             sched_db_scope(i+1);
             CHECK(zend_mm_get_heap()==worlds[i].heap&&!EG(current_execute_data)&&!EG(active_fiber),"prewarm stack owner boundary");
             CHECK(isekai_fiber_stack_prewarm(i)&&isekai_fiber_stack_idle(i),"prewarm guarded stack");
-            CHECK(!EG(exception)&&saker_tsrm_probe_select(-1),"prewarm stack root");
+            CHECK(!EG(exception)&&tensekai_tsrm_probe_select(-1),"prewarm stack root");
         }
         fprintf(stderr,"TENSEKAI_PROBE_STACK_PREWARMED owner=%u slots=%u\n",owner,width);
     }
@@ -66,7 +66,7 @@ int tensei_scheduler_canonical_negotiated(void){
     return 1;
 }
 static void sched_select(unsigned id){
-    CHECK(id<sched_width&&saker_tsrm_probe_select(id),"scheduler select");
+    CHECK(id<sched_width&&tensekai_tsrm_probe_select(id),"scheduler select");
     sched_db_scope(id+1);
     CHECK(zend_mm_get_heap()==worlds[id].heap&&SG(server_context)==&worlds[id].marker&&
           !EG(current_execute_data)&&!EG(active_fiber),"scheduler world boundary");
@@ -74,7 +74,7 @@ static void sched_select(unsigned id){
 static void sched_root(void){
     CHECK(!EG(current_execute_data)&&!EG(active_fiber),"scheduler idle boundary");
     sched_db_scope(0);
-    CHECK(saker_tsrm_probe_select(-1),"scheduler root");
+    CHECK(tensekai_tsrm_probe_select(-1),"scheduler root");
 }
 
 /* Bounded buffered result; never hand PHP pointers to Rust or live headers to

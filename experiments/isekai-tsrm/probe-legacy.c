@@ -15,9 +15,9 @@
 #include "zend_exceptions.h"
 #include "TSRM.h"
 
-extern int saker_tsrm_probe_create(int);
-extern int saker_tsrm_probe_select(int);
-extern int saker_tsrm_probe_destroy(int);
+extern int tensekai_tsrm_probe_create(int);
+extern int tensekai_tsrm_probe_select(int);
+extern int tensekai_tsrm_probe_destroy(int);
 
 #define CHECK(cond, step) do { if (!(cond)) { \
     fprintf(stderr,"SAKER_TSRM_EXPERIMENT_FAIL step=%s\n",step); \
@@ -36,7 +36,7 @@ static uint64_t now_ns(void){
 }
 static void select_slot(int id){
     CHECK(pthread_equal(owner,pthread_self()),"owner thread");
-    CHECK(saker_tsrm_probe_select(id),"select");
+    CHECK(tensekai_tsrm_probe_select(id),"select");
 }
 static void eval_ok(const char *script,const char *label){
     volatile int ok=0;
@@ -59,7 +59,7 @@ static void eval_ok(const char *script,const char *label){
     CHECK(ok,label);
 }
 static void start_request(int id){
-    CHECK(saker_tsrm_probe_create(id),"create TSRM resources");
+    CHECK(tensekai_tsrm_probe_create(id),"create TSRM resources");
     select_slot(id);
     probe *p=&slots[id];
     p->marker=id+100;
@@ -144,7 +144,7 @@ static void end_request(int id){
     php_request_shutdown(NULL);
     SG(server_context)=NULL;
     select_slot(-1);
-    CHECK(saker_tsrm_probe_destroy(id),"destroy TSRM resources");
+    CHECK(tensekai_tsrm_probe_destroy(id),"destroy TSRM resources");
 }
 int main(int argc,char **argv){
     int rounds=argc>1?atoi(argv[1]):16;

@@ -630,7 +630,7 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
         disposable_start(&fresh_callable);callable=&fresh_callable;
         disposable_boot_ns+=ns()-t;
     }else{
-        CHECK(saker_tsrm_probe_select(world),"HTTP select");
+        CHECK(tensekai_tsrm_probe_select(world),"HTTP select");
         CHECK(zend_mm_get_heap()==a->heap&&SG(server_context)==&a->marker,"HTTP world identity");
     }
     bool trace=http_requests<4||(phase_enabled&&uri.len>=11&&!memcmp(uri.ptr,"/__sandbox/",11));
@@ -773,7 +773,7 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
     }
     ++http_requests;
     if(trace)fprintf(stderr,"TENSEI_HTTP_RESTORE_OK thread=%lu seq=%llu\n",(unsigned long)pthread_self(),(unsigned long long)http_requests-1);
-    if(!disposable)CHECK(saker_tsrm_probe_select(-1),"HTTP root after reincarnation");
+    if(!disposable)CHECK(tensekai_tsrm_probe_select(-1),"HTTP root after reincarnation");
     return 1;
 }
 int tensei_http_request(span method,span uri,span body,const http_header *headers,size_t n,http_reply *out,uint32_t window){

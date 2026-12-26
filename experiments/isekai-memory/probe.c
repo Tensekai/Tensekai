@@ -54,9 +54,9 @@ struct pm_scan_arg {
 #include "Zend/zend_interfaces.h"
 #endif
 #include "TSRM.h"
-extern int saker_tsrm_probe_create(int);
-extern int saker_tsrm_probe_select(int);
-extern int saker_tsrm_probe_destroy(int);
+extern int tensekai_tsrm_probe_create(int);
+extern int tensekai_tsrm_probe_select(int);
+extern int tensekai_tsrm_probe_destroy(int);
 extern void isekai_mm_arm(const zend_mm_handlers*,void*,size_t);
 extern void *isekai_tsrm_capture(int);
 extern size_t isekai_tsrm_image_size(void*);
@@ -893,9 +893,9 @@ static void seal(arena *a,int id){
 static void create_with_seed(int id,const char *bootstrap,const char *function,void (*seed)(void)){
     arena *a=&worlds[id];reserve(a);arena *ptr=a;
     isekai_mm_arm(&handlers,&ptr,sizeof(ptr));
-    CHECK(saker_tsrm_probe_create(id),"create detached TSRM");
+    CHECK(tensekai_tsrm_probe_create(id),"create detached TSRM");
     isekai_mm_arm(NULL,NULL,0);
-    CHECK(saker_tsrm_probe_select(id),"select detached TSRM");
+    CHECK(tensekai_tsrm_probe_select(id),"select detached TSRM");
     a->heap=zend_mm_get_heap();
     CHECK((uintptr_t)a->heap>=(uintptr_t)a->base&&(uintptr_t)a->heap<(uintptr_t)a->base+CAPACITY,"heap in arena");
     a->marker=id;
@@ -949,7 +949,7 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
         zend_hash_extend(ht,ht->nTableSize*2,0);
         CHECK(false,"prefix forbidden resize unexpectedly returned");
     }
-    CHECK(saker_tsrm_probe_select(-1),"root after capture");
+    CHECK(tensekai_tsrm_probe_select(-1),"root after capture");
 }
 static void create_with_boot(int id,const char *bootstrap,const char *function){
     create_with_seed(id,bootstrap,function,NULL);
@@ -1097,7 +1097,7 @@ static void restore_world(int id){
 }
 static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     arena *a=&worlds[id];
-    CHECK(saker_tsrm_probe_select(id),"select request");
+    CHECK(tensekai_tsrm_probe_select(id),"select request");
     CHECK(zend_mm_get_heap()==a->heap&&SG(server_context)==&a->marker&&!strcmp(SG(request_info).request_uri,"/neutral"),"native baseline");
     SG(request_info).request_uri="/dirty";
     zval params[2],retval;ZVAL_LONG(&params[0],token);ZVAL_BOOL(&params[1],large);ZVAL_UNDEF(&retval);
@@ -1112,12 +1112,12 @@ static void run(int id,int token,bool large,uint64_t *dispatch,uint64_t *reset){
     mm_end(a);
     *dispatch+=ns()-start;
     start=ns();restore_world(id);*reset+=ns()-start;
-    CHECK(saker_tsrm_probe_select(-1),"root after discard");
+    CHECK(tensekai_tsrm_probe_select(-1),"root after discard");
 }
 static void destroy_worlds_range(int width,int first){
     for(int i=width-1;i>=first;i--){
         arena *a=&worlds[i];
-        CHECK(saker_tsrm_probe_select(i),"select for shutdown");
+        CHECK(tensekai_tsrm_probe_select(i),"select for shutdown");
 #ifdef TENSEKAI_CORE_EPOCH
         if(a->core_epoch){
             pr_epoch_stats stats;
@@ -1140,8 +1140,8 @@ static void destroy_worlds_range(int width,int first){
 #endif
         php_request_shutdown(NULL);
         SG(server_context)=NULL;
-        CHECK(saker_tsrm_probe_select(-1),"root for shutdown");
-        CHECK(saker_tsrm_probe_destroy(i),"destroy TSRM");
+        CHECK(tensekai_tsrm_probe_select(-1),"root for shutdown");
+        CHECK(tensekai_tsrm_probe_destroy(i),"destroy TSRM");
         free(a->mm_sealed);free(a->mm_touched);free(a->tsrm_image);free(a->gc_image);free(a->map_image);for(int t=0;t<3;t++)free(a->native_tables[t].data);if(a->resident_image)CHECK(munmap((void*)a->resident_image,a->image_len)==0,"release resident image");CHECK(munmap(a->base-a->reserved_prefix,CAPACITY+a->reserved_prefix)==0,"release arena");close(a->fd);
     }
 }
@@ -1165,9 +1165,9 @@ static void *owner_main(void *arg){
     for(int i=0;i<job->width;i++)create(i);
     // Reject a foreign address/image even when this owner selects a local slot.
     if(job->width>1){
-        CHECK(saker_tsrm_probe_select(0),"wrong image probe");
+        CHECK(tensekai_tsrm_probe_select(0),"wrong image probe");
         CHECK(!isekai_tsrm_restore(0,worlds[1].tsrm_image),"wrong world image rejected");
-        CHECK(saker_tsrm_probe_select(-1),"root after wrong image");
+        CHECK(tensekai_tsrm_probe_select(-1),"root after wrong image");
     }
     barrier(&ready);
     int n=atomic_fetch_add(&active,1)+1;
