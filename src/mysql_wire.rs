@@ -534,6 +534,8 @@ struct NativeStream {
     profile:Option<Arc<Pool>>,
 }
 pub fn start_native_from_env()->Result<()> {
+    extern "C" { fn pr_isekai_production_reactor_enabled()->i32; }
+    let production_reactor=unsafe{pr_isekai_production_reactor_enabled()!=0};
     use crate::db_profiles as cfg;
     let multi=cfg::multi();
     let mysqli_scoped=match std::env::var("PHRUNNER_NATIVE_MYSQLI_SCOPED"){
@@ -577,9 +579,9 @@ pub fn start_native_from_env()->Result<()> {
     // Use the owner-local confirmed reset for the qualified physical Isekai
     // profile. Keep Classic and other transports unchanged until separately
     // qualified. An explicit diagnostic control can still select the old path.
-    let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
+    let owner_default=sync_reset&&poll_read&&physical&&batch&&(production_reactor||std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1"));
     let owner_reset=cfg::number("SAKER_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    let async_reset=std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    let async_reset=production_reactor||std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}

@@ -12,6 +12,10 @@
 /* Only the scheduler owner may publish a single wait descriptor. The
  * descriptor belongs to the suspended request; Rust duplicates it into
  * the broker before any other world is selected. */
+// Set by the validated native Fixed32 startup before any owner is spawned.
+static int production_reactor;
+void pr_isekai_enable_production_reactor(void){production_reactor=1;}
+int pr_isekai_production_reactor_enabled(void){return production_reactor;}
 static _Thread_local zend_fiber *owner;
 static _Thread_local int pending_fd=-1,pending_interest;
 static _Thread_local uint64_t pending_ms;
@@ -92,7 +96,7 @@ int pr_isekai_wait_fd(int fd,uint64_t timeout_ms,int interest){
     static _Thread_local int adaptive=-1;
     if(adaptive<0){
         const char *mode=getenv("TENSEKAI_CI_ADAPTIVE_READY");
-        adaptive=mode&&!strcmp(mode,"1");
+        adaptive=production_reactor||(mode&&!strcmp(mode,"1"));
     }
     if(adaptive){
         // Short, sleeping grace interval for real socket readiness, never a
@@ -149,7 +153,7 @@ int pr_isekai_cooperative_acquire(void){
         const char *ci=getenv("GITHUB_ACTIONS"),*mode=getenv("TENSEKAI_CI_COOPERATIVE_ACQUIRE");
         enabled=ci&&!strcmp(ci,"true")&&mode&&!strcmp(mode,"1");
     }
-    return enabled&&pr_isekai_wait_active();
+    return (production_reactor||enabled)&&pr_isekai_wait_active();
 }
 /* PG capacity is currently a mutex/condvar with no pollable notification.
  * The bounded timer is only used while saturated: no busy spin or holding a

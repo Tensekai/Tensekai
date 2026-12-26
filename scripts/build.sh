@@ -13,13 +13,19 @@ if [[ "${TENSEKAI_LEGACY_BUILD:-0}" == 1 ]]; then
   license="$PWD/.build/php-8.5.13/LICENSE"
 else
   if [[ -z "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then
-    ISEKAI_QUALIFY_K128=1 bash scripts/isekai-core-pgo.sh
-    TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/isekai-core-pgo/runtime"
+    rustup component add llvm-tools-preview
+    bash scripts/probe-product-pgo.sh
+    TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/probe-product-pgo/runtime"
   fi
   artifact="$(realpath "$TENSEKAI_CORE_ARTIFACT")"
   test "$(cat "$artifact/core-sha.txt")" = "$(git rev-parse HEAD)"
   (cd "$artifact" && sha256sum -c SHA256SUMS)
-  test "$(cat "$artifact/core-feature.txt")" = core-default
+  expected_feature=probe-owner-integration
+  if [[ "${TENSEKAI_HISTORICAL_CORE_ARTIFACT:-0}" == 1 ]]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    expected_feature=core-default
+  fi
+  test "$(cat "$artifact/core-feature.txt")" = "$expected_feature"
   binary="$artifact/phrunner"
   cli="$artifact/php"
   license="$artifact/PHP-LICENSE"

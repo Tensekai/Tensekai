@@ -13,7 +13,7 @@ fn default_true()->bool {true}
 #[serde(deny_unknown_fields)]
 struct Server {
     #[serde(default="default_listen")] listen:SocketAddr,
-    #[serde(default="default_threads")] php_threads:usize,
+    #[serde(default)] php_threads:Option<usize>,
     max_inflight:Option<usize>,
     #[serde(default)] tls:Option<Tls>,
     #[serde(default)] hosts:Vec<String>,
@@ -21,7 +21,7 @@ struct Server {
     http3:Option<crate::quic_transport::Limits>,
 }
 impl Default for Server {
-    fn default()->Self { Self { listen:default_listen(), php_threads:default_threads(),max_inflight:None,tls:None,hosts:Vec::new(),http2_max_streams:None,http3:None } }
+    fn default()->Self { Self { listen:default_listen(), php_threads:None,max_inflight:None,tls:None,hosts:Vec::new(),http2_max_streams:None,http3:None } }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,7 +112,7 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         }
     }
     if http2_max_streams.is_some_and(|n|!(1..=1024).contains(&n)){return Err("server.http2_max_streams must be 1..1024".into())}
-    let threads=raw.server.php_threads;
+    let threads=raw.server.php_threads.unwrap_or_else(||if raw.php.persistent{default_threads().min(4)}else{default_threads()});
     let listen=raw.server.listen;
     if listen.port()==0||(!public_tls&&!public_http&&!listen.ip().is_loopback())||
         (public_tls&&(public_http||(raw.server.tls.is_some()==pending_tls)||hosts.is_empty()||(listen.port()<1024&&listen.port()!=443)))||
@@ -261,7 +261,7 @@ pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:boo
     finish(&base,FileConfig {
         server:Server {
             listen:SocketAddr::from(([127,0,0,1],port)),
-            php_threads:args.get(2).map(|v|v.parse()).transpose()?.unwrap_or_else(default_threads),
+            php_threads:args.get(2).map(|v|v.parse()).transpose()?,
             max_inflight:args.get(3).map(|v|v.parse()).transpose()?,
             tls:None,
             hosts:Vec::new(),

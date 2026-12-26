@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as td:
                 r=c.getresponse(); body=r.read()
                 assert r.status==200,(action,token,r.status,body,log.read_text()[-6000:])
                 value=json.loads(body)
-                if action not in ('bad','saturated','bad-pg','saturated-pg'):
+                if action not in ('bad','saturated','bad-pg','saturated-pg','ping'):
                     assert value['token']==token,value
                     if jit!='off':
                         a=value['accel'];j=a['jit']
@@ -91,30 +91,55 @@ with tempfile.TemporaryDirectory() as td:
                 assert max(r['accel']['hits'] for r in rows)>0,rows
                 if jit!='disable':assert any(r['accel']['jit']['buffer_free']<r['accel']['jit']['buffer_size'] for r in rows),rows
             assert call('bad')==call('bad-pg')=={'rejected':True}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            reactor='ISEKAI_PRODUCTION_REACTOR owner=0' in log.read_text()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
                 a=ex.submit(call,'hold',101);b=ex.submit(call,'hold',102)
                 wait_for(lambda:all(marker(t,'ready').exists() for t in (101,102)),1.5)
                 ids={ready(t) for t in (101,102)}
                 pgids={x[0] for x in ids};myids={x[1] for x in ids}
                 assert len(pgids)==len(myids)==2 and first[0] in pgids and first[1] in myids,ids
-                start=time.monotonic()
-                assert call('saturated')==call('saturated-pg')=={'rejected':True}
-                assert time.monotonic()-start<1.2 and not a.done() and not b.done()
-                assert {pair(a.result()),pair(b.result())}==ids
+                if reactor:
+                    start=time.monotonic()
+                    qmysql=ex.submit(call,'queue-mysql',103)
+                    qpg=ex.submit(call,'queue-pg',104)
+                    wait_for(lambda:all(marker(t,'checkout').exists() for t in (103,104)),0.8)
+                    assert not any(x.done() for x in (a,b,qmysql,qpg))
+                    ping_start=time.monotonic()
+                    assert call('ping')=={'ping':True}
+                    assert time.monotonic()-ping_start<0.8 and not any(x.done() for x in (a,b,qmysql,qpg))
+                    assert {pair(a.result()),pair(b.result())}==ids
+                    mq=qmysql.result(timeout=5);pq=qpg.result(timeout=5)
+                    assert mq['mid'] in myids and mq['pid']==0 and pq['pid'] in pgids and pq['mid']==0
+                    assert time.monotonic()-start<5
+                else:
+                    start=time.monotonic()
+                    assert call('saturated')==call('saturated-pg')=={'rejected':True}
+                    assert time.monotonic()-start<1.2 and not a.done() and not b.done()
+                    assert {pair(a.result()),pair(b.result())}==ids
             assert all((r:=call('clean',i))['pid'] in pgids and r['mid'] in myids for i in range(40,72))
             # Each engine has its own capacity: saturation cannot consume
             # the other engine's partition of the aggregate physical budget.
             for single,blocked,other in [('pg-only','saturated-pg','mysql-only'),('mysql-only','saturated','pg-only')]:
-                for t in (401,402,403):
-                    for suffix in ('ready','done'):marker(t,suffix).unlink(missing_ok=True)
-                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                for t in (401,402,403,404):
+                    for suffix in ('ready','done','checkout'):marker(t,suffix).unlink(missing_ok=True)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
                     a=ex.submit(call,single,401);b=ex.submit(call,single,402)
                     wait_for(lambda:all(marker(t,'ready').exists() for t in (401,402)),1.5)
-                    assert call(blocked)=={'rejected':True}
+                    if reactor:
+                        q=ex.submit(call,'queue-pg' if single=='pg-only' else 'queue-mysql',404)
+                        wait_for(lambda:marker(404,'checkout').exists(),0.8)
+                        assert not q.done() and not a.done() and not b.done()
+                    else:
+                        assert call(blocked)=={'rejected':True}
                     c=ex.submit(call,other,403)
                     wait_for(lambda:marker(403,'ready').exists(),1)
                     assert not a.done() and not b.done()
+                    if reactor:assert not q.done()
                     a.result();b.result();c.result()
+                    if reactor:
+                        qr=q.result(timeout=5)
+                        assert (qr['pid'] in pgids and qr['mid']==0) if single=='pg-only' else (qr['mid'] in myids and qr['pid']==0)
+            if reactor:print('ISEKAI_DUAL_COOPERATIVE_CAPACITY_OK',flush=True)
             with socket.create_connection(('127.0.0.1',port),timeout=3) as s:
                 s.sendall(b'GET /api?action=hold&token=201 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
                 wait_for(lambda:marker(201,'ready').exists())
@@ -138,7 +163,16 @@ with tempfile.TemporaryDirectory() as td:
     m=re.search(r'MYSQL_NATIVE_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+) drained=true',data)
     assert m and int(m[1])==2 and int(m[2])>=64 and int(m[4])==0,data[-6000:]
     pg=re.search(r'POSTGRES_LIBPQ_POOL_STATS created=(\d+) reused=(\d+) reset=(\d+) discarded=(\d+) saturated=(\d+) drained=true',data)
-    assert pg and int(pg[1])==2 and int(pg[2])>=64 and int(pg[3])==int(pg[1])+int(pg[2]) and int(pg[4])==0 and int(pg[5])>=2,data[-6000:]
+    assert pg and int(pg[1])==2 and int(pg[2])>=64 and int(pg[3])==int(pg[1])+int(pg[2]) and int(pg[4])==0 and (reactor or int(pg[5])>=2),data[-6000:]
+    if reactor:
+        fifo=re.search(r'POSTGRES_FIFO_WAITERS peak=(\d+) grants=(\d+) cancelled=(\d+) remaining=0',data)
+        reset=re.search(r'POSTGRES_ASYNC_RESET submitted=(\d+) completed=(\d+)',data)
+        pending=re.search(r'MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted=(\d+) finished=(\d+) active=0 drained=true',data)
+        mysql_reset=re.search(r'MYSQL_NATIVE_ASYNC_RESET submitted=(\d+) completed=(\d+)',data)
+        assert fifo and int(fifo[1])>=1 and int(fifo[2])>=2,data[-6000:]
+        assert reset and int(reset[1])>0 and reset[1]==reset[2],data[-6000:]
+        assert pending and int(pending[1])>=2 and pending[1]==pending[2],data[-6000:]
+        assert mysql_reset and int(mysql_reset[1])>0 and mysql_reset[1]==mysql_reset[2],data[-6000:]
     assert int(m[3])==int(m[1])+int(m[2]),data[-6000:]
     auth=re.search(r'MYSQL_NATIVE_DIRECT_AUTH authenticated=(\d+)',data)
     physical=re.search(r'MYSQL_NATIVE_PHYSICAL leases=(\d+)',data)

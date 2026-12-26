@@ -435,7 +435,7 @@ void __wrap_PQfinish(PGconn *conn) {
         // Remove any PHP-owned notice processor/reference on the calling
         // thread before transferring to a native-only worker. Nondefault
         // notice receivers and tracing already taint the handle.
-        if(async_reset_candidate){
+        if(async_reset_candidate||(pr_isekai_production_reactor_enabled()&&PQisthreadsafe())){
             __real_PQsetNoticeProcessor(conn,quiet_notice,NULL);
             if(pr_pg_enqueue_reset(id,(uintptr_t)conn))return;
         }

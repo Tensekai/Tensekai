@@ -1,6 +1,9 @@
 //! Strict immutable managed K128 release admission. This runs only at
 //! candidate preparation, not on HTTP requests or normal Classic deployment.
 use std::{fs,io,path::Path,os::unix::fs::MetadataExt};
+#[path="../../src/snapshot_admission.rs"]
+mod snapshot_admission;
+
 fn invalid(s:&str)->io::Error{io::Error::other(s)}
 pub fn validate(config:&Path,worker:&toml::Value)->io::Result<()>{
     let app=worker.get("application").and_then(toml::Value::as_table).ok_or_else(||invalid("missing application"))?;
@@ -11,10 +14,16 @@ pub fn validate(config:&Path,worker:&toml::Value)->io::Result<()>{
         php.get("application_roots").and_then(toml::Value::as_table).is_some_and(|t|!t.is_empty()){
         return Err(invalid("K128 release needs one explicit native persistent application"))
     }
-    let settings=php.get("isekai").and_then(toml::Value::as_table).ok_or_else(||invalid("K128 release requires explicit prewarm"))?;
-    if settings.get("count").and_then(toml::Value::as_integer)!=Some(32)||
-       settings.get("prewarm").and_then(toml::Value::as_integer)!=Some(32){
-        return Err(invalid("K128 release requires count=32 and prewarm=32"))
+    let root=config.parent().ok_or_else(||invalid("missing revision directory"))?.join(app.get("root").and_then(toml::Value::as_str).ok_or_else(||invalid("missing application root"))?);
+    let buffered=snapshot_admission::supported(&root);
+    if let Some(settings)=php.get("isekai").and_then(toml::Value::as_table){
+        let count=settings.get("count").and_then(toml::Value::as_integer).unwrap_or(32);
+        let prewarm=settings.get("prewarm").and_then(toml::Value::as_integer).unwrap_or(count);
+        if prewarm!=count||if buffered{!(2..=32).contains(&count)}else{count!=32}{
+            return Err(invalid("K128 release requires every configured world prewarmed"))
+        }
+    }else if php.contains_key("isekai")||!buffered{
+        return Err(invalid("K128 release requires explicit prewarm or official buffered adapter"))
     }
     let dir=config.parent().ok_or_else(||invalid("missing revision directory"))?;
     let root=dir.join(app.get("root").and_then(toml::Value::as_str).ok_or_else(||invalid("missing application root"))?);

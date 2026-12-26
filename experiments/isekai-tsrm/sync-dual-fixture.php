@@ -19,6 +19,8 @@ $boot=saker_run_once(static function():string{
 saker_on_request(static function()use($boot):void{
     $action=$_GET['action']??'clean';$token=(int)($_GET['token']??0);
     header('Content-Type: application/json');
+    if($action==='ping'){echo '{"ping":true}';return;}
+    if(in_array($action,['queue-pg','queue-mysql'],true))file_put_contents(dirname(__DIR__,2).'/signals/'.$token.'.checkout','1');
     if(in_array($action,['bad','saturated','bad-pg','saturated-pg'],true)){
         $pg=str_ends_with($action,'-pg');$bad=str_starts_with($action,'bad');
         try{$p=$pg?dual_pg($bad?'invalid':'isekai-ci-password'):dual_mysql($bad?'invalid':'isekai-ci-password');}
@@ -31,8 +33,8 @@ saker_on_request(static function()use($boot):void{
     $p=null;$m=null;$accel=null;$pid=0;$mid=0;
     try{
         // Deliberately reverse checkout order between concurrent worlds.
-        if($token%2===0){if($action!=='mysql-only')$p=dual_pg();if($action!=='pg-only')$m=dual_mysql();}
-        else{if($action!=='pg-only')$m=dual_mysql();if($action!=='mysql-only')$p=dual_pg();}
+        if($token%2===0){if(!in_array($action,['mysql-only','queue-mysql'],true))$p=dual_pg();if(!in_array($action,['pg-only','queue-pg'],true))$m=dual_mysql();}
+        else{if(!in_array($action,['pg-only','queue-pg'],true))$m=dual_mysql();if(!in_array($action,['mysql-only','queue-mysql'],true))$p=dual_pg();}
         if($p)$pid=(int)$p->query('SELECT pg_backend_pid()')->fetchColumn();
         if($m)$mid=(int)$m->query('SELECT CONNECTION_ID()')->fetchColumn();
         if(function_exists('isekai_db_accel_sample'))$accel=isekai_db_accel_sample($token);

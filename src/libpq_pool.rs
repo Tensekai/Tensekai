@@ -24,9 +24,11 @@ static REAPER:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
 static RESETTERS:Mutex<Vec<JoinHandle<()>>>=Mutex::new(Vec::new());
 static PROBE_RESET_WORKERS:AtomicBool=AtomicBool::new(false);
 pub fn enable_probe_reset_parallelism(){PROBE_RESET_WORKERS.store(true,Ordering::Release);}
+extern "C" { fn pr_isekai_production_reactor_enabled()->i32; }
+fn production_reactor()->bool{unsafe{pr_isekai_production_reactor_enabled()!=0}}
 fn async_reset_enabled()->bool{
-    std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
-        &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+    production_reactor()||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")
+        &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"))
 }
 // Reserve actual physical capacity in FIFO order. Each waiter owns its
 // notification, so a release never wakes unrelated fibers. A reservation
@@ -37,8 +39,8 @@ struct Waiter{ticket:u64,fd:OwnedFd,grant:Option<Reservation>}
 const WAITERS_MAX:usize=512;
 fn fifo_enabled()->bool{
     FIXED32_FAIL_FAST.load(Ordering::Acquire)
-        &&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
-        &&std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()==Ok("1")
+        &&(production_reactor()||(std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&std::env::var("TENSEKAI_CI_COOPERATIVE_ACQUIRE").as_deref()==Ok("1")))
 }
 fn event_fd()->std::io::Result<OwnedFd>{
     let fd=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};

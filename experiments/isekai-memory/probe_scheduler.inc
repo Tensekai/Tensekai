@@ -21,7 +21,7 @@ static void sched_wait_scope(zend_fiber *owner){
 }
 
 enum { PROBE_SCHED_CAP=32 };
-typedef struct { zval fiber; http_reply *out; int live; } probe_sched_slot;
+typedef struct { zval fiber; http_reply *out; int live; snapshot_stream stream; void *body_buffer,*header_buffer; } probe_sched_slot;
 static _Thread_local probe_sched_slot sched_slots[PROBE_SCHED_CAP];
 static _Thread_local unsigned sched_width;
 static _Thread_local int sched_reuse_stacks;
@@ -30,17 +30,21 @@ int tensei_scheduler_owner_init(unsigned owner,unsigned width){
     CHECK(width>=2&&width<=PROBE_SCHED_CAP&&!sched_width,"scheduler width");
     CHECK(tensei_owner_init(owner)==1,"scheduler root");
     const char *historic=getenv("TENSEKAI_PROBE_HISTORIC_SCHEDULER");
+    CHECK(!snapshot_stream_enabled||tracked_verify,"streaming requires verified restore");
     CHECK(tracked_reset&&(tracked_verify||(historic&&!strcmp(historic,"1")))&&epoch_k==128&&!disposable&&!warm_diagnostic&&
           !phase_enabled&&!mm_census&&!mm_split&&!f0_profile&&!epoch_detail&&
           !literal_plan_len,"scheduler requires fully checked neutral K128");
     const char *ci=getenv("GITHUB_ACTIONS"),*stack_mode=getenv("TENSEKAI_CI_REUSE_FIBER_STACK");
-    sched_reuse_stacks=ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1");
+    sched_reuse_stacks=production_scheduler||(ci&&!strcmp(ci,"true")&&stack_mode&&!strcmp(stack_mode,"1"));
     sched_width=width;
     for(unsigned i=0;i<width;i++){
         ZVAL_UNDEF(&sched_slots[i].fiber);
         if(i){
             sched_db_scope(i+1);
-            create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
+            if(snapshot_stream_enabled){
+                create_with_seed_ex(i,"require getenv('TENSEI_BOOTSTRAP');",NULL,snapshot_stream_seed,true,snapshot_lifecycle_capture);
+                CHECK(!snapshot_registration_target,"snapshot bootstrap registration missing");
+            }else create_with_boot(i,"require getenv('TENSEI_BOOTSTRAP');","tensei_http_dispatch");
         }
     }
     if(sched_reuse_stacks){
@@ -74,14 +78,19 @@ static void sched_root(void){
 
 /* Bounded buffered result; never hand PHP pointers to Rust or live headers to
  * ingress before restore. Malformed application output fails closed. */
-static void sched_marshal(zval *retval,http_reply *out){
+extern unsigned char *pr_snapshot_response_grow(void *,size_t,size_t);
+static void sched_marshal(zval *retval,http_reply *out,void *body_buffer,void *header_buffer){
     CHECK(Z_TYPE_P(retval)==IS_ARRAY,"scheduler response array");
     zval *status=zend_hash_index_find(Z_ARRVAL_P(retval),0),
          *headers=zend_hash_index_find(Z_ARRVAL_P(retval),1),
          *body=zend_hash_index_find(Z_ARRVAL_P(retval),2);
     CHECK(status&&Z_TYPE_P(status)==IS_LONG&&Z_LVAL_P(status)>=100&&Z_LVAL_P(status)<=599&&
-          headers&&Z_TYPE_P(headers)==IS_ARRAY&&body&&Z_TYPE_P(body)==IS_STRING&&
-          Z_STRLEN_P(body)<=out->body_cap,"scheduler response bounds");
+          headers&&Z_TYPE_P(headers)==IS_ARRAY&&body&&Z_TYPE_P(body)==IS_STRING,"scheduler response bounds");
+    if(Z_STRLEN_P(body)>out->body_cap){
+        unsigned char *grown=pr_snapshot_response_grow(body_buffer,Z_STRLEN_P(body),16u*1024u*1024u);
+        if(!grown){out->status=500;out->body_len=out->header_len=0;return;}
+        out->body=grown;out->body_cap=Z_STRLEN_P(body);
+    }
     out->status=(int)Z_LVAL_P(status);
     out->body_len=Z_STRLEN_P(body);out->header_len=0;
     memcpy(out->body,Z_STRVAL_P(body),out->body_len);
@@ -92,7 +101,13 @@ static void sched_marshal(zval *retval,http_reply *out){
              *v=zend_hash_index_find(Z_ARRVAL_P(pair),1);
         CHECK(k&&v&&Z_TYPE_P(k)==IS_STRING&&Z_TYPE_P(v)==IS_STRING,"scheduler header types");
         size_t kl=Z_STRLEN_P(k),vl=Z_STRLEN_P(v);
-        CHECK(kl<=65535&&vl<=65535&&4+kl+vl<=out->header_cap-out->header_len,"scheduler header bound");
+        if(kl>65535||vl>65535){memset(out->body,0,out->body_len);memset(out->headers,0,out->header_len);out->status=500;out->body_len=out->header_len=0;return;}
+        size_t needed=out->header_len+4+kl+vl;
+        if(needed>out->header_cap){
+            unsigned char *grown=pr_snapshot_response_grow(header_buffer,needed,64u*1024u);
+            if(!grown){memset(out->body,0,out->body_len);memset(out->headers,0,out->header_len);out->status=500;out->body_len=out->header_len=0;return;}
+            out->headers=grown;out->header_cap=needed;
+        }
         unsigned char *p=out->headers+out->header_len;
         p[0]=kl>>8;p[1]=kl;p[2]=vl>>8;p[3]=vl;
         memcpy(p+4,Z_STRVAL_P(k),kl);memcpy(p+4+kl,Z_STRVAL_P(v),vl);out->header_len+=4+kl+vl;
@@ -112,14 +127,20 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     if(Z_TYPE_P(result)!=IS_UNDEF)zval_ptr_dtor(result);
     /* Arbitrary retained exceptions/Fibers are still outside the qualified
      * buffered fixture contract. Do not clear and restore an unknown graph. */
+    snapshot_input_end(&s->stream);
     CHECK(!EG(exception),"scheduler uncaught application exception");
     /* A disconnected client cannot receive a reply. Still require a clean
      * Fiber unwind and run the same world restore and native lease checks. */
-    if(!discard_reply)sched_marshal(&f->result,s->out);
+    if(!discard_reply){
+        if(s->stream.failed&&s->stream.fd<0){s->out->status=500;s->out->body_len=s->out->header_len=0;}
+        else sched_marshal(&f->result,s->out,s->body_buffer,s->header_buffer);
+    }
     CHECK(GC_REFCOUNT(Z_OBJ(s->fiber))==1,"scheduler Fiber must not escape");
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
-    s->out=NULL;s->live=0;
+    CHECK(!s->stream.active&&!s->stream.interruption,"stream unwind complete");
+    memset(&s->stream,0,sizeof(s->stream));
+    s->out=NULL;s->body_buffer=NULL;s->header_buffer=NULL;s->live=0;
     restore_world(id);
     if(!Z_ISUNDEF(worlds[id].standby_fiber)){
         zend_fiber *f=(zend_fiber *)Z_OBJ(worlds[id].standby_fiber);
@@ -129,11 +150,12 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     sched_root();
     return 0;
 }
-int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,http_reply *out){
+int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http_header *headers,size_t n,const http_header *server,size_t server_n,http_reply *out,void *transport,void *body_buffer,void *header_buffer){
     sched_select(id);probe_sched_slot *s=&sched_slots[id];
     CHECK(!s->live&&Z_ISUNDEF(s->fiber),"scheduler vacant slot");
-    s->live=1;s->out=out;
-    zval params[4],ignored,result;
+    s->live=1;s->out=out;s->body_buffer=body_buffer;s->header_buffer=header_buffer;
+    s->stream=(snapshot_stream){.transport=transport,.fd=-1};
+    zval params[5],ignored,result;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
     array_init_size(&params[3],n);
@@ -143,6 +165,12 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         add_next_index_zval(&pair,&name);add_next_index_zval(&pair,&value);
         add_next_index_zval(&params[3],&pair);
     }
+    array_init_size(&params[4],server_n);
+    for(size_t i=0;i<server_n;i++){
+        zval value;span_string(&value,server[i].value);
+        zend_hash_str_update(Z_ARRVAL(params[4]),(const char *)server[i].name.ptr,server[i].name.len,&value);
+    }
+    if(snapshot_stream_enabled)snapshot_input_begin(&s->stream,body,params);
     zend_first_try{
         if(!Z_ISUNDEF(worlds[id].standby_fiber)){
             /* Borrow the single baseline reference. Ordinary destruction
@@ -159,14 +187,16 @@ int tensei_scheduler_begin(unsigned id,span method,span uri,span body,const http
         zend_function *start=zend_hash_str_find_ptr(&zend_ce_fiber->function_table,"start",5);
         CHECK(start,"Fiber start method");
         sched_wait_scope((zend_fiber *)Z_OBJ(s->fiber));
+        if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks)
             CHECK(isekai_fiber_stack_arm(id,&((zend_fiber *)Z_OBJ(s->fiber))->context),"scheduler native stack arm");
-        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,4,params);
+        zend_call_known_instance_method(start,Z_OBJ(s->fiber),&result,5,params);
         if(sched_reuse_stacks)CHECK(isekai_fiber_stack_disarm(),"scheduler native stack arm consumed");
+        selected_stream=NULL;
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler bailout");}zend_end_try();
     if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
-    for(unsigned i=0;i<4;i++)zval_ptr_dtor(&params[i]);
+    for(unsigned i=0;i<5;i++)zval_ptr_dtor(&params[i]);
     return sched_step_complete(id,1,0,&result);
 }
 /* Slot zero is the historical non-Fiber path. The owner guarantees that
@@ -195,7 +225,9 @@ int tensei_scheduler_resume(unsigned id,int readable){
         /* On timeout/disconnect resume the trusted driver's original call
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
+        if(readable!=1)s->stream.cancelled=true;
         if(readable==1)sched_wait_scope(fiber);
+        if(snapshot_stream_enabled)selected_stream=&s->stream;
         if(sched_reuse_stacks){
             /* Stock Zend API, same transfer/exception propagation as
              * Fiber::resume after checks above; no userland method frame. */
@@ -203,6 +235,7 @@ int tensei_scheduler_resume(unsigned id,int readable){
         }else{
             zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
         }
+        selected_stream=NULL;
         sched_wait_scope(NULL);
     }zend_catch{CHECK(false,"scheduler resume bailout");}zend_end_try();
     return sched_step_complete(id,readable==1,readable==-1,&result);
