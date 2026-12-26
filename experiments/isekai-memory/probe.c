@@ -735,6 +735,75 @@ static void require_no_native_leases(void){
     CHECK(pr_pg_probe_active_leases()==0,"no PostgreSQL lease at checkpoint");
 }
 #endif
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* Read-only restoration source only. The live Zend arena remains anonymous,
+ * private, writable and resident. No COW mapping or per-request reclaim. */
+static bool shared_image_enabled;
+static pthread_mutex_t shared_image_lock=PTHREAD_MUTEX_INITIALIZER;
+static int shared_image_fd=-1;
+static const unsigned char *shared_image_ref;
+static size_t shared_image_len;
+static void shared_image_shutdown(void){
+    if(shared_image_fd<0)return;
+    CHECK(munmap((void *)shared_image_ref,shared_image_len)==0,"shared reference unmap");
+    CHECK(close(shared_image_fd)==0,"shared reference close");
+    shared_image_fd=-1;shared_image_ref=NULL;shared_image_len=0;
+}
+static void write_baseline_range(arena *a,size_t off,size_t end){
+    while(off<end){
+        ssize_t n=pwrite(a->fd,a->track_base+off,end-off,(off_t)off);
+        if(n<0&&errno==EINTR)continue;
+        CHECK(n>0,"write baseline");off+=(size_t)n;
+    }
+}
+static void seal_shared_image(arena *a,int id){
+    enum { PAGE=4096, MAX_RUNS=128 };
+    const size_t pages=a->image_len/PAGE;
+    unsigned char *same=calloc(pages?pages:1,1);CHECK(same,"shared baseline bitmap");
+    size_t identical=0,mapped=0,runs=0;
+    CHECK(!pthread_mutex_lock(&shared_image_lock),"shared reference lock");
+    if(shared_image_ref){
+        for(size_t i=0;i<pages&&i<shared_image_len/PAGE;i++){
+            if(memcmp(a->track_base+i*PAGE,shared_image_ref+i*PAGE,PAGE))continue;
+            ++identical;
+            if(i==0||!same[i-1]){
+                if(runs==MAX_RUNS)continue;
+                ++runs;
+            }
+            same[i]=1;++mapped;
+        }
+    }
+    for(size_t i=0;i<pages;){
+        size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+        if(!same[i])write_baseline_range(a,i*PAGE,end*PAGE);
+        i=end;
+    }
+    write_baseline_range(a,pages*PAGE,a->image_len);
+    CHECK(fcntl(a->fd,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL)==0,"seal baseline");
+    if(shared_image_fd<0){
+        shared_image_fd=dup(a->fd);CHECK(shared_image_fd>=0,"shared reference descriptor");
+        CHECK(!fcntl(shared_image_fd,F_SETFD,FD_CLOEXEC),"shared reference cloexec");
+        shared_image_len=a->image_len;
+        void *reference=mmap(NULL,shared_image_len,PROT_READ,MAP_SHARED,shared_image_fd,0);
+        CHECK(reference!=MAP_FAILED,"shared reference readonly");shared_image_ref=reference;
+    }
+    CHECK(!pthread_mutex_unlock(&shared_image_lock),"shared reference unlock");
+    unsigned char *image=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
+    CHECK(image!=MAP_FAILED,"private baseline source");
+    for(size_t i=0;i<pages;){
+        size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
+        if(same[i]){
+            void *p=mmap(image+i*PAGE,(end-i)*PAGE,PROT_READ,MAP_SHARED|MAP_FIXED,shared_image_fd,(off_t)(i*PAGE));
+            CHECK(p==image+i*PAGE,"sealed shared baseline mapping");
+        }
+        i=end;
+    }
+    CHECK(!memcmp(image,a->track_base,a->image_len),"deduplicated baseline byte equality");
+    a->resident_image=image;
+    fprintf(stderr,"TENSEKAI_KAGE_BASELINE owner=%u slot=%d pages=%zu identical=%zu shared=%zu runs=%zu\n",owner_rank,id,pages,identical,mapped,runs);
+    free(same);
+}
+#endif
 static void seal(arena *a,int id){
 #ifdef TENSEKAI_PRODUCT_PROBE
     require_no_native_leases();
@@ -754,12 +823,18 @@ static void seal(arena *a,int id){
     a->image_len=a->prefix+a->baseline;
     a->fd=memfd_create("isekai-zend-image",MFD_CLOEXEC|MFD_ALLOW_SEALING);
     CHECK(a->fd>=0&&ftruncate(a->fd,CAPACITY+a->prefix)==0,"memfd");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(shared_image_enabled&&resident_reset&&tracked_reset)seal_shared_image(a,id);
+    else
+#endif
+    {
     for(size_t off=0;off<a->image_len;){
         ssize_t n=pwrite(a->fd,a->track_base+off,a->image_len-off,(off_t)off);
         if(n<0&&errno==EINTR)continue;
         CHECK(n>0,"write baseline");off+=(size_t)n;
     }
     CHECK(fcntl(a->fd,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL)==0,"seal baseline");
+    }
     a->tsrm_image=isekai_tsrm_capture(id);CHECK(a->tsrm_image,"TSRM image");
     // precision's per-world zend_ini_entry is persistently allocated.
     // Capture only the fixture-supported setting; other INI callbacks
@@ -782,13 +857,13 @@ static void seal(arena *a,int id){
         memcpy(a->map_image,CG(map_ptr_real_base),entries*sizeof(void*));
     }
     // Replace exactly our own reserved mapping, not any external address.
-    if(resident_reset){
+    if(resident_reset&&!a->resident_image){
         // Same virtual addresses as bootstrap; retain writable anonymous
         // pages. Sealed read-only image is a separate source for comparisons.
         void *p=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
         CHECK(p!=MAP_FAILED,"resident baseline map");
         a->resident_image=p;
-    }else{
+    }else if(!resident_reset){
         void *p=mmap(a->base,CAPACITY,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,a->fd,0);
         CHECK(p==a->base,"same-address private image");
     }

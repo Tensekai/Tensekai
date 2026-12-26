@@ -230,6 +230,9 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
     }
     *out++='\'';*out++=';';*out=0;
     if(!pr_pg_enable_product_async_reset()){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
+    const char *kage_baseline=getenv("PHRUNNER_EXPERIMENTAL_KAGE_BASELINE");
+    if(kage_baseline&&strcmp(kage_baseline,"0")&&strcmp(kage_baseline,"1"))return 0;
+    shared_image_enabled=kage_baseline&&!strcmp(kage_baseline,"1");
     product_snapshot_profile=true;
     pr_isekai_enable_product_fifo();
     return tensei_global_init_impl(ini);
@@ -238,6 +241,7 @@ int tensei_global_init_product(const char *ini,const char *bootstrap){
 void tensei_global_end(void){
 #ifdef TENSEKAI_PRODUCT_PROBE
     pr_mysqlnd_uninstall();
+    shared_image_shutdown();
 #endif
     php_embed_shutdown();
 #ifdef TENSEKAI_PRODUCT_PROBE
