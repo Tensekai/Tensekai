@@ -125,6 +125,7 @@ static int sched_step_complete(unsigned id,int allow_wait,int discard_reply,zval
     zval_ptr_dtor(&s->fiber);ZVAL_UNDEF(&s->fiber);
     if(sched_reuse_stacks)CHECK(isekai_fiber_stack_idle(id),"scheduler native stack returned");
     s->out=NULL;s->live=0;
+    tensei_logical_input_finish(&worlds[id]);
     restore_world(id);
     if(!Z_ISUNDEF(worlds[id].standby_fiber)){
         zend_fiber *f=(zend_fiber *)Z_OBJ(worlds[id].standby_fiber);
@@ -143,6 +144,7 @@ static int tensei_scheduler_begin_impl(unsigned id,span method,span uri,span bod
     unsigned params_n=server?5:4;
     ZVAL_UNDEF(&ignored);ZVAL_UNDEF(&result);
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
+    tensei_logical_input_begin(&params[2]);
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
         zval pair,name,value;array_init_size(&pair,2);

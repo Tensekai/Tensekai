@@ -1047,8 +1047,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
     let pending_tls=site.initial_tls&&!worker_has_tls(config)?;
     if pending_tls&&(!site.public_tls||site.secondary_http.is_none()||site.acme_webroot.is_none()){return Err("invalid initial TLS worker mode".into())}
     let worker:toml::Value=toml::from_str(&read_toml(config)?)?;
-    if site.restart_snapshot{cmd.env("PHRUNNER_SNAPSHOT_RESTART","1");}
-        if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker)?;}
+    if site.deploy.as_ref().is_some_and(|d|d.require_k128){crate::immutable_release::validate(config,&worker)?;}
     let h3_enabled=worker.get("server").and_then(|v|v.get("http3")).is_some();
     if h3_enabled&&(!site.public_tls||pending_tls||site.uid.is_none()||group.is_none()||site.quic_relay.is_none()){return Err("HTTP/3 requires enabled master UDP relay and isolated TLS worker".into())}
     let quic=if h3_enabled{Some(site.quic_relay.as_ref().unwrap().prepare(site.quic_site,&site.hosts)?)}else{None};
@@ -1099,6 +1098,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         let mut cmd=Command::new(&runtime);
         cmd.arg("--handoff-fd").arg(fd.to_string()).arg("--config").arg(config)
             .env_clear().envs(&site.env).env("PHRUNNER_HANDOFF_READY_ACK","1");
+        if site.restart_snapshot{cmd.env("PHRUNNER_SNAPSHOT_RESTART","1");}
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("PHRUNNER_REQUIRE_K128_DEPLOY","1");}
         if site.public_tls{cmd.env("PHRUNNER_PUBLIC_TLS_HANDOFF","1");}
         if pending_tls{cmd.env("PHRUNNER_INITIAL_TLS_PENDING","1");}

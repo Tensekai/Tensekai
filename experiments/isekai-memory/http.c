@@ -3,6 +3,9 @@
 #include "probe.c"
 #undef main
 #include "ext/json/php_json.h"
+#include "main/php_memory_streams.h"
+#include "main/php_streams.h"
+#include "ext/standard/file.h"
 #include <limits.h>
 #include <openssl/sha.h>
 #include <sys/stat.h>
@@ -459,6 +462,46 @@ static void tensei_server_metadata(zval *out,const http_header *server,size_t n)
         zend_hash_str_update(Z_ARRVAL_P(out),(const char *)server[i].name.ptr,server[i].name.len,&value);
     }
 }
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* The already-owned parameter zend_string is the read-only backing buffer.
+ * Never retain the Rust span beyond admission. A Fiber keeps SAPI state in
+ * its detached TSRM world. The logical request must close the SAPI backing
+ * stream and may not escape any new native resource into the next world. */
+static void tensei_logical_input_begin(zval *body){
+    if(!product_snapshot_profile)return;
+    CHECK(!SG(request_info).request_body,"logical input starts neutral");
+    if(!Z_STRLEN_P(body))return;
+    SG(post_read)=1;
+    SG(read_post_bytes)=Z_STRLEN_P(body);
+    SG(request_info).content_length=(zend_long)Z_STRLEN_P(body);
+    if(Z_STRLEN_P(body)){
+        php_stream *buffer=php_stream_memory_open(TEMP_STREAM_READONLY,Z_STR_P(body));
+        CHECK(buffer,"logical input backing");
+        SG(request_info).request_body=buffer;
+    }
+}
+static void tensei_logical_input_finish(arena *a){
+    if(!product_snapshot_profile)return;
+    php_stream *body=SG(request_info).request_body;
+    if(EG(regular_list).nNextFreeElement!=a->regular_resource_floor){
+        zend_ulong index;zval *z;
+        ZEND_HASH_FOREACH_NUM_KEY_VAL(&EG(regular_list),index,z){
+            if(index<(zend_ulong)a->regular_resource_floor||Z_TYPE_P(z)!=IS_RESOURCE)continue;
+            zend_resource *r=Z_RES_P(z);
+            if(r->type<0)continue;
+            if(body&&r->type==php_file_le_stream()){
+                php_stream *stream=(php_stream*)r->ptr;
+                if(stream&&(stream==body||stream->enclosing_stream==body))continue;
+            }
+            /* Unknown native resources must never be silently lost by
+             * byte rollback. Fail this isolated app, not a second dispatch. */
+            fprintf(stderr,"TENSEKAI_NATIVE_RESOURCE_RETAINED type=%d\n",r->type);
+            CHECK(false,"logical request retained native resource");
+        }ZEND_HASH_FOREACH_END();
+    }
+    if(body){SG(request_info).request_body=NULL;php_stream_close(body);}
+}
+#endif
 static int tensei_http_request_impl(span method,span uri,span body,const http_header *headers,size_t n,
         const http_header *server,size_t server_n,http_reply *out,uint32_t window){
     CHECK(!verified_fixture_required||verified_fixture_ready,"verified fixture not admitted");
@@ -492,6 +535,9 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
     zval params[5],retval;
     unsigned params_n=server?5:4;
     span_string(&params[0],method);span_string(&params[1],uri);span_string(&params[2],body);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    tensei_logical_input_begin(&params[2]);
+#endif
     array_init_size(&params[3],n);
     for(size_t i=0;i<n;i++){
         zval pair,name,value;
@@ -556,6 +602,9 @@ static int tensei_http_request_impl(span method,span uri,span body,const http_he
     }
     if(!Z_ISUNDEF(retval))zval_ptr_dtor(&retval);
     for(unsigned i=0;i<params_n;i++)zval_ptr_dtor(&params[i]);
+#ifdef TENSEKAI_PRODUCT_PROBE
+    tensei_logical_input_finish(a);
+#endif
     mm_end(a);
     uint64_t dispatch_end=ns();
     http_marshal+=dispatch_end-marshal_start;

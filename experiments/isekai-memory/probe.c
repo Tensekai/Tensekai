@@ -115,6 +115,7 @@ typedef struct {
     zval callable;
 #ifdef TENSEKAI_PRODUCT_PROBE
     bool canonical_headers;
+    zend_long regular_resource_floor;
     zval standby_fiber;
 #endif
     int marker;
@@ -843,6 +844,13 @@ static void create_with_seed(int id,const char *bootstrap,const char *function,v
         if(!Z_ISUNDEF(ignored))zval_ptr_dtor(&ignored);
         zend_fiber *f=(zend_fiber *)Z_OBJ(a->standby_fiber);
         CHECK(f->context.status==ZEND_FIBER_STATUS_INIT&&!f->context.stack&&GC_REFCOUNT(Z_OBJ(a->standby_fiber))==1,"preborn neutral Fiber");
+    }
+#endif
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(product_snapshot_profile){
+        CHECK(!SG(request_info).request_body,"neutral bootstrap cannot retain SAPI input");
+        SG(post_read)=1;SG(read_post_bytes)=0;SG(request_info).content_length=0;
+        a->regular_resource_floor=EG(regular_list).nNextFreeElement;
     }
 #endif
     seal(a,id);
