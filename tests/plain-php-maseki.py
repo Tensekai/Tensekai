@@ -3,6 +3,10 @@
 import concurrent.futures,http.client,json,os,pathlib,re,shutil,socket,subprocess as sp,sys,tempfile,time
 runtime,adapter,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:4])
 out.mkdir(parents=True,exist_ok=True)
+version_id=int(sp.check_output([str(runtime/'php-cli'),'-n','-r','echo PHP_VERSION_ID;'],text=True))
+assert 80100<=version_id<80700
+opcache=runtime/'opcache.so'
+assert opcache.is_file()==(version_id<80500)
 env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_','TENSEKAI_','TENSEKAI_')) and k!='GITHUB_ACTIONS'}
 env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
 pem=sp.check_output(['docker','exec','tensekai-plain-mysql','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
@@ -91,6 +95,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
     (template/'composer.json').write_text(json.dumps({'name':'tensekai/plain-qualification','require':{'tensekai/adapter-php':'dev-candidate'},
        'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{'tensekai/adapter-php':'dev-candidate'}}}]}))
     sp.run([str(runtime/'php-cli'),'-n',shutil.which('composer'),'--working-dir='+str(template),'install','--no-dev','--no-interaction','--no-scripts','--prefer-dist'],check=True,timeout=120)
+    sp.run([str(runtime/'php-cli'),'-n',shutil.which('composer'),'--working-dir='+str(template),'check-platform-reqs','--no-dev'],check=True,timeout=120)
     shutil.copy2(template/'composer.lock',out/'composer.lock')
     installed=json.loads((template/'vendor/composer/installed.json').read_text())
     assert any(x['name']=='tensekai/adapter-php' and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in installed['packages'])
@@ -100,6 +105,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
         front=app/'public/index.php';front.write_text(FRONT)
         (app/'Madosho').write_text('isekai='+('true\nstreaming_routes=["/stream"]\n' if mode=='isekai' else 'false\n'))
         ini=root/(mode+'.ini');ini.write_text('display_errors=0\nlog_errors=1\nvariables_order=GPCS\nrequest_order=GP\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n')
+        if opcache.is_file():ini.write_text('zend_extension='+json.dumps(str(opcache))+'\n'+ini.read_text())
         p=port();cfg=out/(mode+'.toml')
         cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads=1\nmax_inflight=64\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
         logpath=out/(mode+'.log')
@@ -120,7 +126,10 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
                 boundary='tensekai-test-boundary'
                 multipart=(f'--{boundary}\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="plain.txt"\r\nContent-Type: text/plain\r\n\r\nplain-body\r\n--{boundary}--\r\n').encode()
                 st,b,h=call(p,'/upload','POST',multipart,{'Content-Type':'multipart/form-data; boundary='+boundary})
-                assert st==200 and json.loads(b)=={'name':'plain.txt','content':'plain-body','field':'value'},(st,b)
+                if mode=='isekai' and version_id<80400:
+                    assert st==501,(st,b) # Documented native multipart parser unavailable before PHP 8.4.
+                else:
+                    assert st==200 and json.loads(b)=={'name':'plain.txt','content':'plain-body','field':'value'},(st,b)
                 st,b,h=call(p,'/stream');assert st==200 and b==b'data: first\n\ndata: last\n\n',(st,b)
                 st,b,h=call(p,'/undeclared',headers={'X-Tensekai-Streaming':'true'})
                 assert ((st==501 and b'data:' not in b) if mode=='isekai' else (st==200 and b.startswith(b'data: first'))),(st,b)
