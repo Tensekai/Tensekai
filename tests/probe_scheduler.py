@@ -3,6 +3,7 @@
 import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, threading, time
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
+opcache=binary.parent/'extensions/opcache.so'
 out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
 driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')
@@ -44,6 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (app/'.tensekai-generation').write_text('1\n')
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'tests/probe_scheduler_fixture.php'))
     ini=tmp/'php.ini';ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
+    if opcache.is_file():ini.write_text('zend_extension='+json.dumps(str(opcache))+'\n'+ini.read_text())
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
     conf=tmp/'server.toml';conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads={owners}\nmax_inflight={owners*32 if config_width else 128}\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')
 

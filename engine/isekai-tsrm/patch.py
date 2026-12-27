@@ -77,6 +77,17 @@ TSRM_API int tensekai_tsrm_probe_destroy(int slot)
     return 1;
 }
 '''
+if version_parts >= (8,6):
+    # Match upstream's allocation/free pair with the fixed TSRM front.
+    code=code.replace('free(entry);','free((char *)entry - tsrm_reserved_front);')
+    code=code.replace('    tsrm_mutex_lock(tsmm_mutex);\n    allocate_new_resource',r"""    tsrm_mutex_lock(tsmm_mutex);
+    for (int i=0;i<id_count;i++) {
+        if (!resource_types_table[i].done && resource_types_table[i].tls_addr) {
+            tsrm_mutex_unlock(tsmm_mutex);
+            return 0;
+        }
+    }
+    allocate_new_resource""")
 p.write_text(s.replace(marker,code+'\n'+marker))
 print('TENSEKAI_TSRM_EXPERIMENT_PATCH_OK')
 
@@ -292,3 +303,69 @@ if new_registry:
     assert s.count(marker)==1, 'new registry storage changed'
     p.write_text(s.replace(marker,'#ifdef ZTS\n#include "zend_globals.h"\n#define zend_class_autoload_functions EG(tensekai_class_autoload_functions)\n#else\n'+marker+'\n#endif'))
     print('ISEKAI_ZEND_AUTOLOAD_GLOBALS_PATCH_OK')
+
+# PHP 8.6 allocator and scanner moved to OS-thread TLS. Retain the previous
+# Zend fast-offset TSRM representation for multiple independent worlds.
+if version_parts >= (8,6):
+    p=root/'Zend/zend_alloc.c';s=p.read_text()
+    old="""static int alloc_globals_id;
+static TSRM_TLS TSRM_TLS_MODEL_ATTR zend_alloc_globals alloc_globals;
+static void *alloc_globals_tls_addr(void) { return &alloc_globals; }
+#else
+static zend_alloc_globals alloc_globals;
+#endif
+#define AG(v) (alloc_globals.v)"""
+    new="""static int alloc_globals_id;
+static size_t alloc_globals_offset;
+#define AG(v) ZEND_TSRMG_FAST(alloc_globals_offset, zend_alloc_globals *, v)
+#else
+static zend_alloc_globals alloc_globals;
+#define AG(v) (alloc_globals.v)
+#endif"""
+    assert s.count(old)==1
+    s=s.replace(old,new)
+    old='ts_allocate_tls_id(&alloc_globals_id, alloc_globals_tls_addr, sizeof(zend_alloc_globals), (ts_allocate_ctor) alloc_globals_ctor, (ts_allocate_dtor) alloc_globals_dtor);'
+    new='if (!ts_allocate_fast_id(&alloc_globals_id, &alloc_globals_offset, sizeof(zend_alloc_globals), (ts_allocate_ctor) alloc_globals_ctor, (ts_allocate_dtor) alloc_globals_dtor)) abort();'
+    assert s.count(old)==1
+    p.write_text(s.replace(old,new)+'\n#ifdef ZTS\nsize_t zend_mm_globals_size(void) { return sizeof(zend_alloc_globals); }\n#endif\n')
+    p=root/'Zend/zend_alloc.h';s=p.read_text();marker='ZEND_API zend_mm_heap *zend_mm_get_heap(void);'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\nsize_t zend_mm_globals_size(void);\n#endif'))
+    p=root/'Zend/zend_globals_macros.h';s=p.read_text()
+    start=s.index('/* Language Scanner */');end=s.index('/* INI Scanner */',start)
+    assert 'TSRM_TLS_MODEL_ATTR' in s[start:end]
+    p.write_text(s[:start]+"""/* Language Scanner */
+#ifdef ZTS
+#define LANG_SCNG(v) ZEND_TSRMG_FAST(language_scanner_globals_offset, zend_php_scanner_globals *, v)
+extern ZEND_API ts_rsrc_id language_scanner_globals_id;
+extern ZEND_API size_t language_scanner_globals_offset;
+#else
+extern ZEND_API zend_php_scanner_globals language_scanner_globals;
+#define LANG_SCNG(v) (language_scanner_globals.v)
+#endif
+
+
+"""+s[end:])
+    for filename in ('Zend/zend_language_scanner.l','Zend/zend_language_scanner.c'):
+        p=root/filename;s=p.read_text()
+        old="""ZEND_API ts_rsrc_id language_scanner_globals_id;
+# ifdef ZEND_WIN32
+TSRM_TLS zend_php_scanner_globals language_scanner_globals;
+# else
+ZEND_API TSRM_TLS TSRM_TLS_MODEL_ATTR zend_php_scanner_globals language_scanner_globals;
+# endif"""
+        assert s.count(old)==1
+        p.write_text(s.replace(old,'ZEND_API ts_rsrc_id language_scanner_globals_id;\nZEND_API size_t language_scanner_globals_offset;'))
+    p=root/'Zend/zend.c';s=p.read_text()
+    old='static void *language_scanner_globals_tls_addr(void) { return &language_scanner_globals; }'
+    assert s.count(old)==1
+    s=s.replace(old,'').replace('/* ts_allocate_tls_id takes a callback so each thread resolves its own block.\n * A plain &language_scanner_globals would capture only the registering thread\'s address. */','')
+    old='ts_allocate_tls_id(&language_scanner_globals_id, language_scanner_globals_tls_addr, sizeof(zend_php_scanner_globals), (ts_allocate_ctor) php_scanner_globals_ctor, NULL);'
+    new='if (!ts_allocate_fast_id(&language_scanner_globals_id, &language_scanner_globals_offset, sizeof(zend_php_scanner_globals), (ts_allocate_ctor) php_scanner_globals_ctor, NULL)) abort();'
+    assert s.count(old)==1
+    p.write_text(s.replace(old,new))
+    p=root/'main/main.c';s=p.read_text()
+    marker='TSRM_ALIGNED_SIZE(sizeof(zend_ini_scanner_globals)) +'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,'TSRM_ALIGNED_SIZE(sizeof(zend_php_scanner_globals)) +\n\t\tTSRM_ALIGNED_SIZE(zend_mm_globals_size()) +\n\t\t'+marker))
+    print('TENSEKAI_TSRM_ALLOCATOR_SCANNER_OWNERSHIP_PATCH_OK')

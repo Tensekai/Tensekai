@@ -5,7 +5,7 @@ name='tensekai-plain-db'
 if driver=='mysql':
     image='mysql:8.4'
     args=['-e','MYSQL_ROOT_PASSWORD=tensekai-root-ci-only','-e','MYSQL_DATABASE=tensekai','-e','MYSQL_USER=tensekai','-e','MYSQL_PASSWORD=tensekai-ci-only','--network','host']
-    sql=['docker','exec','-i',name,'mysql','-utensekai','-ptensekai-ci-only','tensekai','-N']
+    sql=['docker','exec','-i',name,'mysql','--protocol=TCP','-h','127.0.0.1','-P','13306','-utensekai','-ptensekai-ci-only','tensekai','-N']
 else:
     image='postgres:17'
     args=['-e','POSTGRES_DB=tensekai','-e','POSTGRES_USER=tensekai','-e','POSTGRES_PASSWORD=tensekai-ci-only','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust','--network','host']

@@ -4,6 +4,7 @@ import concurrent.futures, collections, http.client, json, os, pathlib, re, sign
 
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
+opcache=binary.parent/'extensions/opcache.so'
 driver=sys.argv[2]
 out=pathlib.Path(sys.argv[3]).resolve()
 out.mkdir(parents=True,exist_ok=True)
@@ -31,6 +32,7 @@ with tempfile.TemporaryDirectory() as td:
     env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'engine/isekai-memory/plain-php.php'))
     ini=td/'php.ini'
     ini.write_text('precision=14\nmax_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
+    if opcache.is_file():ini.write_text('zend_extension='+json.dumps(str(opcache))+'\n'+ini.read_text())
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
     conf=td/'server.toml'
     conf.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=true\n')

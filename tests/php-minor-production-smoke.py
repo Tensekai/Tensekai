@@ -8,6 +8,8 @@ adapter=pathlib.Path(sys.argv[4]).resolve()
 out.mkdir(parents=True,exist_ok=True)
 expected=subprocess.check_output([str(runtime/'php-cli'),'-n','-r','echo PHP_VERSION;'],text=True).strip()
 assert expected==version
+opcache=runtime/'extensions/opcache.so'
+assert opcache.is_file()==(int(version.split('.')[1])<5),opcache
 env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_')) and k!='GITHUB_ACTIONS'}
 env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
 front=r"""<?php
@@ -15,6 +17,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__).'/vendor/autoload.php';
 $bootstrap=static function(){return (object)['identity'=>null,'boot'=>bin2hex(random_bytes(12))];};
 $handler=static function($state,\Tensekai\Adapters\Php\Request $request) {
+        if(!function_exists('opcache_get_status')||!opcache_get_status(false))throw new \RuntimeException('OPcache must be active');
         $prior=$state->identity;
         $jsonPrior=json_last_error();$jsonMessage=json_last_error_msg();
         $global=$GLOBALS['minor_fixture_identity']??null;
@@ -49,6 +52,7 @@ for mode in ('classic','isekai'):
         (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
         (app/'public/index.php').write_text(front)
         ini=private/'php.ini';ini.write_text('variables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n')
+        if opcache.is_file():ini.write_text('zend_extension='+json.dumps(str(opcache))+'\n'+ini.read_text())
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         cfg=private/'config.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')

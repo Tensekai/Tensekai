@@ -51,6 +51,20 @@ install -m 0755 scripts/tensekai dist/tensekai-linux-x86_64/tensekai
 
 
 cp -r applications extensions deployment compat examples branding dist/tensekai-linux-x86_64/
+# Upstream PHP before 8.5 builds OPcache as a separate Zend extension.
+# Package the exact ABI-matched module from the verified SDK artifact.
+if "$cli" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
+  if [[ "${TENSEKAI_LEGACY_BUILD:-0}" == 1 ]]; then
+    opcache="$("$PWD/.build/php/bin/php-config" --extension-dir)/opcache.so"
+  else
+    opcache="$artifact/opcache.so"
+    (cd "$artifact"; grep -E '^[0-9a-f]{64}  opcache.so$' SHA256SUMS | sha256sum -c -)
+  fi
+  test -f "$opcache"
+  install -m 0555 "$opcache" dist/tensekai-linux-x86_64/extensions/opcache.so
+  "$cli" -n -d "zend_extension=$opcache" -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'
+fi
+
 mkdir -p dist/tensekai-linux-x86_64/docs
 cp -r docs/manual dist/tensekai-linux-x86_64/docs/
 cp docs/TENSEKAI-NATIVE-ROADMAP.md dist/tensekai-linux-x86_64/docs/

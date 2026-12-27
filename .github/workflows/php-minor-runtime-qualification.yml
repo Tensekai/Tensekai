@@ -85,6 +85,7 @@ jobs:
           test -f "$RUNNER_TEMP/sdk/lib/libphp.a"
           "$RUNNER_TEMP/sdk/bin/php" -n -r 'exit(PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);' -- "$TENSEKAI_PHP_VERSION"
       - name: Link the actual unified runtime and assemble diagnostic package
+        id: package
         run: |
           set -euo pipefail
           export PHP_CONFIG="$RUNNER_TEMP/sdk/bin/php-config"
@@ -99,8 +100,18 @@ jobs:
           printf '%s\n' "$TENSEKAI_PHP_VERSION" > runtime-artifact/php-version.txt
           printf '%s\n' "$TENSEKAI_PHP_SHA256" > runtime-artifact/php-source-sha256.txt
           (cd runtime-artifact; sha256sum tensekai-runtime php PHP-LICENSE core-feature.txt core-sha.txt php-version.txt php-source-sha256.txt > SHA256SUMS)
+          if "$RUNNER_TEMP/sdk/bin/php" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
+            opcache="$("$PHP_CONFIG" --extension-dir)/opcache.so"
+            test -f "$opcache"
+            cp "$opcache" runtime-artifact/opcache.so
+            (cd runtime-artifact; sha256sum opcache.so >> SHA256SUMS)
+          fi
           TENSEKAI_CORE_ARTIFACT="$PWD/runtime-artifact" bash scripts/build.sh
           python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-kami dist/tensekai-linux-x86_64/php-cli
+          if test -f dist/tensekai-linux-x86_64/extensions/opcache.so; then
+            python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/extensions/opcache.so
+            test "$(sha256sum dist/tensekai-linux-x86_64/extensions/opcache.so | cut -d' ' -f1)" = "$(jq -r '.files["extensions/opcache.so"].sha256' dist/tensekai-linux-x86_64/release-manifest.json)"
+          fi
           test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$TENSEKAI_PHP_VERSION"
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
           (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
@@ -123,14 +134,15 @@ jobs:
           python3 -u tests/production-classic-discovery.py "$PWD/dist/tensekai-linux-x86_64" > results/classic.log 2>&1 || { tail -100 results/classic.log; exit 1; }
           python3 -u tests/php-minor-production-smoke.py "$PWD/dist/tensekai-linux-x86_64" "$TENSEKAI_PHP_VERSION" "$PWD/results/production-smoke" "$PWD/_php_maseki"
       - name: Real native DB pool reset and cooperative SQL wait
+        if: always() && steps.package.outcome == 'success'
         run: |
           set -euo pipefail
           for db in mysql pgsql; do
             mkdir -p "results/$db"
             docker rm -f tensekai-plain-db >/dev/null 2>&1 || true
             python3 engine/isekai-memory/plain-php-db.py "$db" "results/$db"
-            python3 -u tests/probe_owner_db.py target/release/tensekai-runtime "$db" "results/$db/pool"
-            python3 -u tests/probe_scheduler.py target/release/tensekai-runtime "results/$db/scheduler" "$db" 1
+            python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime "$db" "results/$db/pool"
+            python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime "results/$db/scheduler" "$db" 1
           done
       - uses: actions/upload-artifact@v4
         if: always()
