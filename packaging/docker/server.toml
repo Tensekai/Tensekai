@@ -1,0 +1,9 @@
+[server]
+listen = "127.0.0.1:6100"
+php_threads = 2
+max_inflight = 128
+[application]
+root = "/var/www/tensekai"
+public = "htdocs"
+[php]
+ini = "/etc/tensekai/php.ini"
