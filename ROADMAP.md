@@ -46,13 +46,21 @@ Historical configurations are evidence, not instructions for a current installat
 
 ## Compatibility and public launch — next
 
-1. Target downloadable satellite runtimes for PHP 8.1 through 8.6 (and future PHP 8.x minors after qualification); no PHP 7 or PHP 8.0. Each minor has its own native ZTS/CLI ABI and qualification. PHP 8.1.34 is legacy (upstream security support ended 2025-12-31); PHP 8.2.37 is legacy after 2026-12-31. Label EOL builds clearly, never select them by default, and do not promise security fixes that upstream no longer supplies. An unsupported ABI must fail closed, not run a foreign restoration implementation.
+1. Target downloadable satellite runtimes for PHP 8.1 through 8.6 (and future PHP 8.x minors after qualification); no PHP 7 or PHP 8.0. PHP 8.5 remains the default. Each minor has its own native ZTS/CLI ABI and qualification. PHP 8.1.34 is legacy (upstream security support ended 2025-12-31); PHP 8.2.37 is legacy after 2026-12-31. Label EOL builds clearly, never select them by default, and do not promise security fixes that upstream no longer supplies. An unsupported ABI must fail closed, not run a foreign restoration implementation.
 2. Establish Laravel and Symfony package version compatibility matrices and
    publish versioned Composer releases. The framework-free Maseki must have
    documented lifecycle integration, not automatic unsafe PHP persistence.
 3. Complete real-server install, upgrade, rollback, uninstall, multi-site,
    TLS/ACME/failover and supervision acceptance. A failure in an isolated
    application must not affect unrelated applications; validate that boundary.
+   Publish official OCI/Docker images alongside qualified runtime releases:
+   bundled PHP and Tensekai, no host PHP installation, a default image tracking
+   qualified PHP 8.5, explicit minor and patch tags for qualified PHP 8.1–8.6,
+   immutable digest references, supported architecture manifests, checksums,
+   SBOM and signing/provenance. Label end-of-life PHP images clearly. Provide
+   local development examples with bind-mounted PHP application and config,
+   published HTTP port, Classic and adapter-based Isekai smoke tests, and
+   documented upgrade/rollback; publish only after exact-image runtime gates.
 4. Automated upstream PHP runtime releases: detect official stable patches,
    verify source checksum/signature, build exact versioned native packages, run
    all runtime/security/compatibility/performance gates and publish only when
