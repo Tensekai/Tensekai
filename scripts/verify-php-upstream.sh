@@ -3,7 +3,7 @@
 # the pinned release-manager key for this PHP minor. Unknown keys fail closed.
 set -euo pipefail
 version="$1"; sha="$2"; output="$3"
-[[ "$version" =~ ^8\.[3-6]\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{64}$ ]]
+[[ "$version" =~ ^8\.[1-6]\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{64}$ ]]
 minor="${version%.*}"
 mapfile -t keys < <(jq -er --arg minor "$minor" '.minors[$minor].keys[]' packaging/php-release-policy.json)
 (("${#keys[@]}" > 0))
