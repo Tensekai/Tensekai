@@ -201,6 +201,21 @@ if version_parts < (8,5):
         cfg=path.read_text()
         assert cfg.count(flags)==1, f'legacy OPcache DSO compiler flags changed: {path}'
         path.write_text(cfg.replace(flags,dynamic_flags))
+    # The separate JIT still has an upstream fallback relocation against the
+    # main TSRM TLS slot.  The static embed SDK compiles it hidden by default;
+    # export the *existing* authoritative slot (no additional instance).
+    # Owner/world selection already updates this slot in TSRM.c.
+    header=root/'TSRM/TSRM.h'
+    ts=header.read_text()
+    for old,new in (
+        ('#define TSRMLS_MAIN_CACHE_EXTERN() extern TSRM_TLS void *TSRMLS_CACHE TSRM_TLS_MODEL_ATTR;',
+         '#define TSRMLS_MAIN_CACHE_EXTERN() extern TSRM_API TSRM_TLS void *TSRMLS_CACHE TSRM_TLS_MODEL_ATTR;'),
+        ('#define TSRMLS_MAIN_CACHE_DEFINE() TSRM_TLS void *TSRMLS_CACHE TSRM_TLS_MODEL_ATTR = NULL;',
+         '#define TSRMLS_MAIN_CACHE_DEFINE() TSRM_API TSRM_TLS void *TSRMLS_CACHE TSRM_TLS_MODEL_ATTR = NULL;'),
+    ):
+        assert ts.count(old)==1, 'legacy authoritative TSRM TLS declaration changed'
+        ts=ts.replace(old,new)
+    header.write_text(ts)
     print('ISEKAI_TSRM_LEGACY_OPCACHE_DSO_PATCH_OK')
 old='static inline bool accel_is_inactive(void)\n{' if version_parts >= (8,3) else 'static inline int accel_is_inactive(void)\n{'
 guard=r'''
