@@ -29,14 +29,15 @@ require_once dirname(__DIR__).'/Runtime.php';
 summary={}
 for mode in ('classic','isekai'):
     with tempfile.TemporaryDirectory() as temp:
-        app=pathlib.Path(temp);(app/'public').mkdir()
+        private=pathlib.Path(temp)
+        app=private/'app';app.mkdir();(app/'public').mkdir()
         shutil.copy(root/'adapters/runtime/src/Runtime.php',app/'Runtime.php')
         (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
         (app/'public/index.php').write_text(front)
-        ini=app/'php.ini';ini.write_text('variables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n')
+        ini=private/'php.ini';ini.write_text('variables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n')
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        cfg=app/'config.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+        cfg=private/'config.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
         logpath=out/f'{mode}.log'
         with logpath.open('w') as log:
             p=subprocess.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],cwd=app,env=env,stdout=log,stderr=subprocess.STDOUT)
