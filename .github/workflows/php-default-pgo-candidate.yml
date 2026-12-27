@@ -1,7 +1,7 @@
 name: PHP 8.5 default production PGO qualification (unpublished candidate)
 on:
   push:
-    branches: [integration/php-clean-runtime-qualification]
+    branches: [integration/php-minor-pgo-qualification]
     paths: ['.github/workflows/php-default-pgo-candidate.yml']
   workflow_dispatch:
 permissions:

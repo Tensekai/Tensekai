@@ -23,18 +23,18 @@ on:
     inputs:
       php_version:
         type: string
-        default: "8.5.13"
+        default: "8.5.14"
       php_sha256:
         type: string
-        default: "607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f"
+        default: "1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e"
       verified_source:
         type: boolean
         default: false
 env:
-  TENSEKAI_PHP_VERSION: ${{ inputs.php_version || '8.5.13' }}
-  TENSEKAI_PHP_SHA256: ${{ inputs.php_sha256 || '607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f' }}
+  TENSEKAI_PHP_VERSION: ${{ inputs.php_version || '8.5.14' }}
+  TENSEKAI_PHP_SHA256: ${{ inputs.php_sha256 || '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e' }}
 concurrency:
-  group: final-canonical-qualification-${{ github.sha }}-${{ inputs.php_version || '8.5.13' }}
+  group: final-canonical-qualification-${{ github.sha }}-${{ inputs.php_version || '8.5.14' }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -173,10 +173,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+            sha: 0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+            sha: 848a8b0cb2ef27fcd39c4d67469482360a38351f
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -240,7 +240,7 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+            sha: 0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1
             fixture: scripts/stage2-metadata-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -291,10 +291,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+            sha: 0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+            sha: 848a8b0cb2ef27fcd39c4d67469482360a38351f
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -343,10 +343,10 @@ jobs:
       matrix:
         include:
           - framework: laravel
-            sha: bbdd5f1e2b0cbc59eb0caca0afc75525cbe06a29
+            sha: 0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1
             fixture: scripts/stage2-metadata-fixture.sh
           - framework: symfony
-            sha: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+            sha: 848a8b0cb2ef27fcd39c4d67469482360a38351f
             fixture: scripts/stage3-symfony-fixture.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -406,7 +406,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-php
-          ref: 765adfc6fe76f50eeb08b7b9c86881129411d59f
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
           path: _php_maseki
           persist-credentials: false
       - uses: actions/download-artifact@v4

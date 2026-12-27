@@ -1,0 +1,44 @@
+# PHP and Maseki qualification checkpoint
+
+Engineering evidence, not a published release or public performance comparison. All six PHP versions were built with signed upstream source, GCC PGO, LLVM PGO and ThinLTO. The native qualification includes the canonical archive and manifest, Classic and registered Isekai, real OPcache/JIT, database pools and SQL scheduling.
+
+| PHP | PGO qualification | Package artifact ID |
+|---|---|---:|
+| 8.1.34 (upstream EOL) | [pass](https://github.com/Tensekai/Tensekai/actions/runs/52123778701) | 17982651973 |
+| 8.2.37 | [pass](https://github.com/Tensekai/Tensekai/actions/runs/52123778701) | 17982093968 |
+| 8.3.38 | [pass](https://github.com/Tensekai/Tensekai/actions/runs/52123778701) | 17982379207 |
+| 8.4.29 | [pass](https://github.com/Tensekai/Tensekai/actions/runs/52123778701) | 17983295022 |
+| 8.5.14 (default) | [pass](https://github.com/Tensekai/Tensekai/actions/runs/52117273183) | 17979773399 |
+| 8.6.1 | [pass, 8.6 job](https://github.com/Tensekai/Tensekai/actions/runs/52121105892/job/161165946752) | 17981638490 |
+
+The legacy PGO packages are from core `9f8f0d01f364b331cdb41e4504c412b40f5c648a`, 8.5 from `3325bf484734360059bcc214c70df67fdaf92717`, 8.6 from `82719e89f5800bd7af1429c21a457ad21792a9e0`. Legacy OPcache is a matched shared extension, not a system PHP extension; exact ABI, binary hash and authoritative TLS cache are checked. PGO coverage checks the actual linkable archive object rather than the unused PIC object on older libtool releases.
+
+## Adapter coverage
+
+The same Laravel candidate (`0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1`) and Symfony candidate (`848a8b0cb2ef27fcd39c4d67469482360a38351f`) passed native Classic/Isekai lifecycle, alternating request-state canaries, database and JIT checks on compatible PHP minors. PHP 8.1–8.4 [engineering matrix](https://github.com/Tensekai/Tensekai/actions/runs/52117155861), default [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52120289997), and 8.6 [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52124446507). Exact legacy **PGO** adapter matrix [in progress](https://github.com/Tensekai/Tensekai/actions/runs/52128117502); framework-free Maseki [legacy PGO](https://github.com/Tensekai/Tensekai/actions/runs/52128117412), [8.5](https://github.com/Tensekai/Tensekai/actions/runs/52120290036), [8.6](https://github.com/Tensekai/Tensekai/actions/runs/52124446543).
+
+| Framework series | Native coverage candidate PHP |
+|---|---|
+| Laravel 12 | 8.2–8.5 |
+| Laravel 13 | 8.3–8.6 |
+| Symfony 5.4, 6.4 | 8.1–8.6 |
+| Symfony 7.4 | 8.2–8.6 |
+| Symfony 8.1, 8.2 | 8.4–8.6 |
+
+Laravel 12 with PHP 8.6 currently fails in upstream Classic session initialization, before adapter use. Laravel 9–11 and Symfony 8.0 were blocked by Composer security advisories; no advisory bypass or claim of support. Coverage applies to the exact resolved versions and dependency locks in CI, not every historic patch. PHP 8.1–8.3 framework-free Isekai multipart is explicitly unsupported; Classic and PHP 8.4+ Isekai upload coverage remains intact.
+
+## Matched version comparison
+
+[Exact PHP 8.5.14 PGO package, same runner per framework, three rotated repetitions](https://github.com/Tensekai/Tensekai/actions/runs/52124669013), C32, one PHP thread, median RPS, tested HTTP body on every request, indexed PostgreSQL with 1 ms fixture delay. Zero errors. This diagnostic uses separate framework runners, not a public cross-framework or server comparison.
+
+| Series | NoSQL Classic | NoSQL Isekai | SQL Classic | SQL Isekai |
+|---|---:|---:|---:|---:|
+| Laravel 12 | 309 | 6053 | 49 | 59 |
+| Laravel 13 | 305 | 6876 | 49 | 61 |
+| Symfony 5.4 | 1140 | 5536 | 300 | 1683 |
+| Symfony 6.4 | 985 | 5031 | 284 | 1608 |
+| Symfony 7.4 | 913 | 5016 | 277 | 1578 |
+| Symfony 8.1 | 850 | 4683 | 271 | 1595 |
+| Symfony 8.2 | 970 | 5448 | 283 | 1631 |
+
+The series retain an Isekai advantage with the same adapter; these results do not establish an adapter-specific regression or justify a fork. The low absolute Laravel SQL throughput in this diagnostic must be investigated separately from version compatibility, rather than advertised as final performance. Full data (PSS, p50/p95/p99, request counts, exact composer locks) in artifacts of the linked run.
