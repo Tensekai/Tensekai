@@ -1193,6 +1193,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // single application uses the same private child boundary as mixed
     // mounts; never relax direct snapshot transport requirements.
     let private_app_transport=public_tls||public_http||pending_tls;
+    let require_k128_deploy=match std::env::var_os("TENSEKAI_REQUIRE_K128_DEPLOY"){
+        None=>false,
+        Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
+        Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
+    };
+    std::env::remove_var("TENSEKAI_REQUIRE_K128_DEPLOY");
+    // An immutable public generation must prove that its single private
+    // snapshot child has completed all 32 prewarmed worlds per owner.
+    let strict_app_fleet=require_k128_deploy&&private_app_transport;
     let mut snapshot_input=None;
     if cfg!(feature="probe-owner-integration")&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none() {
         if let Some(script)=selected_snapshot_script.as_ref(){
@@ -1257,6 +1266,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 }
                 let width=isekai.map_or(32,|v|v.count);
                 if width<2||isekai.is_some_and(|v|v.prewarm_count()!=v.count){return Err("mixed Isekai requires prewarmed worlds".into())}
+                if strict_app_fleet&&(width!=32||scripts.len()!=1){return Err("public K128 requires one registered application and 32 prewarmed worlds per owner".into())}
                 let q=|s:&str|serde_json::to_string(s).expect("JSON string");
                 let qs=|p:&Path|p.to_str().map(q).ok_or("invalid configuration path");
                 let mut child=format!("[server]\nlisten=\"127.0.0.1:18080\"\nphp_threads={threads}\nmax_inflight={}\n[application]\nroot={}\npublic={}\nobserver_root={}\n[php]\nini={}\npersistent=true\nentrypoints=[{}]\nforward_authorization={}\nrestore_verify_interval={}\nrestore_verify_step={}\n",
@@ -1273,14 +1283,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 specs.push(app_fleet::Spec{script:script.name.clone(),config:child});
             }
         }
+        if strict_app_fleet&&specs.len()!=1{return Err("public K128 requires exactly one admitted private snapshot".into())}
         if specs.is_empty(){None}else{
             inline_persistent=false;persistent_auto=false;
-            let child_env=restart_env.iter().filter(|(key,_)|key.to_str().is_some_and(|k|
-                !k.starts_with("TENSEKAI_PUBLIC_")&&!k.starts_with("TENSEKAI_HANDOFF_")&&!k.starts_with("TENSEKAI_SNAPSHOT_")&&
-                !k.starts_with("TENSEKAI_MANAGED_")&&!k.starts_with("TENSEKAI_DEPLOY_")&&!k.starts_with("TENSEKAI_CI_")&&
-                !k.starts_with("TENSEI_")&&!k.starts_with("TENSEKAI_PROBE_")&&!k.starts_with("TENSEKAI_EXPERIMENTAL_")&&
-                !k.starts_with("TENSEKAI_CORE_")&&!k.starts_with("TENSEKAI_HTTP_K128")&&k!="TENSEKAI_RUNTIME_MODE")).cloned().collect();
-            Some(Arc::new(app_fleet::Fleet::start(specs,executable,child_env)?))
+            let child_env=restart_env.iter().filter(|(key,_)|key.to_str().is_some_and(app_fleet::child_env_allowed)).cloned().collect();
+            Some(Arc::new(app_fleet::Fleet::start(specs,executable,child_env,strict_app_fleet)?))
         }
     }else{None};
     #[cfg(feature="probe-owner-integration")]
@@ -1449,13 +1456,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     std::env::remove_var("TENSEKAI_CI_HTTP_ADMISSION_HEADROOM");
     std::env::remove_var("TENSEKAI_CI_PROBE_OWNER");
     let core_default=cfg!(feature="core-default")&&inline_persistent&&core_transport&&!probe_owner;
-    let require_k128_deploy=match std::env::var_os("TENSEKAI_REQUIRE_K128_DEPLOY"){
-        None=>false,
-        Some(v) if v=="1"&&handoff_sock.is_some()&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")=>true,
-        Some(_)=>return Err("K128 deployment requires authenticated managed startup".into())
-    };
-    std::env::remove_var("TENSEKAI_REQUIRE_K128_DEPLOY");
-    if require_k128_deploy&&!(production_snapshot&&production_width==32||core_default&&isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)){
+    if require_k128_deploy&&!(production_snapshot&&production_width==32||core_default&&isekai.is_some_and(|v|v.count==32&&v.prewarm_count()==32)||strict_app_fleet&&has_app_fleet){
         return Err("K128 deployment requires the official core and all 32 contexts prewarmed per owner".into())
     }
     if core_default{

@@ -9,6 +9,33 @@ const READY:&[u8]=b"TENSEKAI-APP-IPC/2 READY";
 const START_LIMIT:Duration=Duration::from_secs(90);
 const REQUEST_LIMIT:Duration=Duration::from_secs(60);
 const MAX_CHILDREN:usize=32;
+// A child receives the actual application configuration and its own private
+// IPC descriptor, not the parent's Kami/TLS readiness or broker descriptors.
+// The parent already authenticates its runtime version and public transport;
+// child startup still independently admits the official Composer snapshot.
+pub(crate) fn child_env_allowed(k:&str)->bool{
+    !["TENSEKAI_PUBLIC_","TENSEKAI_HANDOFF_","TENSEKAI_SNAPSHOT_","TENSEKAI_MANAGED_",
+       "TENSEKAI_DEPLOY_","TENSEKAI_CI_","TENSEI_","TENSEKAI_PROBE_","TENSEKAI_EXPERIMENTAL_",
+       "TENSEKAI_CORE_","TENSEKAI_HTTP_K128","TENSEKAI_DUAL_"].iter().any(|prefix|k.starts_with(*prefix))
+    &&!matches!(k,"TENSEKAI_RUNTIME_MODE"|"TENSEKAI_REQUIRE_K128_DEPLOY"|"TENSEKAI_EXPECTED_PHP_VERSION"|
+        "TENSEKAI_VERIFY_LOCKED_INI"|"TENSEKAI_INITIAL_TLS_PENDING"|"TENSEKAI_QUIC_RELAY_FD"|
+        "TENSEKAI_DOWNLOAD_BROKER_FD"|"TENSEKAI_MADOSHO_RULES_STATE_FD")
+}
+#[cfg(test)]
+mod child_environment_tests{
+    #[test]
+    fn parent_authority_is_not_inherited(){
+        for k in ["TENSEKAI_EXPECTED_PHP_VERSION","TENSEKAI_VERIFY_LOCKED_INI","TENSEKAI_DUAL_HTTP_HANDOFF",
+            "TENSEKAI_REQUIRE_K128_DEPLOY","TENSEKAI_HANDOFF_READY_ACK","TENSEKAI_MANAGED_CLI_FD",
+            "TENSEKAI_INITIAL_TLS_PENDING","TENSEKAI_QUIC_RELAY_FD","TENSEKAI_DOWNLOAD_BROKER_FD",
+            "TENSEKAI_MADOSHO_RULES_STATE_FD"]{
+            assert!(!super::child_env_allowed(k),"{k}");
+        }
+        for k in ["TENSEKAI_MYSQL_POOL_1_USER","TENSEKAI_PG_POOL_1_DSN","APP_ENV"]{
+            assert!(super::child_env_allowed(k),"{k}");
+        }
+    }
+}
 fn invalid(message:&'static str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,message)}
 pub(crate) struct Spec{pub script:String,pub config:String}
 struct Directory(PathBuf);
@@ -152,8 +179,8 @@ pub(crate) struct Fleet{
     _dir:Directory,
 }
 impl Fleet{
-    pub(crate) fn start(specs:Vec<Spec>,exe:PathBuf,env:Vec<(OsString,OsString)>)->io::Result<Self>{
-        if specs.is_empty()||specs.len()>MAX_CHILDREN{return Err(invalid("invalid isolated app count"))}
+    pub(crate) fn start(specs:Vec<Spec>,exe:PathBuf,env:Vec<(OsString,OsString)>,strict:bool)->io::Result<Self>{
+        if specs.is_empty()||specs.len()>MAX_CHILDREN||strict&&specs.len()!=1{return Err(invalid("invalid isolated app count"))}
         let mut seen=std::collections::HashSet::new();if specs.iter().any(|s|!seen.insert(s.script.as_str())){return Err(invalid("duplicate isolated app script"))}
         let dir=directory()?;
         let mut fleet=Self{workers:HashMap::new(),monitors:vec![],_dir:dir};
@@ -163,7 +190,10 @@ impl Fleet{
             fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&config)?.write_all(spec.config.as_bytes())?;
             let worker=Arc::new(Worker{script:spec.script.clone(),config,exe:exe.clone(),env:env.clone(),
                 channel:RwLock::new(None),child:Mutex::new(None),stop:AtomicBool::new(false)});
-            if let Err(e)=worker.launch(){eprintln!("TENSEKAI_INTERNAL_APP_INITIAL_FAILED entrypoint={} {e}",worker.script);}
+            if let Err(e)=worker.launch(){
+                eprintln!("TENSEKAI_INTERNAL_APP_INITIAL_FAILED entrypoint={} {e}",worker.script);
+                if strict{return Err(e)}
+            }
             let monitor=worker.clone();
             fleet.monitors.push(thread::Builder::new().name("tensekai-app-supervisor".into()).spawn(move||monitor.monitor())?);
             if fleet.workers.insert(spec.script,worker).is_some(){return Err(invalid("duplicate isolated app script"))}
