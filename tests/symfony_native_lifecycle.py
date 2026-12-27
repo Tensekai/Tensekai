@@ -12,6 +12,7 @@ p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/symf
 p.add_argument('--probe',action='store_true')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
 p.add_argument('--official-only',action='store_true',help='export with an installed independent Maseki; omit historical combined adapter')
+p.add_argument('--framework-series',help='explicit Composer series for official-only native matrix')
 args=p.parse_args()
 vendor=args.vendor.resolve()
 assert (vendor/'autoload.php').is_file()
@@ -19,7 +20,11 @@ installed=json.loads((vendor/'composer/installed.json').read_text())
 packages=installed['packages'] if isinstance(installed,dict) else installed
 framework=next(p for p in packages if p['name']=='symfony/framework-bundle')
 version=framework['version'].lstrip('v')
-assert version.startswith('8.2.'),version
+if args.framework_series:
+    assert args.official_only and args.export_app, 'explicit framework series requires an official exported fixture'
+    assert version.startswith(args.framework_series+'.'),version
+else:
+    assert version.startswith('8.2.'),version
 args.output.mkdir(parents=True,exist_ok=True)
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
 print('TENSEKAI_SYMFONY_VERSION',version,flush=True)
@@ -30,6 +35,8 @@ with tempfile.TemporaryDirectory(prefix='tensekai-symfony-native-') as td:
     (app/'vendor').symlink_to(vendor,target_is_directory=True)
     (app/'composer.json').write_text(json.dumps({'name':'tensekai/symfony-fixture','require':{'symfony/framework-bundle':version}}))
     (app/'compat.php').write_bytes((ROOT/'compat/tensekai.php').read_bytes())
+    if args.framework_series:
+        (app/'config/bundles.php').write_text(r'<?php return [\Symfony\Bundle\FrameworkBundle\FrameworkBundle::class => ["all" => true]];')
     if args.official_only:
         assert args.export_app, 'official-only is restricted to exported fixtures'
         installed=json.loads((vendor/'composer/installed.json').read_text())
@@ -219,7 +226,7 @@ final class FixtureKernel extends Kernel {
         ];
         if($request->query->get('bench')!=='1') {
             $data['query']=$request->query->get('canary');
-            $data['body']=$request->getPayload()->get('payload');
+            $data['body']=method_exists($request,'getPayload')?$request->getPayload()->get('payload'):$request->request->get('payload');
             $data['auth']=$request->headers->get('Authorization');
         }
         $response=new JsonResponse($data);

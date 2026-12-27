@@ -14,6 +14,7 @@ p.add_argument('--output',type=pathlib.Path,default=ROOT/'benchmark-results/lara
 p.add_argument('--probe',action='store_true',help='report native failures without treating them as a successful compatibility gate')
 p.add_argument('--export-app',type=pathlib.Path,help='export the identical real framework fixture without starting the server')
 p.add_argument('--official-only',action='store_true',help='export with an installed independent Maseki; omit historical combined adapter')
+p.add_argument('--framework-series',help='explicit Composer series for official-only native matrix')
 args=p.parse_args()
 vendor=args.vendor.resolve()
 assert (vendor/'autoload.php').is_file() and (vendor/'laravel/framework/src/Illuminate/Foundation/Application.php').is_file()
@@ -22,7 +23,11 @@ installed=json.loads((vendor/'composer/installed.json').read_text())
 packages=installed['packages'] if isinstance(installed,dict) else installed
 framework=next(p for p in packages if p['name']=='laravel/framework')
 framework_version=framework['version'].lstrip('v')
-assert framework_version.startswith('13.'),framework_version
+if args.framework_series:
+    assert args.official_only and args.export_app, 'explicit framework series requires an official exported fixture'
+    assert framework_version.startswith(args.framework_series+'.'),framework_version
+else:
+    assert framework_version.startswith('13.'),framework_version
 (args.output/'framework.json').write_text(json.dumps(framework,indent=2))
 print('TENSEKAI_LARAVEL_VERSION',framework_version,flush=True)
 with tempfile.TemporaryDirectory(prefix='tensekai-laravel-native-') as td:
