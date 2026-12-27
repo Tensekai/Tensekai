@@ -56,7 +56,7 @@ $handler=static function($state,Request $r):Response{
 if(Php::serve($boot,$handler))return;
 """.replace('__SIGNALS__',q(signals)))
                 (app/'Madosho').write_text('isekai=true\nkage=true\n')
-                source=site/'incoming';shutil.copytree(app,source)
+                source=base/'incoming';shutil.copytree(app,source)
                 for item in [source,*source.rglob('*')]:
                     os.chown(item,uid,uid);item.chmod(0o750 if item.is_dir() else 0o640)
                 for item in [app,*app.rglob('*')]:

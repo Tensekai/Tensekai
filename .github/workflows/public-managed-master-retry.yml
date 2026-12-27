@@ -46,6 +46,11 @@ jobs:
           cargo build --manifest-path master/Cargo.toml --target-dir target/master --release --locked --bin tensekai-kami
           sha256sum runtime/tensekai-runtime target/master/release/tensekai-kami
           git rev-parse HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-managed-engineering-kami
+          path: target/master/release/tensekai-kami
+          if-no-files-found: error
       - name: Install official stock PHP Maseki in a disposable fixture
         run: |
           set -euo pipefail
