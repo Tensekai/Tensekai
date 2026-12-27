@@ -202,6 +202,14 @@ static int tensei_global_init_impl(const char *ini){
     }
 #endif
     CHECK(!literal_plan_len||!getenv("TENSEI_Z2_PRIME"),"literal plan forbids root priming");
+#if defined(TENSEKAI_PRODUCT_PROBE) && PHP_VERSION_ID < 80500
+    /* Before PHP 8.5, OPcache's DSO recognizes explicit web SAPI names.
+       The embedded library defaults to "embed", not the real product
+       SAPI. Use the same Tensekai name as the Classic bridge so legacy
+       OPcache starts for the registered Isekai path as well. */
+    php_embed_module.name="tensekai";
+    php_embed_module.pretty_name="Tensekai embedded PHP";
+#endif
     php_embed_module.php_ini_ignore_cwd=1;
     php_embed_module.php_ini_path_override=(char*)ini;
     if(php_embed_init(1,embed_argv)!=SUCCESS)return 0;

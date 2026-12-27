@@ -17,12 +17,17 @@ declare(strict_types=1);
 require_once dirname(__DIR__).'/vendor/autoload.php';
 $bootstrap=static function(){return (object)['identity'=>null,'boot'=>bin2hex(random_bytes(12))];};
 $handler=static function($state,\Tensekai\Adapters\Php\Request $request) {
-        if(!function_exists('opcache_get_status')||!opcache_get_status(false))throw new \RuntimeException('OPcache must be active');
+        $opcache=function_exists('opcache_get_status')?opcache_get_status(false):false;
+        if(!is_array($opcache)||!($opcache['opcache_enabled']??false)||!($opcache['jit']['enabled']??false)||!($opcache['jit']['on']??false)){
+            error_log('MINOR_FIXTURE_ACCELERATOR_FAILURE sapi='.PHP_SAPI.' status='.json_encode(['loaded'=>extension_loaded('Zend OPcache'),'enabled'=>$opcache['opcache_enabled']??false,'jit'=>$opcache['jit']??false]));
+            throw new \RuntimeException('OPcache and tracing JIT must be active');
+        }
+        if(PHP_VERSION_ID<80500&&PHP_SAPI!=='tensekai')throw new \RuntimeException('Legacy product SAPI identity mismatch');
         $prior=$state->identity;
         $jsonPrior=json_last_error();$jsonMessage=json_last_error_msg();
         $global=$GLOBALS['minor_fixture_identity']??null;
         $identity=$request->header('X-Fixture-Identity');
-        if($identity!==($_SERVER['HTTP_X_FIXTURE_IDENTITY']??null))throw new \RuntimeException('request metadata mismatch');
+        if($identity!==($_SERVER['HTTP_X_FIXTURE_IDENTITY']??null)){error_log('MINOR_FIXTURE_METADATA_FAILURE');throw new \RuntimeException('request metadata mismatch');}
         $state->identity=$identity;
         $GLOBALS['minor_fixture_identity']=$identity;
         if ($identity!==null) json_decode('{invalid');
