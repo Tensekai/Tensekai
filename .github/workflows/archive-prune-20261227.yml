@@ -1,0 +1,27 @@
+name: Archive and prune superseded branches
+on:
+  push:
+    branches: [maintenance/archive-prune-20261227]
+    paths: ['.github/workflows/archive-prune-20261227.yml','scripts/archive-prune-20261227.py','scripts/archive-prune-20261227.json']
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+jobs:
+  archive-and-prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Archive exact tips, verify reachability, then atomically delete only reviewed unchanged branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/archive-prune-20261227.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: branch-prune-evidence
+          path: branch-prune-evidence.json
+          if-no-files-found: warn
