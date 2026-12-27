@@ -53,21 +53,77 @@ Historical configurations are evidence, not instructions for a current installat
 3. Complete real-server install, upgrade, rollback, uninstall, multi-site,
    TLS/ACME/failover and supervision acceptance. A failure in an isolated
    application must not affect unrelated applications; validate that boundary.
-4. Publish matched reproductions for Laravel, Symfony and framework-free PHP,
-   with Classic vs Apache, Nginx/PHP-FPM and supported competing Classic modes;
-   Isekai vs FrankenPHP Worker and supported persistent modes of Cairo.
-   Compare the same work, CPU allocation and verified responses. Report
-   differing isolation contracts separately, not as universal safety claims.
-   Include realistic DB delays, CPU, RSS/PSS and p95/p99, and disclose the
-   minimum-delay control. See [benchmark methodology](docs/manual/benchmarks.md).
-5. Automated upstream PHP runtime releases: detect official stable patches, verify source checksum/signature, build exact versioned native packages, run all runtime/security/compatibility/performance gates and publish only when every check passes. [PHP 8.5.14 is published](https://github.com/Tensekai/Tensekai/releases/tag/runtime-php-8.5.14); the 8.5 automatic pipeline is active. Bootstrap a separate qualified baseline for 8.1–8.4 and 8.6, using PHP-compatible pinned Maseki/framework dependencies, without pretending the same framework version supports every minor. Enable polling and automatic publication of subsequent official releases for each qualified upstream-supported minor, preserve historical legacy archives. Kami remains independent of the PHP patch; satellite installation, activation and rollback remain explicit.
-6. Qualify Ariel's actual application in Isekai, including per-request identity and data isolation, SQL and NoSQL, before its final performance comparison. Complete the final security gates and export an independent, reproducible benchmark dataset (raw results, normalized comparison table, provenance, runner specifications, exact versions, charts and public-safe methodology) for the official website. Never expose private application code or data.
-7. Final documentation, installation examples, official site and launch. Kantei is the separately managed hosting control panel.
+4. Automated upstream PHP runtime releases: detect official stable patches,
+   verify source checksum/signature, build exact versioned native packages, run
+   all runtime/security/compatibility/performance gates and publish only when
+   every check passes. [PHP 8.5.14 is published](https://github.com/Tensekai/Tensekai/releases/tag/runtime-php-8.5.14);
+   the 8.5 automatic pipeline is active. Bootstrap a separate qualified baseline
+   for 8.1–8.4 and 8.6, using PHP-compatible pinned Maseki/framework dependencies,
+   without pretending the same framework version supports every minor. Enable
+   polling and automatic publication for qualified upstream-supported minors;
+   preserve historical legacy archives. Kami remains independent of the PHP
+   patch; satellite installation, activation and rollback remain explicit.
+5. Qualify Ariel's actual application in Isekai, including per-request identity
+   and data isolation, SQL and NoSQL, before its final performance comparison.
+6. **Kage Fine-Tuning (mandatory pre-release memory milestone).** Complete this
+   before additional satellite security defenses and final release benchmarks.
+
+   - Measure the actual memory breakdown of the qualified 128-world topology
+     (4 owners × 32 worlds) with Kage enabled: immutable restoration images,
+     private live heaps, native/TSRM state, runtime caches, JIT/OPcache, allocator
+     growth, stacks, DB pools and buffers. Record both RSS and PSS, per-world
+     private/ shared bytes, and transient peak memory during hot deploy. Use
+     Laravel, Symfony, framework-free PHP and private Ariel fixtures with
+     matched hardware and workloads; do not expose private code or data.
+   - Improve Kage toward a single sealed, canonical neutral baseline for each
+     admitted application generation: one dedicated reference image that never
+     handles live requests, accessed read-only by its worlds rather than
+     duplicated per world. Deduplicate
+     identical immutable pages wherever the Zend layout and address semantics
+     permit; prove byte equality, mapping ownership and pointer correctness.
+     Writable request state, globals, Fiber stacks and native resources remain
+     world-private. Never share mutable live Zend objects or user data. Where
+     sharing cannot be proven safe, retain a private copy or fail admission.
+   - Retain the existing qualified Kage default; promote refinements only after
+     qualification. Measure the reduction
+     against the frozen checkpoint using the same 128 worlds and CPU budget;
+     a reduction obtained merely by fewer worlds or lower throughput does not
+     satisfy this milestone. Target a substantial PSS reduction without more
+     than 1% cumulative RPS loss or material tail-latency regression. Report
+     the actual private-memory floor; one shared immutable image does not mean
+     an application's total memory becomes a single copy.
+   - Validate restoration, failed admission, alternating identities, DB pool
+     cleanup, cancellation, and hot deploy: an old generation remains sealed
+     for in-flight requests and the new generation receives its own verified
+     immutable baseline. Preserve the current checkpoint until the complete
+     functional, memory, isolation and performance gates pass.
+7. **Additional satellite security defenses (last feature, after Kage
+   Fine-Tuning).** Configure in the satellite's Tensekai TOML, disabled by
+   default unless explicitly enabled. Additional request-anomaly detection,
+   abuse/rate-limit rules, structured security events, optional
+   throttling/rejection and reporting to Kantei. Define modes
+   off/observe/enforce and per-satellite limits; never disable mandatory path
+   validation, memory restoration, process ownership controls or credential
+   isolation. A disabled policy must not allocate per request or alter normal
+   routing. Measure feature-off and feature-on RPS, tail latency, memory and
+   false positives using matched real workloads. Complete the final security
+   gates. Defense in depth is not a replacement for upstream security patches
+   or a guarantee against arbitrary Zend vulnerabilities.
+8. **Final release qualification and benchmarks.** Publish matched
+   reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
+   Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
+   FrankenPHP Worker and supported persistent modes of Cairo. Compare the same
+   work, CPU allocation and verified responses. Report differing isolation
+   contracts separately, not as universal safety claims. Include realistic DB
+   delays, CPU, RSS/PSS and p95/p99, and disclose the minimum-delay control.
+   See [benchmark methodology](docs/manual/benchmarks.md). Export an
+   independent, reproducible benchmark dataset (raw results, normalized
+   comparison table, provenance, runner specifications, exact versions, charts
+   and public-safe methodology) for the official website.
+9. Final documentation, installation examples, official site and launch.
+   Kantei is the separately managed hosting control panel.
 
 ## Later work — experimental until qualified
-
-- **Optional satellite security defenses (last feature, after performance consolidation):** configure in the satellite's Tensekai TOML, disabled by default unless explicitly enabled. Additional request-anomaly detection, abuse/rate-limit rules, structured security events, optional throttling/rejection and reporting to Kantei. Define modes off/observe/enforce and per-satellite limits; never disable mandatory path validation, memory restoration, process ownership controls or credential isolation. A disabled policy must not allocate per request or alter normal routing. Measure feature-off and feature-on RPS, tail latency, memory and false positives using matched real workloads. This is defense in depth, not a replacement for upstream security patches or a guarantee against arbitrary Zend vulnerabilities.
-
 
 - **Blueprint**: explore neutral bootstrap template sharing only if portability,
   isolation and a meaningful memory saving are shown without cumulative
