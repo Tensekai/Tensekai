@@ -1,0 +1,30 @@
+name: PHP official multi-minor upstream discovery contract
+on:
+  push:
+    branches: [integration/php-upstream-multi-minor]
+    paths: ['scripts/php-upstream-discover.py','tests/php-upstream-multi-minor.py','.github/workflows/php-upstream-multi-minor-discovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  discovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test future minors, archival policy, immutable baseline tags
+        run: python3 tests/php-upstream-multi-minor.py
+      - name: Read every actual supported stable PHP minor
+        id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/php-upstream-discover.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-upstream-watch-evidence
+          path: php-upstream-watch.json
+          if-no-files-found: warn

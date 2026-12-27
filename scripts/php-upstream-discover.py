@@ -1,58 +1,103 @@
 #!/usr/bin/env python3
-"""Resolve only stable official PHP patch releases. Never trust executable metadata."""
-import datetime,json,os,pathlib,re,sys,urllib.request,urllib.error,urllib.parse
-policy=json.loads(pathlib.Path("packaging/php-release-policy.json").read_text())
-manual=os.getenv("REQUESTED_PHP_MINOR","").strip()
-repo=os.environ["GITHUB_REPOSITORY"]
-token=os.environ.get("GH_TOKEN","")
-headers={"Accept":"application/vnd.github+json","User-Agent":"Tensekai-runtime-ci"}
-if token:headers["Authorization"]="Bearer "+token
+"""Monitor official stable PHP minors; publish candidates only with an explicitly qualified same-minor baseline."""
+import datetime,json,os,pathlib,re,urllib.request,urllib.parse
+POLICY=pathlib.Path('packaging/php-release-policy.json')
+TAG=re.compile(r'^runtime-php-(\d+\.\d+\.\d+)(?:-core-[0-9][0-9A-Za-z.-]*)?$')
+def minor_tuple(value):
+    if not re.fullmatch(r'[1-9][0-9]*\.[0-9]+',value):raise ValueError('Malformed PHP minor')
+    return tuple(map(int,value.split('.')))
+def version_tuple(value):
+    if not re.fullmatch(r'[1-9][0-9]*\.[0-9]+\.[0-9]+',value):raise ValueError('Malformed stable PHP release')
+    return tuple(map(int,value.split('.')))
+def tag_version(tag):
+    m=TAG.fullmatch(tag)
+    return version_tuple(m.group(1)) if m else None
+def supported_minors(catalog):
+    result=set()
+    for entry in catalog.values():
+        for minor in entry.get('supported_versions',[]):
+            if minor_tuple(minor)>=(8,1):result.add(minor)
+    if not result:raise SystemExit('No supported PHP branches in official catalog')
+    return result
+def baseline_for(version,published,rule):
+    target=version_tuple(version);pin=rule.get('baseline_tag')
+    if not pin or pin not in published:return None
+    v=tag_version(pin)
+    if not v or v[:2]!=target[:2] or v>target:return None
+    eligible=[(tag_version(t),t) for t in published if tag_version(t) and tag_version(t)[:2]==target[:2] and v<=tag_version(t)<target]
+    if not eligible:return pin if v==target else None
+    newest=max(x[0] for x in eligible)
+    choices=sorted(t for n,t in eligible if n==newest)
+    if len(choices)==1:return choices[0]
+    # Several core builds of the same PHP patch require an explicit pin.
+    return pin if pin in choices else None
+def decide(version,minor,supported,published,rule):
+    target=version_tuple(version)
+    if minor not in supported:return 'archival',None
+    if rule is None:return 'new-minor-review',None
+    if any(tag_version(t)==target for t in published):return 'published',baseline_for(version,published,rule)
+    if not rule.get('automatic') or not rule.get('keys'):return 'awaiting-qualified-baseline',None
+    baseline=baseline_for(version,published,rule)
+    return ('eligible-patch',baseline) if baseline and tag_version(baseline)<target else ('awaiting-qualified-baseline',None)
 def get(url,api=False):
-    req=urllib.request.Request(url,headers=headers if api else {"User-Agent":"Tensekai-runtime-ci"})
-    with urllib.request.urlopen(req,timeout=30) as r:return json.load(r)
-releases=get(f"https://api.github.com/repos/{repo}/releases?per_page=100",True)
-published={r["tag_name"] for r in releases if not r["draft"]}
-candidates=[]
-for minor,rule in policy["minors"].items():
-    if manual and minor!=manual:continue
-    if not manual and not rule["automatic"]:continue
-    data=get(f"https://www.php.net/releases/index.php?json&version={minor}")
-    version=data["version"]
-    if not re.fullmatch(re.escape(minor)+r"\.[0-9]+",version):
-        raise SystemExit("Upstream release is not stable or does not match the minor")
-    if minor not in data["supported_versions"]:
-        # An EOL branch must not block supported branches or acquire false
-        # security-maintenance status. Only explicit archival qualification is allowed.
-        end=rule.get("upstream_security_end")
-        if not end or datetime.date.today()<=datetime.date.fromisoformat(end):
-            raise SystemExit(f"Unexpected upstream support status for PHP {minor}")
-        if not manual:
-            print(f"PHP {minor} is upstream EOL; skip automatic polling")
-            continue
-    filename="php-"+version+".tar.xz"
-    source=[x for x in data["source"] if x["filename"]==filename]
-    if len(source)!=1 or not re.fullmatch(r"[0-9a-f]{64}",source[0]["sha256"]):
-        raise SystemExit("Missing exact published SHA256")
-    tag=policy["release_tag_prefix"]+version
-    if tag in published and not manual:continue
-    marker="php-upstream-blocked-"+os.environ["GITHUB_SHA"]+"-"+version+"-"+source[0]["sha256"]
-    if not manual:
-        query=urllib.parse.urlencode({"name":marker,"per_page":100})
-        attempts=get(f"https://api.github.com/repos/{repo}/actions/artifacts?{query}",True)
-        if any(a["name"]==marker and not a["expired"] for a in attempts["artifacts"]):
-            print(f"Previous failed exact PHP candidate {version}; wait for a new upstream source/core or manual request")
-            continue
-    earlier=[x for x in published if re.fullmatch(re.escape(policy["release_tag_prefix"]+minor)+r"\.[0-9]+",x)
-             and int(x.rsplit(".",1)[1])<int(version.rsplit(".",1)[1])]
-    baseline=max(earlier,key=lambda x:int(x.rsplit(".",1)[1])) if earlier else rule["baseline_tag"]
-    candidates.append((version,source[0]["sha256"],tag,baseline or "",minor,marker,tag in published))
-if manual and manual not in policy["minors"]:raise SystemExit("Unknown PHP minor")
-# One exact build per automatic execution avoids matrix artifact collision.
-with open(os.environ["GITHUB_OUTPUT"],"a") as out:
-    if not candidates:
-        out.write("found=false\n")
-    else:
-        version,sha,tag,baseline,minor,marker,already=candidates[0]
-        for k,v in {"found":"true","version":version,"sha256":sha,"tag":tag,"baseline":baseline,"minor":minor,"marker":marker,"already_published":str(already).lower()}.items():
-            out.write(f"{k}={v}\n")
-        print(f"Official upstream PHP {version}; baseline={baseline or 'not yet qualified'}")
+    token=os.environ.get('GH_TOKEN','')
+    headers={'User-Agent':'Tensekai-runtime-ci'}
+    if api:
+        headers['Accept']='application/vnd.github+json'
+        if token:headers['Authorization']='Bearer '+token
+    req=urllib.request.Request(url,headers=headers)
+    with urllib.request.urlopen(req,timeout=30) as r:
+        host=urllib.parse.urlsplit(r.geturl()).hostname
+        if host not in ({'api.github.com'} if api else {'www.php.net','php.net'}):raise SystemExit('Unexpected metadata origin')
+        return json.load(r)
+def release_pages(repo):
+    for page in range(1,101):
+        result=get(f'https://api.github.com/repos/{repo}/releases?per_page=100&page={page}',True)
+        yield from result
+        if len(result)<100:return
+    raise SystemExit('Release listing exceeds pagination bound')
+def main():
+    policy=json.loads(POLICY.read_text());manual=os.getenv('REQUESTED_PHP_MINOR','').strip()
+    repo=os.environ['GITHUB_REPOSITORY'];core=os.environ['GITHUB_SHA']
+    releases=list(release_pages(repo))
+    published={r['tag_name'] for r in releases if not r['draft'] and not r.get('prerelease') and
+               {'tensekai-linux-x86_64.tar.gz','tensekai-linux-x86_64.tar.gz.sha256'}.issubset({a['name'] for a in r.get('assets',[])})}
+    supported=supported_minors(get('https://www.php.net/releases/index.php?json'))
+    eligible=supported|set(policy['minors'])
+    if manual:
+        if manual not in policy['minors']:raise SystemExit('PHP minor lacks an explicit ABI and signing-key policy; discovery is review-only')
+        eligible={manual}
+    records=[];candidates=[]
+    for minor in sorted(eligible,key=minor_tuple):
+        rule=policy['minors'].get(minor)
+        data=get('https://www.php.net/releases/index.php?json&version='+urllib.parse.quote(minor))
+        version=data['version']
+        if version_tuple(version)[:2]!=minor_tuple(minor):raise SystemExit('Upstream stable version does not match branch')
+        source=[x for x in data['source'] if x['filename']=='php-'+version+'.tar.xz']
+        if len(source)!=1 or not re.fullmatch(r'[0-9a-f]{64}',source[0]['sha256']):raise SystemExit('Missing exact official source SHA256')
+        sha=source[0]['sha256'];status,baseline=decide(version,minor,supported,published,rule)
+        if status=='archival' and (not rule or not rule.get('upstream_security_end') or datetime.date.today()<=datetime.date.fromisoformat(rule['upstream_security_end'])):
+            raise SystemExit('Unexpected upstream branch support status '+minor)
+        tag='runtime-php-'+version
+        marker='php-upstream-blocked-'+core+'-'+version+'-'+sha
+        records.append(dict(minor=minor,version=version,sha256=sha,status=status,baseline=baseline,upstream_supported=minor in supported))
+        if manual:
+            # Explicit engineering build may be performed without a baseline.
+            # Downstream release gate must deny publication without a prior
+            # qualified same-minor package and all benchmark/compatibility gates.
+            candidates.append((version,sha,tag,baseline or '',minor,marker,tag in published))
+        elif status=='eligible-patch':
+            query=urllib.parse.urlencode({'name':marker,'per_page':100})
+            attempts=get(f'https://api.github.com/repos/{repo}/actions/artifacts?{query}',True)
+            if any(a['name']==marker and not a['expired'] for a in attempts['artifacts']):
+                records[-1]['status']='previous-exact-attempt-failed';continue
+            candidates.append((version,sha,tag,baseline,minor,marker,False))
+    path=pathlib.Path(os.getenv('PHP_UPSTREAM_REPORT','php-upstream-watch.json'))
+    path.write_text(json.dumps(dict(supported=sorted(supported,key=minor_tuple),releases=records),indent=2)+'\n')
+    print(path.read_text())
+    with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+        if not candidates:out.write('found=false\n')
+        else:
+            version,sha,tag,baseline,minor,marker,already=candidates[0]
+            for k,v in {'found':'true','version':version,'sha256':sha,'tag':tag,'baseline':baseline,'minor':minor,'marker':marker,'already_published':str(already).lower()}.items():out.write(f'{k}={v}\n')
+if __name__=='__main__':main()
