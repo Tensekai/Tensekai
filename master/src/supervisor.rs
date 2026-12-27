@@ -1450,6 +1450,9 @@ pub fn stage_php_revision(args:&[String])->Result<()>{
     let active=observer::revision(&state)?;
     let source_sha256=protected_digest(&active,false)?;
     let (site_listen,site_tls)=site_endpoint(&site,cfg.listen,cfg.tls,cfg.http_listen)?;
+    site.restart_snapshot=cfg.restart_workers;
+    site.public_tls=cfg.public_tls&&site_tls;
+    site.public_http=cfg.public_http||(cfg.http_listen.is_some()&&!site_tls);
     validate_worker(&site,&active,site_listen,site_tls)?;
     let (source_runtime,source_version,_)=resolve_runtime(&site,&active,&catalog)?;
     if source_version.is_none()||!source_runtime.is_file(){return Err("invalid active catalog runtime".into())}
@@ -2323,7 +2326,16 @@ fn validate_worker(site:&Site,config:&Path,master_listen:SocketAddr,tls:bool)->R
     }
         let worker:toml::Value=toml::from_str(&read_toml(config)?)?;
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){
-            if site.uid.is_none()||site.gid.is_none()||!master_listen.ip().is_loopback()||site.public_tls||site.public_http{return Err("K128 managed deployment requires isolated acknowledged loopback handoff".into())}
+            let protected_loopback=master_listen.ip().is_loopback()&&!site.public_tls&&!site.public_http;
+            // Public K128 stays behind the authenticated Kami handoff. The
+            // public parent cannot become ready until its single private
+            // registered snapshot child has prewarmed every context.
+            let protected_public=(site.public_tls||site.public_http)&&site.runtime_id.is_some()&&
+                site.limits.is_some()&&site.restart_snapshot&&site.validate_portable_ini&&
+                worker.get("server").and_then(|s|s.get("http3")).is_none();
+            if site.uid.is_none()||site.gid.is_none()||!(protected_loopback||protected_public){
+                return Err("K128 managed deployment requires isolated acknowledged loopback or qualified catalog-managed public handoff".into())
+            }
             crate::immutable_release::validate(config,&worker)?;
         }
         if site.uid.is_some(){

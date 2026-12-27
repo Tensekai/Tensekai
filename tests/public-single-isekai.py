@@ -3,6 +3,9 @@
 import hashlib,http.client,json,os,pathlib,shutil,signal,socket,ssl,subprocess as sp,sys,tempfile,threading,time
 assert os.geteuid()==0 and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('TENSEKAI_DISPOSABLE_CI')=='1'
 package=pathlib.Path(sys.argv[1]).resolve();vendor=pathlib.Path(sys.argv[2]).resolve()
+master_override=pathlib.Path(sys.argv[3]).resolve(strict=True) if len(sys.argv)==4 else None
+assert len(sys.argv) in (3,4)
+if master_override:assert os.environ.get('TENSEKAI_ENGINEERING_MASTER_OVERRIDE')=='1' and master_override.is_file()
 assert vendor.is_dir() and (vendor/'autoload.php').is_file()
 parent=pathlib.Path('/sys/fs/cgroup')/f'tensekai-public-registered-{os.getpid()}'
 parent.mkdir()
@@ -17,7 +20,7 @@ try:
         base=pathlib.Path(td);base.chmod(0o755)
         binaries=base/'runtime';binaries.mkdir(mode=0o755)
         for name in ('tensekai-runtime','tensekai-kami','php-cli'):
-            target=binaries/name;shutil.copyfile(package/name,target);target.chmod(0o555)
+            target=binaries/name;shutil.copyfile(master_override if name=='tensekai-kami' and master_override else package/name,target);target.chmod(0o555)
         runtime=binaries/'tensekai-runtime';master=binaries/'tensekai-kami'
         cfg=base/'master.toml'
         text=f'listen="0.0.0.0:443"\nhttp_listen="0.0.0.0:80"\ntls=true\npublic_tls=true\nisolate_users=true\nrestart_workers=true\ncgroup_parent={q(parent)}\n[runtimes.php85]\nbinary={q(runtime)}\nphp_version="8.5.14"\n'
