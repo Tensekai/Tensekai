@@ -66,7 +66,7 @@ Historical configurations are evidence, not instructions for a current installat
 5. Qualify Ariel's actual application in Isekai, including per-request identity
    and data isolation, SQL and NoSQL, before its final performance comparison.
 6. **Kage Fine-Tuning (mandatory pre-release memory milestone).** Complete this
-   before additional satellite security defenses and final release benchmarks.
+   before security qualification and final release benchmarks.
 
    - Measure the actual memory breakdown of the qualified 128-world topology
      (4 owners × 32 worlds) with Kage enabled: immutable restoration images,
@@ -97,18 +97,45 @@ Historical configurations are evidence, not instructions for a current installat
      for in-flight requests and the new generation receives its own verified
      immutable baseline. Preserve the current checkpoint until the complete
      functional, memory, isolation and performance gates pass.
-7. **Additional satellite security defenses (last feature, after Kage
-   Fine-Tuning).** Configure in the satellite's Tensekai TOML, disabled by
-   default unless explicitly enabled. Additional request-anomaly detection,
-   abuse/rate-limit rules, structured security events, optional
-   throttling/rejection and reporting to Kantei. Define modes
-   off/observe/enforce and per-satellite limits; never disable mandatory path
-   validation, memory restoration, process ownership controls or credential
-   isolation. A disabled policy must not allocate per request or alter normal
-   routing. Measure feature-off and feature-on RPS, tail latency, memory and
-   false positives using matched real workloads. Complete the final security
-   gates. Defense in depth is not a replacement for upstream security patches
-   or a guarantee against arbitrary Zend vulnerabilities.
+7. **Security qualification and targeted CVE mitigation (mandatory before
+   final release benchmarks).** This is an engineering and verification
+   milestone, not a generic additional per-request defense layer.
+
+   - Audit the actual production boundaries: tenant/process and Fiber world
+     isolation, request identity, mutable PHP/Zend state, credentials and
+     native resources, DB pool reuse, cancellation, errors, logs, session and
+     authentication state, hot deploy and application recovery. Use positive
+     and negative regression coverage, alternating identities, concurrent
+     requests and lifecycle stress. A violation blocks release; passing a
+     finite suite is evidence, not a universal no-leak guarantee.
+   - Maintain an applicability and remediation matrix for published PHP/Zend
+     CVEs and relevant classes of historical Apache HTTP Server and Nginx
+     vulnerabilities. Assess affected versions, enabled features and actual
+     Tensekai architecture; do not infer immunity merely because the server
+     is implemented differently. Review HTTP parsing and framing, routing and
+     filesystem boundaries, proxy/TLS handling, resource limits and native
+     extension boundaries. Fix applicable flaws and retain regression tests.
+   - Where a PHP vulnerability depends on a controllable server boundary,
+     an optional SAPI feature, or a particular configuration, evaluate a
+     narrowly scoped mitigation at that boundary. Document the exact CVE,
+     conditions, affected versions, residual risk and evidence that the
+     mitigation blocks the vulnerable condition in the supported configuration.
+     Prefer architectural fixes, safe defaults or disabling unsupported
+     features at admission over new work on every request. Never claim that
+     Tensekai makes an arbitrary vulnerable PHP runtime safe; PHP engine or
+     extension vulnerabilities may require the upstream patch.
+   - Continue automatic signed upstream PHP patch qualification and release.
+     A verified server-side mitigation is not a substitute for applying the
+     upstream fix. Unsupported or unmitigated known-vulnerable configurations
+     must not be presented as production-safe.
+   - No generic additional request-anomaly detector, throttling/inspection
+     layer or speculative checks in the hot path as a release feature.
+     Measure any necessary targeted mitigation against the qualified
+     performance checkpoint, including CPU, PSS/RSS and tail latency;
+     retain mandatory security checks even if they have a cost. Finish security
+     and isolation qualification first, then run final release benchmarks
+     on the exact secured package.
+
 8. **Final release qualification and benchmarks.** Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
