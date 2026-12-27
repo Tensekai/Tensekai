@@ -48,11 +48,62 @@ Historical configurations are evidence, not instructions for a current installat
 
 1. Target downloadable satellite runtimes for PHP 8.1 through 8.6 (and future PHP 8.x minors after qualification); no PHP 7 or PHP 8.0. PHP 8.5 remains the default. Each minor has its own native ZTS/CLI ABI and qualification. PHP 8.1.34 is legacy (upstream security support ended 2025-12-31); PHP 8.2.37 is legacy after 2026-12-31. Label EOL builds clearly, never select them by default, and do not promise security fixes that upstream no longer supplies. An unsupported ABI must fail closed, not run a foreign restoration implementation.
 2. Establish Laravel and Symfony package version compatibility matrices and
-   publish versioned Composer releases. The framework-free Maseki must have
-   documented lifecycle integration, not automatic unsafe PHP persistence.
+   publish versioned Composer releases. Prefer one adapter per framework across
+   the last four or five major releases and PHP 8.1+ combinations that are
+   genuinely compatible; separate adapter versions only when API/lifecycle
+   differences require it. Verify real Composer constraints, Classic/Isekai,
+   request isolation, SQL and matched performance on comparable runners; do
+   not force unsupported dependency combinations. The framework-free Maseki
+   must have documented lifecycle integration, not automatic unsafe PHP persistence.
 3. Complete real-server install, upgrade, rollback, uninstall, multi-site,
    TLS/ACME/failover and supervision acceptance. A failure in an isolated
    application must not affect unrelated applications; validate that boundary.
+
+   **Standard Linux installation, ready to configure and safe to coexist.**
+   - Provide official, reproducible distribution channels: signed Debian/Ubuntu
+     packages and APT repository, RPM packages/repository for qualified Fedora,
+     RHEL-compatible and other RPM distributions, an AppImage portable release
+     (with an explicit install/init option), and Arch/pacman packaging where
+     qualified. Retain the checksummed standalone archive and Docker option.
+     Document actual tested distributions, architectures, dependencies,
+     install/update/remove commands, provenance and version pinning. Do not
+     advertise a package manager or architecture before its installation gates pass.
+   - A fresh system installation must create a complete standard, valid server
+     configuration automatically, with the qualified PHP 8.5 runtime, a dedicated
+     non-root service account and a dedicated document root such as
+     /var/www/tensekai/htdocs (with a harmless static welcome page). Create
+     protected private configuration under /etc/tensekai, dedicated logs and
+     runtime/state directories, and the systemd service. No manual creation of a
+     first config or application directory should be necessary. Keep executable
+     PHP entrypoints and private application content separated; use
+     Tensekai-owned paths and never adopt, overwrite or chmod another server's
+     directories/configuration. Upgrades must preserve administrator edits.
+   - Installation must **not start, enable or bind** the service, stop other
+     services, acquire certificates, open firewalls, or change Apache/Nginx
+     configurations. The standard native server profile plans HTTP on TCP 80
+     and HTTPS on TCP 443; provide an explicit, administrator-controlled TLS
+     configuration slot (do not claim HTTPS readiness or bind cleartext to 443
+     without an approved certificate/key). The standalone/portable example
+     remains separately configurable on an unprivileged loopback port, e.g.
+     6100 behind an existing reverse proxy.
+   - On explicit start of the standard profile, check availability of the
+     planned HTTP/HTTPS listeners, and check certificate/configuration readiness
+     before activating TLS. If Apache, Nginx or any other process owns a
+     conflicting endpoint, refuse startup with a clear address/port error and
+     where observable identify the conflicting process. Never steal a socket,
+     stop or reconfigure that server, or silently switch to a different port.
+     Actual bind must remain authoritative against races; no partial startup,
+     orphan process or leaked listener if one required binding fails. An
+     explicitly customized coexistence profile checks only its configured
+     endpoints. Document change-port, config-check, start, stop, reload,
+     status and clean uninstall. Preserve deliberate service state on upgrades.
+   - Test fresh install without network listeners or enabled unit, existing
+     Apache/Nginx on 80 and/or 443 left untouched, clear conflict refusal,
+     explicit successful start after ports become available, valid HTTPS,
+     custom loopback reverse proxy, package ownership, upgrade, rollback and
+     uninstall on real supported hosts. Test installation modes separately
+     without adding work to the HTTP hot path.
+
    Publish official OCI/Docker images alongside qualified runtime releases:
    bundled PHP and Tensekai, no host PHP installation, a default image tracking
    qualified PHP 8.5, explicit minor and patch tags for qualified PHP 8.1–8.6,
