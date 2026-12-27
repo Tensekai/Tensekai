@@ -1,0 +1,34 @@
+name: Framework upstream release discovery contract
+on:
+  push:
+    branches: [integration/framework-upstream-qualification]
+    paths: ['scripts/framework-upstream-discover.py','tests/framework-upstream-discovery.py','.github/workflows/framework-upstream-discovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test stable filtering, per-series floors and exact versions
+        run: python3 tests/framework-upstream-discovery.py
+      - name: Read real official Laravel and Symfony registry metadata
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          printf '%s\n' '{"framework":"laravel","watch_since":"2026-12-27T15:00:00Z","minimum":[9,0,0],"series_floor":{"12":"12.78.0","13":"13.49.0"}}' > results/laravel-state.json
+          printf '%s\n' '{"framework":"symfony","watch_since":"2026-12-27T15:00:00Z","minimum":[5,4,0],"series_floor":{"5.4":"5.4.59","6.4":"6.4.53","7.4":"7.4.27","8.1":"8.1.15","8.2":"8.2.2"}}' > results/symfony-state.json
+          python3 scripts/framework-upstream-discover.py laravel results/laravel-state.json --requested 13.49.0 --output results/laravel-exact.json
+          python3 scripts/framework-upstream-discover.py symfony results/symfony-state.json --requested 8.2.2 --output results/symfony-exact.json
+          python3 scripts/framework-upstream-discover.py laravel results/laravel-state.json --output results/laravel-pending.json
+          python3 scripts/framework-upstream-discover.py symfony results/symfony-state.json --output results/symfony-pending.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-framework-discovery-evidence
+          path: results
+          if-no-files-found: warn
