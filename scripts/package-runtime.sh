@@ -19,14 +19,16 @@ case "$version" in
     *) echo "Unsupported packaged PHP version: $version" >&2; exit 2 ;;
 esac
 fi
-[[ "$("$runtime" --php-version)" == "$version" ]]
-"$cli" -n -r 'exit(PHP_SAPI === "cli" && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);' -- "$version"
 mkdir -p "$root/dist"
 tmp="$(mktemp -d "$root/dist/.runtime-$version.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 install -m 0555 "$runtime" "$tmp/runtime"
 install -m 0555 "$cli" "$tmp/php-cli"
-"$runtime" --ini-defaults > "$tmp/native-defaults.txt"
+# Artifact ZIPs may strip executable mode. Execute only the verified copies
+# installed into the private staging directory with explicit read/execute mode.
+[[ "$("$tmp/runtime" --php-version)" == "$version" ]]
+"$tmp/php-cli" -n -r 'exit(PHP_SAPI === "cli" && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);' -- "$version"
+"$tmp/runtime" --ini-defaults > "$tmp/native-defaults.txt"
 python3 - "$tmp" "$version" <<'PY'
 import hashlib,pathlib,sys
 p=pathlib.Path(sys.argv[1]);version=sys.argv[2]
@@ -49,7 +51,7 @@ def sha(name):
     f'defaults_sha256="{sha("defaults.ini")}"\n')
 (p/"manifest.sha256").write_text(f'{sha("manifest.toml")}  manifest.toml\n')
 PY
-"$runtime" --ini-check "$version" < "$tmp/defaults.ini"
+"$tmp/runtime" --ini-check "$version" < "$tmp/defaults.ini"
 chmod 0444 "$tmp/defaults.ini" "$tmp/manifest.toml" "$tmp/manifest.sha256"
 chmod 0755 "$tmp"
 dest="$root/dist/runtime-php-$version-linux-x86_64"
