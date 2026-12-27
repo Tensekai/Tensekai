@@ -15,14 +15,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Resolve and retain exact dependency locks for review, no builds
+      - name: Verify checked-in exact audited dependency locks, no builds
         run: |
           set -euo pipefail
           mkdir -p security-results/locks
           for entry in 'runtime:Cargo.toml' 'kami:master/Cargo.toml' 'epoch:engine/isekai-tsrm/tokio/Cargo.toml' 'admission:engine/isekai-memory/admission-observer/Cargo.toml' 'control:engine/isekai-memory/http/Cargo.toml'; do
             name="${entry%%:*}"; manifest="${entry#*:}"
-            cargo generate-lockfile --manifest-path "$manifest"
-            cp "$(dirname "$manifest")/Cargo.lock" "security-results/locks/$name.Cargo.lock"
+            lock="$(dirname "$manifest")/Cargo.lock"
+            test -f "$lock"
+            cargo metadata --locked --no-deps --manifest-path "$manifest" >/dev/null
+            cp "$lock" "security-results/locks/$name.Cargo.lock"
           done
           (cd security-results/locks; sha256sum *.Cargo.lock > SHA256SUMS)
       - name: Audit known RustSec advisories against one immutable database checkout

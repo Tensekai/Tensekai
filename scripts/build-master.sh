@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Separate crate: no libphp or PHP SDK.
-env -u PHP_CONFIG cargo build --release --manifest-path master/Cargo.toml --target-dir target/master
+env -u PHP_CONFIG cargo build --locked --release --manifest-path master/Cargo.toml --target-dir target/master
 ldd target/master/release/tensekai-kami
 mkdir -p dist/tensekai-kami-linux-x86_64
 install -m 0555 target/master/release/tensekai-kami dist/tensekai-kami-linux-x86_64/tensekai-kami
