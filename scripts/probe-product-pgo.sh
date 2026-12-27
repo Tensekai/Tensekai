@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 workspace="$PWD"
 version="${TENSEKAI_PHP_VERSION:-8.5.13}"
 source_sha="${TENSEKAI_PHP_SHA256:-607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f}"
-[[ "$version" =~ ^8\.[3-6]\.[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]]
+[[ "$version" =~ ^8\.[1-6]\.[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]]
 if [[ "$version" != 8.5.13 && -z "${TENSEKAI_PHP_SHA256:-}" ]]; then
   echo "Non-default runtime requires exact upstream SHA256" >&2; exit 1
 fi
@@ -44,20 +44,46 @@ export CARGO_TARGET_DIR="$root/target"
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CFLAGS="-O2 -fno-lto"
 core_feature=probe-owner-integration
+# Legacy Zend OPcache is an ABI-matched shared module. Training must load
+# the module built by this SDK, never the host PHP installation.
+prepare_training_opcache(){
+  unset TENSEKAI_PGO_OPCACHE_PATH
+  if "$prefix/bin/php" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
+    TENSEKAI_PGO_OPCACHE_PATH="$("$prefix/bin/php-config" --extension-dir)/opcache.so"
+    test -f "$TENSEKAI_PGO_OPCACHE_PATH"
+    "$prefix/bin/php" -n -d "zend_extension=$TENSEKAI_PGO_OPCACHE_PATH" -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'
+    export TENSEKAI_PGO_OPCACHE_PATH
+  fi
+}
+prepare_training_opcache
 # Pin a training framework independent of held-out Laravel.
 mkdir -p "$root/training-vendor"
-test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
-python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" "$version" <<'PYTRAIN'
+training_ref=cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+training_series=8.2
+if [[ "$version" =~ ^8\.[1-4]\. ]]; then
+  training_ref=848a8b0cb2ef27fcd39c4d67469482360a38351f
+  training_series=6.4
+fi
+test "$(git -C "$workspace/_training_adapter" rev-parse HEAD)" = "$training_ref"
+python3 - "$root/training-vendor/composer.json" "$workspace/_training_adapter" "$version" "$training_series" <<'PYTRAIN'
 import json, pathlib, sys
 p=pathlib.Path(sys.argv[1]);adapter=sys.argv[2]
+series=sys.argv[4]
+requires={"symfony/framework-bundle":"8.2.1","tensekai/adapter-symfony":"dev-training"}
+if series=="6.4":
+    for component in ("framework-bundle","http-foundation","http-kernel","routing","dependency-injection","console"):
+        requires["symfony/"+component]="6.4.*"
 p.write_text(json.dumps({"name":"tensekai/probe-training",
     "repositories":[{"type":"path","url":adapter,"options":{"symlink":False,"versions":{"tensekai/adapter-symfony":"dev-training"}}}],
-    "require":{"symfony/framework-bundle":"8.2.1","tensekai/adapter-symfony":"dev-training"},
+    "require":requires,
     "config":{"platform":{"php":sys.argv[3]}}}))
 PYTRAIN
 "$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" install --no-dev --no-scripts --no-interaction --prefer-dist
+"$prefix/bin/php" -n "$(command -v composer)" --working-dir="$root/training-vendor" check-platform-reqs --no-dev
 cp "$root/training-vendor/composer.lock" "$results/training-composer.lock"
-python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture"
+fixture_args=()
+if [[ "$training_series" != 8.2 ]]; then fixture_args+=(--framework-series "$training_series"); fi
+python3 tests/symfony_native_lifecycle.py --official-only --vendor "$root/training-vendor/vendor" --export-app "$root/training-app" --output "$results/training-fixture" "${fixture_args[@]}"
 python3 benchmarks/training-suite.py symfony "$root/training-suite.json"
 train_owner(){
   local label="$1"
@@ -105,6 +131,7 @@ make -j2 Zend/zend_alloc.lo Zend/zend_execute.lo > "$results/php-use-preflight.l
 make -j"$(nproc)" > "$results/php-use.log" 2>&1 || { tail -80 "$results/php-use.log"; exit 1; }
 if grep -E 'Zend/(zend_execute|zend_alloc)\.c:.*profile.*not found' "$results/php-use-preflight.log" "$results/php-use.log"; then exit 1; fi
 make install
+prepare_training_opcache
 "$prefix/bin/php" -n -r 'if (!PHP_ZTS || PHP_VERSION !== $argv[1]) exit(1);' -- "$version"
 cd "$workspace"
 # Keep the PHP archive identical for Rust generate/use. A clean target avoids
@@ -136,6 +163,26 @@ git rev-parse HEAD > "$results/runtime/core-sha.txt"
 printf '%s\n' "$version" > "$results/runtime/php-version.txt"
 printf '%s\n' "$source_sha" > "$results/runtime/php-source-sha256.txt"
 (cd "$results/runtime"; sha256sum tensekai-runtime php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt php-version.txt php-source-sha256.txt > SHA256SUMS)
+if [[ -n "${TENSEKAI_PGO_OPCACHE_PATH:-}" ]]; then
+  opcache="$TENSEKAI_PGO_OPCACHE_PATH"
+  nm -a "$opcache" > "$results/opcache-symbols.txt"
+  nm -a --defined-only "$opcache" > "$results/opcache-defined-symbols.txt"
+  if grep -Eq '[[:space:]]_tsrm_ls_cache$' "$results/opcache-defined-symbols.txt"; then
+    echo "Legacy OPcache retains a private TSRM cache" >&2; exit 1
+  fi
+  if grep -Eq '[[:space:]]_tsrm_ls_cache$' "$results/opcache-symbols.txt"; then
+    readelf --dyn-syms --wide "$results/runtime/tensekai-runtime" > "$results/runtime-dynamic-symbol-table.txt"
+    awk '$4 == "TLS" && $7 != "UND" && $8 == "_tsrm_ls_cache" { found=1; print } END { exit !found }' "$results/runtime-dynamic-symbol-table.txt"
+  fi
+  if [[ "$version" == 8.4.* ]]; then
+    nm -D "$results/runtime/tensekai-runtime" > "$results/runtime-dynamic-symbols.txt"
+    grep -Eq '[[:space:]][DB][[:space:]]__jit_debug_descriptor$' "$results/runtime-dynamic-symbols.txt"
+    grep -Eq '[[:space:]]T[[:space:]]__jit_debug_register_code$' "$results/runtime-dynamic-symbols.txt"
+  fi
+  cp "$opcache" "$results/runtime/opcache.so"
+  (cd "$results/runtime"; sha256sum opcache.so >> SHA256SUMS)
+fi
+unset TENSEKAI_PGO_OPCACHE_PATH
 sha256sum "$CARGO_TARGET_DIR/release/tensekai-runtime" "$prefix/lib/libphp.a" "$root/merged.profdata" > "$results/sha256.txt"
 { git rev-parse HEAD; gcc --version; rustc -Vv; "$PHP_CONFIG" --configure-options; } > "$results/provenance.txt"
 echo TENSEKAI_PROBE_PRODUCT_PGO_BUILD_OK

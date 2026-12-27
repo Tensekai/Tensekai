@@ -57,6 +57,12 @@ with tempfile.TemporaryDirectory() as td:
     td=pathlib.Path(td)
     ini=td/'php.ini'
     ini.write_text('max_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.protect_memory=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\n')
+    module=os.environ.get("TENSEKAI_PGO_OPCACHE_PATH")
+    if module:
+        module_path=pathlib.Path(module)
+        assert module_path.is_absolute() and module_path.is_file()
+        target=ini
+        target.write_text("zend_extension="+json.dumps(str(module_path))+"\n"+target.read_text())
     # Generate only neutral framework metadata before the Observer captures
     # the source generation. Both arms use those identical bytes; no exclusions.
     subprocess.run([str(php),'-c',str(ini),'-r',"require getenv('TENSEI_BOOTSTRAP');"],

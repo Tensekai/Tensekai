@@ -62,6 +62,12 @@ with tempfile.TemporaryDirectory(prefix='actual-pgo-training-',dir=os.environ['R
     # files in source. Clear only the disposable copy after changing routes.
     shutil.rmtree(app/'storage/framework/cache',ignore_errors=True)
     ini=work/'php.ini';ini.write_text(INI)
+    module=os.environ.get("TENSEKAI_PGO_OPCACHE_PATH")
+    if module:
+        module_path=pathlib.Path(module)
+        assert module_path.is_absolute() and module_path.is_file()
+        target=ini
+        target.write_text("zend_extension="+json.dumps(str(module_path))+"\n"+target.read_text())
     for f in ('Kernel.php','public/index.php'):
         sp.run([str(php),'-n','-l',str(app/f)],check=True,timeout=15)
     neutral=r'''require 'vendor/autoload.php';require 'Kernel.php';$kernel=new FixtureKernel('neutral-training-deployment');$kernel->boot();$kernel->getContainer()->get('router')->getMatcher();$kernel->shutdown();'''

@@ -17,6 +17,9 @@ else
     # Pinned public official training adapter, separate from held-out workloads.
     # Never install this fixture into a user's application.
     training_ref=cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+    if [[ "${TENSEKAI_PHP_VERSION:-8.5.13}" =~ ^8\.[1-4]\. ]]; then
+      training_ref=848a8b0cb2ef27fcd39c4d67469482360a38351f
+    fi
     if [[ ! -d _training_adapter/.git ]]; then
       test ! -e _training_adapter
       git init -q _training_adapter

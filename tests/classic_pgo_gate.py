@@ -71,6 +71,12 @@ opcache.jit=tracing
 opcache.jit_buffer_size=128M
 opcache.memory_consumption=128
 """)
+        module=os.environ.get("TENSEKAI_PGO_OPCACHE_PATH")
+        if module:
+            module_path=pathlib.Path(module)
+            assert module_path.is_absolute() and module_path.is_file()
+            target=root / "php.ini"
+            target.write_text("zend_extension="+json.dumps(str(module_path))+"\n"+target.read_text())
         port = reserve_port()
         config = root / "site.toml"
         config.write_text(f"""[server]
