@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Resolve only stable official PHP patch releases. Never trust executable metadata."""
-import json,os,pathlib,re,sys,urllib.request,urllib.error,urllib.parse
+import datetime,json,os,pathlib,re,sys,urllib.request,urllib.error,urllib.parse
 policy=json.loads(pathlib.Path("packaging/php-release-policy.json").read_text())
 manual=os.getenv("REQUESTED_PHP_MINOR","").strip()
 repo=os.environ["GITHUB_REPOSITORY"]
@@ -18,8 +18,17 @@ for minor,rule in policy["minors"].items():
     if not manual and not rule["automatic"]:continue
     data=get(f"https://www.php.net/releases/index.php?json&version={minor}")
     version=data["version"]
-    if not re.fullmatch(re.escape(minor)+r"\.[0-9]+",version) or minor not in data["supported_versions"]:
-        raise SystemExit("Upstream release not supported/stable")
+    if not re.fullmatch(re.escape(minor)+r"\.[0-9]+",version):
+        raise SystemExit("Upstream release is not stable or does not match the minor")
+    if minor not in data["supported_versions"]:
+        # An EOL branch must not block supported branches or acquire false
+        # security-maintenance status. Only explicit archival qualification is allowed.
+        end=rule.get("upstream_security_end")
+        if not end or datetime.date.today()<=datetime.date.fromisoformat(end):
+            raise SystemExit(f"Unexpected upstream support status for PHP {minor}")
+        if not manual:
+            print(f"PHP {minor} is upstream EOL; skip automatic polling")
+            continue
     filename="php-"+version+".tar.xz"
     source=[x for x in data["source"] if x["filename"]==filename]
     if len(source)!=1 or not re.fullmatch(r"[0-9a-f]{64}",source[0]["sha256"]):
