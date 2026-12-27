@@ -19,15 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: '8.1.34'
-            sha256: 'ffa9e0982e82eeaea848f57687b425ed173aa278fe563001310ae2638db5c251'
-          # PHP 8.2.37 SDK still compiling in run 52106815421; qualify separately once cached.
-          - version: '8.3.38'
-            sha256: 'c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415'
-          - version: '8.4.29'
-            sha256: 'f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47'
-          # PHP 8.6.1 already passed all native gates at 854ab92b (run 52103259077).
-          # This retry changes only the pre-8.5 OPcache DSO path.
+          # Exact 8.2 SDK cache from 52106815421 is now available.
+          # 8.1/8.3/8.4 are qualifying concurrently in 52108232222.
+          - version: '8.2.37'
+            sha256: 'aa378de49f461ec66f17e9f6ed6df755452744680fad67275df60e70b40c4263'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
