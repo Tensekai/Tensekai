@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Exercise real public admission, warmed request state, and PHP version in both modes."""
+import concurrent.futures, http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
+runtime=pathlib.Path(sys.argv[1]).resolve()
+version=sys.argv[2]
+out=pathlib.Path(sys.argv[3]).resolve()
+out.mkdir(parents=True,exist_ok=True)
+root=pathlib.Path(__file__).resolve().parents[1]
+expected=subprocess.check_output([str(runtime/'php-cli'),'-n','-r','echo PHP_VERSION;'],text=True).strip()
+assert expected==version
+env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_')) and k!='GITHUB_ACTIONS'}
+env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')
+front=r"""<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/Runtime.php';
+\Tensekai\Runtime::run(static fn()=> (object)['identity'=>null,'boot'=>bin2hex(random_bytes(12))],
+    static function($state,$method,$uri,$body,$headers) {
+        $prior=$state->identity;
+        $global=$GLOBALS['minor_fixture_identity']??null;
+        $identity=$_SERVER['HTTP_X_FIXTURE_IDENTITY']??null;
+        $state->identity=$identity;
+        $GLOBALS['minor_fixture_identity']=$identity;
+        return [200,[['Content-Type','application/json']],json_encode([
+            'version'=>PHP_VERSION,'zts'=>PHP_ZTS,'prior'=>$prior,'global'=>$global,
+            'identity'=>$identity,'boot'=>$state->boot,'method'=>$method
+        ],JSON_THROW_ON_ERROR)];
+    });
+"""
+summary={}
+for mode in ('classic','isekai'):
+    with tempfile.TemporaryDirectory() as temp:
+        app=pathlib.Path(temp);(app/'public').mkdir()
+        shutil.copy(root/'adapters/runtime/src/Runtime.php',app/'Runtime.php')
+        (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
+        (app/'public/index.php').write_text(front)
+        ini=app/'php.ini';ini.write_text('variables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n')
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        cfg=app/'config.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+        logpath=out/f'{mode}.log'
+        with logpath.open('w') as log:
+            p=subprocess.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],cwd=app,env=env,stdout=log,stderr=subprocess.STDOUT)
+            def call(i):
+                token=f'fixture-{i}' if i%2 else None
+                c=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
+                try:
+                    c.request('GET','/index.php',headers={'X-Fixture-Identity':token} if token else {})
+                    r=c.getresponse();raw=r.read()
+                    assert r.status==200,(mode,i,r.status,raw[:300])
+                    data=json.loads(raw)
+                    assert data['version']==version and data['zts']==1 and data['method']=='GET',data
+                    assert data['identity']==token and data['prior'] is None and data['global'] is None,data
+                    world=r.getheader('X-Tensei-World')
+                    assert (world is not None)==(mode=='isekai'),(mode,r.getheaders())
+                    return world,data['boot']
+                finally:c.close()
+            try:
+                until=time.monotonic()+180
+                while True:
+                    assert p.poll() is None and time.monotonic()<until,logpath.read_text()[-8000:]
+                    try: call(0);break
+                    except OSError:time.sleep(.15)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+                    rows=list(pool.map(call,range(1,2049)))
+                worlds={}
+                for world,boot in rows:worlds.setdefault(world,set()).add(boot)
+                if mode=='isekai':assert all(len(b)==1 for b in worlds.values()),worlds
+                else:assert len(worlds[None])==len(rows),len(worlds[None])
+                summary[mode]={'requests':len(rows),'errors':0,'worlds':len(worlds)}
+            finally:
+                if p.poll() is None:p.terminate()
+                try:p.wait(timeout=60)
+                except subprocess.TimeoutExpired:p.kill();p.wait();raise
+                if p.returncode!=0:print(logpath.read_text()[-10000:],flush=True)
+            assert p.returncode==0 and 'zend_mm_heap corrupted' not in logpath.read_text()
+(out/'summary.json').write_text(json.dumps({'php_version':version,'modes':summary},indent=2))
+print('PHP_MINOR_PRODUCTION_SMOKE_OK',version,summary,flush=True)
