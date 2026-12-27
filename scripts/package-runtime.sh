@@ -12,10 +12,11 @@ if [[ -n "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then
     test "$(cat "$artifact/core-sha.txt")" = "$(git rev-parse HEAD)"
     test "$(cat "$artifact/php-version.txt")" = "$version"
     runtime="$artifact/tensekai-runtime"; cli="$artifact/php"
+    opcache="$artifact/opcache.so"
 else
 case "$version" in
     8.5.13) runtime="$root/target/release/tensekai-runtime"; cli="$root/.build/php/bin/php" ;;
-    8.4.28) runtime="$root/target/php84/release/tensekai-runtime"; cli="$root/.build/sdk-8.4.28/bin/php" ;;
+    8.4.28) runtime="$root/target/php84/release/tensekai-runtime"; cli="$root/.build/sdk-8.4.28/bin/php"; opcache="$(find "$root/.build/sdk-8.4.28" -type f -name opcache.so)" ;;
     *) echo "Unsupported packaged PHP version: $version" >&2; exit 2 ;;
 esac
 fi
@@ -24,6 +25,15 @@ tmp="$(mktemp -d "$root/dist/.runtime-$version.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 install -m 0555 "$runtime" "$tmp/runtime"
 install -m 0555 "$cli" "$tmp/php-cli"
+case "$version" in
+    8.1.*|8.2.*|8.3.*|8.4.*)
+        test -f "${opcache:-}" && test ! -L "$opcache"
+        if [[ -n "${TENSEKAI_CORE_ARTIFACT:-}" ]]; then grep -Eq '^[0-9a-f]{64}  opcache\.so$' "$artifact/SHA256SUMS"; fi
+        install -m 0555 "$opcache" "$tmp/opcache.so"
+        "$tmp/php-cli" -n -d "zend_extension=$tmp/opcache.so" -r 'exit(extension_loaded("Zend OPcache") && phpversion("Zend OPcache") === PHP_VERSION ? 0 : 1);'
+        ;;
+    *) test ! -e "${opcache:-/nonexistent}" ;;
+esac
 # Artifact ZIPs may strip executable mode. Execute only the verified copies
 # installed into the private staging directory with explicit read/execute mode.
 [[ "$("$tmp/runtime" --php-version)" == "$version" ]]
@@ -45,10 +55,13 @@ for k in ("display_errors","log_errors"):
 (p/"native-defaults.txt").unlink()
 def sha(name):
     return hashlib.sha256((p/name).read_bytes()).hexdigest()
+legacy=(p/"opcache.so").is_file()
+assert legacy==(tuple(map(int,version.split(".")[:2]))<(8,5))
 (p/"manifest.toml").write_text(
-    f'schema=2\nphp_version="{version}"\narchitecture="x86_64"\n'
+    f'schema={3 if legacy else 2}\nphp_version="{version}"\narchitecture="x86_64"\n'
     f'binary_sha256="{sha("runtime")}"\ncli_sha256="{sha("php-cli")}"\n'
-    f'defaults_sha256="{sha("defaults.ini")}"\n')
+    f'defaults_sha256="{sha("defaults.ini")}"\n'
+    +(f'opcache_sha256="{sha("opcache.so")}"\n' if legacy else ""))
 (p/"manifest.sha256").write_text(f'{sha("manifest.toml")}  manifest.toml\n')
 PY
 "$tmp/runtime" --ini-check "$version" < "$tmp/defaults.ini"

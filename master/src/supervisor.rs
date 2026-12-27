@@ -75,9 +75,10 @@ impl IsekaiOwnerPin{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RuntimePackageManifest{schema:u32,php_version:String,architecture:String,binary_sha256:String,defaults_sha256:String,#[serde(default)] cli_sha256:Option<String>}
+struct RuntimePackageManifest{schema:u32,php_version:String,architecture:String,binary_sha256:String,defaults_sha256:String,#[serde(default)] cli_sha256:Option<String>,#[serde(default)] opcache_sha256:Option<String>}
 impl RuntimePackageManifest{
     fn cli_pin(&self,manifest:&Path)->Option<CliPin>{self.cli_sha256.as_ref().map(|sha256|CliPin{binary:manifest.with_file_name("php-cli"),sha256:sha256.clone()})}
+    fn opcache_path(&self,manifest:&Path)->Option<PathBuf>{self.opcache_sha256.as_ref().map(|_|manifest.with_file_name("opcache.so"))}
 }
 fn digest_valid(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn verify_runtime_binary(path:&Path,digest:&str)->Result<()>{open_verified_runtime_binary(path,digest).map(drop)}
@@ -113,7 +114,7 @@ fn read_runtime_package(pin:&RuntimePackagePin)->Result<(RuntimePackageManifest,
     if text.len()>65536||stage_digest(&text)!=pin.sha256{return Err("runtime package manifest checksum mismatch".into())}
     let package:RuntimePackageManifest=toml::from_str(&text)?;
     let parts:Vec<_>=package.php_version.split('.').collect();
-    if !matches!((package.schema,package.cli_sha256.as_deref()),(1,None)|(2,Some(_)))||package.architecture!=std::env::consts::ARCH||parts.len()!=3||
+    if !matches!((package.schema,package.cli_sha256.as_deref(),package.opcache_sha256.as_deref()),(1,None,None)|(2,Some(_),None)|(3,Some(_),Some(_)))||package.architecture!=std::env::consts::ARCH||parts.len()!=3||
         parts.iter().any(|p|p.is_empty()||p.len()>3||!p.bytes().all(|b|b.is_ascii_digit()))||
         !digest_valid(&package.binary_sha256)||!digest_valid(&package.defaults_sha256){
         return Err("unsupported runtime package schema, version, architecture or digest".into())
@@ -125,6 +126,17 @@ fn read_runtime_package(pin:&RuntimePackagePin)->Result<(RuntimePackageManifest,
         if !digest_valid(&cli.sha256)||cli.sha256==package.binary_sha256{return Err("invalid runtime CLI companion digest".into())}
         verify_runtime_binary(&cli.binary,&cli.sha256)?;
     }
+    if let Some(digest)=package.opcache_sha256.as_deref(){
+        use std::io::Read;
+        if !matches!((parts[0],parts[1]),("8","1"|"2"|"3"|"4"))||
+            !digest_valid(digest)||digest==package.binary_sha256||package.cli_sha256.as_deref()==Some(digest){
+            return Err("invalid legacy OPcache companion digest or PHP minor".into())
+        }
+        let module=pin.manifest.with_file_name("opcache.so");
+        let mut file=open_verified_runtime_binary(&module,digest)?;
+        let mut header=[0u8;20];file.read_exact(&mut header)?;
+        if u16::from_le_bytes([header[16],header[17]])!=3{return Err("OPcache companion requires native ELF shared module".into())}
+    }
     if protected_digest(&defaults,false)?!=package.defaults_sha256{return Err("runtime package defaults checksum mismatch".into())}
     let values=crate::ini_portable::parse(&read_toml(&defaults)?)?;
     if values.is_empty()||values.keys().any(|k|matches!(k.as_str(),"extension"|"zend_extension"|"extension_dir"))||
@@ -133,14 +145,34 @@ fn read_runtime_package(pin:&RuntimePackagePin)->Result<(RuntimePackageManifest,
     }
     Ok((package,binary,defaults))
 }
-fn pinned_defaults(runtime:&Runtime)->Result<Option<PathBuf>>{
+fn pinned_package(runtime:&Runtime)->Result<Option<(RuntimePackageManifest,PathBuf)>>{
     let Some(pin)=runtime.package.as_ref()else{return Ok(None)};
     let (package,binary,defaults)=read_runtime_package(pin)?;
     if package.php_version!=runtime.php_version||binary!=runtime.binary||
-        (package.schema==2&&package.cli_pin(&pin.manifest)!=runtime.cli){
+        (package.schema>=2&&package.cli_pin(&pin.manifest)!=runtime.cli){
         return Err("catalog runtime does not match pinned package".into())
     }
-    Ok(Some(defaults))
+    Ok(Some((package,defaults)))
+}
+fn pinned_defaults(runtime:&Runtime)->Result<Option<PathBuf>>{
+    Ok(pinned_package(runtime)?.map(|(_,path)|path))
+}
+fn require_pinned_opcache_ini(package:&RuntimePackageManifest,pin:&RuntimePackagePin,config:&Path,php:Option<&toml::Value>)->Result<()>{
+    let Some(module)=package.opcache_path(&pin.manifest)else{return Ok(())};
+    let ini=config.parent().ok_or("missing worker config directory")?.join(php.and_then(|p|p.get("ini")).and_then(|v|v.as_str()).unwrap_or("php.ini"));
+    // A missing PHP INI remains allowed for static-only sites; the
+    // worker independently refuses PHP dispatch without it.
+    match std::fs::symlink_metadata(&ini){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),
+        Err(e)=>return Err(e.into()),Ok(_)=>{}
+    }
+    protected(&ini,false)?;
+    let values=crate::ini_portable::parse(&read_toml(&ini)?)?;
+    let expected=module.to_str().ok_or("invalid package OPcache path")?;
+    if values.get("zend_extension").map(String::as_str)!=Some(expected)||values.contains_key("extension_dir"){
+        return Err("legacy runtime requires its exact protected OPcache companion in the administrator INI".into())
+    }
+    Ok(())
 }
 // Read-only committed runtime inventory; not a list of remote releases.
 pub fn list_runtimes(args:&[String])->Result<()>{
@@ -225,6 +257,7 @@ pub fn install_runtime_package(args:&[String])->Result<()>{
             }
             copy_new(&source_binary,&destination.join("runtime"),512*1024*1024,0o555)?;
             if let Some(cli)=package.cli_pin(&source.manifest){copy_new(&cli.binary,&destination.join("php-cli"),512*1024*1024,0o555)?;}
+            if let Some(module)=package.opcache_path(&source.manifest){copy_new(&module,&destination.join("opcache.so"),512*1024*1024,0o555)?;}
             copy_new(&source_defaults,&destination.join("defaults.ini"),1024*1024,0o444)?;
             copy_new(&source.manifest,&destination.join("manifest.toml"),65536,0o444)?;
             File::open(&destination)?.sync_all()?;
@@ -238,7 +271,7 @@ pub fn install_runtime_package(args:&[String])->Result<()>{
     let (verified,binary,defaults)=read_runtime_package(&installed)?;
     if verified.php_version!=package.php_version{return Err("runtime package copy version mismatch".into())}
     let cli=verified.cli_pin(&installed.manifest);
-    if let Some(pin)=&cli{verify_php_cli_version(&pin.binary,&verified.php_version,65534,65534)?;}
+    if let Some(pin)=&cli{verify_php_cli_version_with_opcache(&pin.binary,&verified.php_version,65534,65534,verified.opcache_path(&installed.manifest).as_deref())?;}
     let runtime=Runtime{binary,php_version:verified.php_version,package:Some(installed),cli,isekai_owner:None,extensions:HashMap::new()};
     // Native startup probe under the reserved unprivileged identity; also
     // rejects defaults for directives absent from this exact build.
@@ -278,7 +311,7 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
     let pin=RuntimePackagePin{manifest:PathBuf::from(&args[0]),sha256:args[1].clone()};
     let (package,binary,defaults)=read_runtime_package(&pin)?;
     let cli=package.cli_pin(&pin.manifest);
-    if let Some(companion)=&cli{verify_php_cli_version(&companion.binary,&package.php_version,65534,65534)?;}
+    if let Some(companion)=&cli{verify_php_cli_version_with_opcache(&companion.binary,&package.php_version,65534,65534,package.opcache_path(&pin.manifest).as_deref())?;}
     let runtime=Runtime{binary,php_version:package.php_version,package:Some(pin),cli,isekai_owner:None,extensions:HashMap::new()};
     let names=crate::php_ini_migration::catalog(&discover_ini_inventory(&runtime,"")?)?;
     let values=crate::ini_portable::parse(&read_toml(&defaults)?)?;
@@ -864,16 +897,24 @@ fn resolve_runtime(site:&Site,config:&Path,catalog:&Catalog)->Result<(PathBuf,Op
     let entry=id.map(|id|catalog.get(id).ok_or("unknown revision PHP runtime id")).transpose()?;
     let (binary,version)=match entry{Some(e)=>(e.binary.clone(),Some(e.php_version.clone())),None=>(site.runtime.clone(),site.expected_php.clone())};
     if site.uid.is_some(){protected(&binary,false)?;}
-    if let Some(e)=entry{pinned_defaults(e)?;}
+    if let Some(e)=entry{if let Some((package,_))=pinned_package(e)?{require_pinned_opcache_ini(&package,e.package.as_ref().ok_or("missing runtime package pin")?,config,php)?;}}
     let selected=selected_extensions(entry,php)?;
     Ok((binary,version,selected))
 }
 // Probe only the administrator-pinned CLI, never site scripts, with the
 // site's real identity and no loaded ini or inherited environment.
 fn verify_php_cli_version(binary:&Path,version:&str,uid:u32,gid:u32)->Result<()>{
+    verify_php_cli_version_with_opcache(binary,version,uid,gid,None)
+}
+fn verify_php_cli_version_with_opcache(binary:&Path,version:&str,uid:u32,gid:u32,opcache:Option<&Path>)->Result<()>{
     use std::process::Stdio;
     let mut cmd=Command::new(binary);
-    cmd.args(["-n","-r","exit(PHP_SAPI === 'cli' && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);","--",version])
+    cmd.arg("-n");
+    let program=if let Some(module)=opcache{
+        cmd.args(["-d",&format!("zend_extension={}",module.to_str().ok_or("invalid OPcache path")?)]);
+        "exit(PHP_SAPI === 'cli' && PHP_ZTS && PHP_VERSION === $argv[1] && extension_loaded('Zend OPcache') && phpversion('Zend OPcache') === PHP_VERSION ? 0 : 1);"
+    }else{"exit(PHP_SAPI === 'cli' && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);"};
+    cmd.args(["-r",program,"--",version])
         .env_clear().current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let parent=std::process::id() as i32;
     unsafe{cmd.pre_exec(move||{
@@ -1445,7 +1486,13 @@ pub fn stage_php_revision(args:&[String])->Result<()>{
     let dest=dir.join(name);
     let ini=dir.join(format!("{}.ini",name.trim_end_matches(".toml")));
     if fs::symlink_metadata(&dest).is_ok()||fs::symlink_metadata(&ini).is_ok()||fs::symlink_metadata(&receipt_path).is_ok(){return Err("revision destination already exists".into())}
-    let (effective,locked)=crate::php_ini_migration::compose_revision(&old,&overrides,&defaults,&inventory,&policy)?;
+    let (mut effective,locked)=crate::php_ini_migration::compose_revision(&old,&overrides,&defaults,&inventory,&policy)?;
+    if let Some((package,_))=pinned_package(target)?{
+        if let Some(module)=package.opcache_path(&target.package.as_ref().ok_or("missing target package pin")?.manifest){
+            let value=module.to_str().ok_or("invalid OPcache path")?;
+            effective=format!("zend_extension={value}\n{effective}");
+        }
+    }
     if locked.len()>128{return Err("too many locked directives".into())}
     let php=worker.get_mut("php").and_then(toml::Value::as_table_mut).ok_or("active PHP configuration required")?;
     if let Some(existing)=php.get("locked_ini"){

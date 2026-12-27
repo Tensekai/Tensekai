@@ -44,3 +44,7 @@ The consolidated core commit [e1310221](https://github.com/Tensekai/Tensekai/com
 | Symfony 8.2 | 970 | 5448 | 283 | 1631 |
 
 The series retain an Isekai advantage with the same adapter; these results do not establish an adapter-specific regression or justify a fork. The low absolute Laravel SQL throughput in this diagnostic must be investigated separately from version compatibility, rather than advertised as final performance. Full data (PSS, p50/p95/p99, request counts, exact composer locks) in artifacts of the linked run.
+
+## Satellite package with legacy Zend OPcache
+
+The generated package uses schema 3 for PHP 8.1–8.4: its exact native ZTS CLI, runtime, portable defaults, and ABI-matched Zend OPcache shared object are independently hash-pinned. PHP 8.5+ retains schema 2 with built-in OPcache. Kami verifies the protected shared module and native unprivileged CLI; installation does not switch an active satellite. An explicitly staged site migration writes the pinned absolute `zend_extension` path into the protected generated INI, then requires normal approval. No host PHP module is selected. [Live catalog gate](https://github.com/Tensekai/Tensekai/actions/runs/52145007329) verified actual 8.5.14 → 8.4.29 activation, HTTP and CLI OPcache identity, digest rejection, second site unchanged and rollback. Candidate only; the final public runtime packages must be regenerated and qualified.
