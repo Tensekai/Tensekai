@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       found: ${{ steps.discover.outputs.found }}
+      minor: ${{ steps.discover.outputs.minor }}
       version: ${{ steps.discover.outputs.version }}
       sha256: ${{ steps.discover.outputs.sha256 }}
       tag: ${{ steps.discover.outputs.tag }}
@@ -47,6 +48,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_PHP_MINOR: ${{ inputs.minor }}
         run: python3 scripts/php-upstream-discover.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-upstream-watch-evidence
+          path: php-upstream-watch.json
+          if-no-files-found: warn
   verify:
     needs: discover
     if: needs.discover.outputs.found == 'true'
