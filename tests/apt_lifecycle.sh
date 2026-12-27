@@ -20,7 +20,9 @@ rmdir /etc/tensekai
 DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.0.1
 test "$(dpkg-query -W -f='${Version}' tensekai)" = 0.0.1
 test "$(tensekai version)" = 8.5.13
-test ! -e /etc/tensekai/master.toml
+test -f /etc/tensekai/master.toml
+test -f /var/www/tensekai/htdocs/index.html
+test -f /etc/tensekai/runtimes/current
 test "$(stat -c '%u:%a' /var/lib/tensekai/processes)" = 0:700
 test "$(readlink -f /usr/bin/tensekai)" = /usr/lib/tensekai/tensekai
 sha="$(sha256sum /usr/lib/tensekai/release-manifest.json | cut -d' ' -f1)"

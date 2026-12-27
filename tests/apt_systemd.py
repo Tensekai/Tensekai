@@ -7,7 +7,7 @@ deb1=ROOT/"dist/tensekai_0.0.1_amd64.deb"
 deb2=ROOT/"dist/tensekai_0.0.2_amd64.deb"
 paths=[pathlib.Path(x) for x in ("/etc/tensekai","/var/lib/tensekai","/var/lib/tensekai-runtime","/opt/tensekai",
     "/usr/bin/tensekai","/usr/local/bin/tensekai","/usr/lib/tensekai",
-    "/usr/lib/systemd/system/tensekai.service","/etc/systemd/system/tensekai.service")]
+    "/usr/lib/systemd/system/tensekai.service","/etc/systemd/system/tensekai.service","/var/www/tensekai")]
 assert not any(os.path.lexists(p) for p in paths), "nonempty host; refuse fixture"
 def run(*args):
     result=subprocess.run(list(map(str,args)),text=True,capture_output=True,timeout=400)
@@ -37,7 +37,8 @@ with tempfile.TemporaryDirectory(prefix="tensekai-apt-ci-",dir="/var/lib") as td
         state=pathlib.Path("/var/lib/tensekai")
         sha=hashlib.sha256(pathlib.Path("/usr/lib/tensekai/release-manifest.json").read_bytes()).hexdigest()
         release=pathlib.Path("/var/lib/tensekai-runtime/releases")/sha
-        assert not (config/"master.toml").exists()
+        assert (config/"master.toml").is_file()
+        assert pathlib.Path("/var/www/tensekai/htdocs/index.html").is_file()
         assert systemctl("show","-p","ActiveState","--value","tensekai.service")=="inactive"
         app=base/"app";(app/"public").mkdir(parents=True)
         script=app/"public/index.php"
@@ -95,7 +96,8 @@ pids_max=64
         if installed or pathlib.Path("/usr/lib/tensekai").exists():subprocess.run(["dpkg","-r","tensekai"],check=False)
         subprocess.run(["systemctl","stop","tensekai.service"],check=False)
         subprocess.run(["systemctl","disable","tensekai.service"],check=False)
-        for path in ("/etc/tensekai","/var/lib/tensekai","/var/lib/tensekai-runtime"):
+        for path in ("/etc/tensekai","/var/lib/tensekai","/var/lib/tensekai-runtime","/var/www/tensekai"):
             p=pathlib.Path(path)
             if p.is_dir() and not p.is_symlink():shutil.rmtree(p)
+        subprocess.run(["userdel","tensekai-default"],check=False)
         subprocess.run(["systemctl","daemon-reload"],check=False)

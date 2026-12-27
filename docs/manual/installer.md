@@ -2,7 +2,7 @@
 
 [Manual index](README.md)
 
-Verified on Ubuntu 24.04 amd64, with the distro libpq 16 ABI: [candidate b4d34cd](https://github.com/Tensekai/Tensekai/commit/b4d34cddb8a8fd8cc39f554b72fba7d0ee245295), [full functional regression](https://github.com/Tensekai/Tensekai/actions/runs/48995938368), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48995938432). No public archive, production signing key or stable release exists yet. Debian and other Ubuntu versions require their own compatible builds and acceptance.
+Verified on Ubuntu 24.04 amd64, with the distro libpq 16 ABI: [candidate b4d34cd](https://github.com/Tensekai/Tensekai/commit/b4d34cddb8a8fd8cc39f554b72fba7d0ee245295), [full functional regression](https://github.com/Tensekai/Tensekai/actions/runs/48995938368), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48995938432). This is historical installer evidence. The updated signed APT engineering candidate on PHP 8.5.14 passed the [real default-site and coexistence gate](https://github.com/Tensekai/Tensekai/actions/runs/52141536312); distribution is not published yet. Debian and other Ubuntu versions require their own compatible builds and acceptance.
 
 ## Build and install
 
@@ -13,9 +13,11 @@ bash scripts/package-deb.sh 0.0.1 TRUSTED_MANIFEST_SHA256
 sudo apt install ./dist/tensekai_0.0.1_amd64.deb
 ```
 
-The package includes the embedded PHP 8.5.13 runtime, PHP CLI, PHP-free master, launcher, default INI and systemd unit. ELF dependencies are derived from the actual binaries using dpkg-shlibdeps. No external PHP-FPM. Development maintainer metadata must be replaced before publication. Do not mix standalone engineering helpers with an APT installation.
+The package includes the embedded qualified default PHP runtime, PHP CLI, PHP-free master, launcher, default INI and systemd unit. ELF dependencies are derived from the actual binaries using dpkg-shlibdeps. No external PHP-FPM. Development maintainer metadata must be replaced before publication. Do not mix standalone engineering helpers with an APT installation.
 
-The installation does not start a server or generate a public site. Configure a root-owned, mode 0600 /etc/tensekai/master.toml with isolated sites, cgroup_parent="/sys/fs/cgroup/system.slice/tensekai.service/sites" and process_state_dir="/var/lib/tensekai/processes"; see [configuration](configuration.md). Site UIDs, public roots, runtime catalog and permissions must be provisioned by the administrator. Use the concrete protected runtime path printed by postinst, not a mutable path or a tenant-writable binary. Then explicitly activate:
+The candidate installation generates a stopped default HTTP site at /var/www/tensekai/htdocs, with a dedicated non-login site identity and protected master/site configuration, immutable runtime path and live runtime catalog. It does not start, enable or bind the service, obtain a certificate, change a firewall, or change another server. Configuration and site files are preserved across upgrades and removal. See the [default installation candidate](default-installation-candidate.md) and [configuration reference](configuration.md).
+
+The default public profile uses TCP 80 with an exact allowlist of localhost, current machine hostname and IPv4 addresses. Review hosts and PHP/site resource limits before deployment. To run HTTPS, configure a valid certificate and the isolated dual 80/443 profile or explicitly enable ACME; installation does not bind TLS without a certificate. Configure additional sites with distinct UID/GID, protected revisions, document roots and exact hosts. Then explicitly activate:
 
 ```sh
 sudo systemctl enable --now tensekai.service
@@ -32,7 +34,10 @@ Systemd delegates cpu, memory and pids controllers to the dedicated service and 
 | /usr/bin/tensekai | dpkg-owned launcher link |
 | /usr/lib/tensekai | dpkg-owned native payload |
 | /usr/lib/systemd/system/tensekai.service | dpkg-owned unit |
-| /etc/tensekai | retained administrator configuration |
+| /etc/tensekai | generated once and retained administrator configuration |
+| /etc/tensekai/runtimes | protected runtime catalog and active revision marker |
+| /var/www/tensekai/htdocs | initial static site, retained operator content |
+| /var/lib/tensekai/logs | protected log-state path; service output uses systemd journal |
 | /var/lib/tensekai | root-private state and APT ownership ledger |
 | /var/lib/tensekai-runtime/releases/<manifest-sha256> | retained immutable native artifacts |
 
