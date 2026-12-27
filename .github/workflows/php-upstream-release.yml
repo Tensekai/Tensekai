@@ -39,6 +39,9 @@ jobs:
       baseline: ${{ steps.discover.outputs.baseline }}
       marker: ${{ steps.discover.outputs.marker }}
       already_published: ${{ steps.discover.outputs.already_published }}
+      publish_allowed: ${{ steps.discover.outputs.publish_allowed }}
+      review_pending: ${{ steps.discover.outputs.review_pending }}
+      reviews: ${{ steps.discover.outputs.reviews }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +57,32 @@ jobs:
           name: php-upstream-watch-evidence
           path: php-upstream-watch.json
           if-no-files-found: warn
+  upstream-review:
+    needs: discover
+    if: needs.discover.outputs.review_pending == 'true' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.discover.outputs.reviews) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record new PHP release requiring compatibility review
+        env:
+          REVIEW: ${{ toJSON(matrix) }}
+        run: printf '%s\n' "$REVIEW" > php-upstream-review.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.marker }}
+          path: php-upstream-review.json
+          retention-days: 90
+          if-no-files-found: error
+      - name: Notify maintainers through the failed qualification check
+        env:
+          VERSION: ${{ matrix.version }}
+          STATUS: ${{ matrix.status }}
+        run: |
+          printf 'PHP %s requires review: %s\n' "$VERSION" "$STATUS"
+          exit 1
   verify:
     needs: discover
     if: needs.discover.outputs.found == 'true'
@@ -170,7 +199,7 @@ jobs:
   publish:
     # Only default-branch, fully qualified patches publish. The branch canary never publishes.
     needs: [discover, verify, qualify-default, qualify-minor, pure-lifecycle, framework-lifecycle, performance, performance-framework]
-    if: always() && github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.discover.outputs.already_published == 'false' && needs.verify.result == 'success' && (needs.qualify-default.result == 'success' || needs.qualify-minor.result == 'success') && needs.pure-lifecycle.result == 'success' && needs.framework-lifecycle.result == 'success' && needs.performance.result == 'success' && needs.performance-framework.result == 'success'
+    if: always() && github.ref == 'refs/heads/main' && needs.discover.outputs.found == 'true' && needs.discover.outputs.already_published == 'false' && needs.discover.outputs.publish_allowed == 'true' && needs.verify.result == 'success' && (needs.qualify-default.result == 'success' || needs.qualify-minor.result == 'success') && needs.pure-lifecycle.result == 'success' && needs.framework-lifecycle.result == 'success' && needs.performance.result == 'success' && needs.performance-framework.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

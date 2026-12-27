@@ -39,6 +39,11 @@ def decide(version,minor,supported,published,rule):
     if not rule.get('automatic') or not rule.get('keys'):return 'awaiting-qualified-baseline',None
     baseline=baseline_for(version,published,rule)
     return ('eligible-patch',baseline) if baseline and tag_version(baseline)<target else ('awaiting-qualified-baseline',None)
+def requires_review(version,status,rule):
+    if status=='new-minor-review':return True
+    if status!='awaiting-qualified-baseline' or not rule:return False
+    qualified=rule.get('qualified_candidate_version')
+    return not qualified or version_tuple(version)>version_tuple(qualified)
 def get(url,api=False):
     token=os.environ.get('GH_TOKEN','')
     headers={'User-Agent':'Tensekai-runtime-ci'}
@@ -67,7 +72,7 @@ def main():
     if manual:
         if manual not in policy['minors']:raise SystemExit('PHP minor lacks an explicit ABI and signing-key policy; discovery is review-only')
         eligible={manual}
-    records=[];candidates=[]
+    records=[];candidates=[];reviews=[]
     for minor in sorted(eligible,key=minor_tuple):
         rule=policy['minors'].get(minor)
         data=get('https://www.php.net/releases/index.php?json&version='+urllib.parse.quote(minor))
@@ -81,23 +86,31 @@ def main():
         tag='runtime-php-'+version
         marker='php-upstream-blocked-'+core+'-'+version+'-'+sha
         records.append(dict(minor=minor,version=version,sha256=sha,status=status,baseline=baseline,upstream_supported=minor in supported))
+        if requires_review(version,status,rule):
+            review_marker='php-upstream-review-'+version+'-'+sha
+            query=urllib.parse.urlencode({'name':review_marker,'per_page':100})
+            attempts=get(f'https://api.github.com/repos/{repo}/actions/artifacts?{query}',True)
+            if not any(a['name']==review_marker and not a['expired'] for a in attempts['artifacts']):
+                reviews.append(dict(minor=minor,version=version,sha256=sha,status=status,marker=review_marker))
         if manual:
             # Explicit engineering build may be performed without a baseline.
             # Downstream release gate must deny publication without a prior
             # qualified same-minor package and all benchmark/compatibility gates.
-            candidates.append((version,sha,tag,baseline or '',minor,marker,tag in published))
+            candidates.append((version,sha,tag,baseline or '',minor,marker,any(tag_version(t)==version_tuple(version) for t in published),status=='eligible-patch'))
         elif status=='eligible-patch':
             query=urllib.parse.urlencode({'name':marker,'per_page':100})
             attempts=get(f'https://api.github.com/repos/{repo}/actions/artifacts?{query}',True)
             if any(a['name']==marker and not a['expired'] for a in attempts['artifacts']):
                 records[-1]['status']='previous-exact-attempt-failed';continue
-            candidates.append((version,sha,tag,baseline,minor,marker,False))
+            candidates.append((version,sha,tag,baseline,minor,marker,False,True))
     path=pathlib.Path(os.getenv('PHP_UPSTREAM_REPORT','php-upstream-watch.json'))
-    path.write_text(json.dumps(dict(supported=sorted(supported,key=minor_tuple),releases=records),indent=2)+'\n')
+    path.write_text(json.dumps(dict(supported=sorted(supported,key=minor_tuple),releases=records,reviews_pending=reviews),indent=2)+'\n')
     print(path.read_text())
     with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+        out.write('review_pending='+str(bool(reviews)).lower()+'\n')
+        out.write('reviews='+json.dumps(reviews,separators=(',',':'))+'\n')
         if not candidates:out.write('found=false\n')
         else:
-            version,sha,tag,baseline,minor,marker,already=candidates[0]
-            for k,v in {'found':'true','version':version,'sha256':sha,'tag':tag,'baseline':baseline,'minor':minor,'marker':marker,'already_published':str(already).lower()}.items():out.write(f'{k}={v}\n')
+            version,sha,tag,baseline,minor,marker,already,allowed=candidates[0]
+            for k,v in {'found':'true','version':version,'sha256':sha,'tag':tag,'baseline':baseline,'minor':minor,'marker':marker,'already_published':str(already).lower(),'publish_allowed':str(allowed).lower()}.items():out.write(f'{k}={v}\n')
 if __name__=='__main__':main()
