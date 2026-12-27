@@ -61,7 +61,7 @@ if "$cli" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
     (cd "$artifact"; grep -E '^[0-9a-f]{64}  opcache.so$' SHA256SUMS | sha256sum -c -)
   fi
   test -f "$opcache"
-  install -m 0555 "$opcache" dist/tensekai-linux-x86_64/extensions/opcache.so
+  install -m 0555 "$opcache" dist/tensekai-linux-x86_64/opcache.so
   "$cli" -n -d "zend_extension=$opcache" -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'
 fi
 

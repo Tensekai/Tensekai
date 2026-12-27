@@ -108,9 +108,9 @@ jobs:
           fi
           TENSEKAI_CORE_ARTIFACT="$PWD/runtime-artifact" bash scripts/build.sh
           python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-kami dist/tensekai-linux-x86_64/php-cli
-          if test -f dist/tensekai-linux-x86_64/extensions/opcache.so; then
-            python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/extensions/opcache.so
-            test "$(sha256sum dist/tensekai-linux-x86_64/extensions/opcache.so | cut -d' ' -f1)" = "$(jq -r '.files["extensions/opcache.so"].sha256' dist/tensekai-linux-x86_64/release-manifest.json)"
+          if test -f dist/tensekai-linux-x86_64/opcache.so; then
+            python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/opcache.so
+            test "$(sha256sum dist/tensekai-linux-x86_64/opcache.so | cut -d' ' -f1)" = "$(jq -r '.files["opcache.so"].sha256' dist/tensekai-linux-x86_64/release-manifest.json)"
           fi
           test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$TENSEKAI_PHP_VERSION"
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
@@ -133,17 +133,33 @@ jobs:
           set -euo pipefail
           python3 -u tests/production-classic-discovery.py "$PWD/dist/tensekai-linux-x86_64" > results/classic.log 2>&1 || { tail -100 results/classic.log; exit 1; }
           python3 -u tests/php-minor-production-smoke.py "$PWD/dist/tensekai-linux-x86_64" "$TENSEKAI_PHP_VERSION" "$PWD/results/production-smoke" "$PWD/_php_maseki"
-      - name: Real native DB pool reset and cooperative SQL wait
+      - name: Validate optional module manifest gate
+        if: matrix.version == '8.4.29'
+        run: cargo test --release --manifest-path master/Cargo.toml --target-dir target/master installer::tests
+      - name: Real MySQL pool and cooperative SQL wait
         if: always() && steps.package.outcome == 'success'
         run: |
           set -euo pipefail
-          for db in mysql pgsql; do
-            mkdir -p "results/$db"
-            docker rm -f tensekai-plain-db >/dev/null 2>&1 || true
-            python3 engine/isekai-memory/plain-php-db.py "$db" "results/$db"
-            python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime "$db" "results/$db/pool"
-            python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime "results/$db/scheduler" "$db" 1
-          done
+          mkdir -p results/mysql
+          trap 'docker rm -f tensekai-plain-db >/dev/null 2>&1 || true' EXIT
+          python3 engine/isekai-memory/plain-php-db.py mysql results/mysql
+          pool_rc=0
+          python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime mysql results/mysql/pool || pool_rc=$?
+          scheduler_rc=0
+          TENSEI_REGISTERED_ADAPTER=1 TENSEI_REGISTERED_METADATA=1 python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime results/mysql/scheduler mysql 1 || scheduler_rc=$?
+          test "$pool_rc" = 0 && test "$scheduler_rc" = 0
+      - name: Real PostgreSQL pool and cooperative SQL wait
+        if: always() && steps.package.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p results/pgsql
+          trap 'docker rm -f tensekai-plain-db >/dev/null 2>&1 || true' EXIT
+          python3 engine/isekai-memory/plain-php-db.py pgsql results/pgsql
+          pool_rc=0
+          python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime pgsql results/pgsql/pool || pool_rc=$?
+          scheduler_rc=0
+          TENSEI_REGISTERED_ADAPTER=1 TENSEI_REGISTERED_METADATA=1 python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime results/pgsql/scheduler pgsql 1 || scheduler_rc=$?
+          test "$pool_rc" = 0 && test "$scheduler_rc" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -8,7 +8,7 @@ adapter=pathlib.Path(sys.argv[4]).resolve()
 out.mkdir(parents=True,exist_ok=True)
 expected=subprocess.check_output([str(runtime/'php-cli'),'-n','-r','echo PHP_VERSION;'],text=True).strip()
 assert expected==version
-opcache=runtime/'extensions/opcache.so'
+opcache=runtime/'opcache.so'
 assert opcache.is_file()==(int(version.split('.')[1])<5),opcache
 env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_')) and k!='GITHUB_ACTIONS'}
 env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1')

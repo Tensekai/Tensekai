@@ -3,7 +3,7 @@
 import concurrent.futures, http.client, json, os, pathlib, re, signal, socket, subprocess, sys, tempfile, threading, time
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
-opcache=binary.parent/'extensions/opcache.so'
+opcache=binary.parent/'opcache.so'
 out=pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
 driver=sys.argv[3] if len(sys.argv)>3 else 'pgsql'
 assert driver in ('mysql','pgsql')

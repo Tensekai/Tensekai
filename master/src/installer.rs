@@ -8,6 +8,19 @@ const MANIFEST:&str="release-manifest.json";
 const MAX_MANIFEST:u64=65536;
 const MAX_FILE:u64=512*1024*1024;
 const PAYLOAD:[(&str,u32);5]=[("tensekai-runtime",0o555),("tensekai-kami",0o555),("php-cli",0o555),("tensekai",0o555),("php.ini",0o644)];
+// Only the known ABI-matched optional module is allowed; all names remain
+// flat, fixed allowlist entries, never paths supplied by the archive.
+const OPTIONAL_OPCACHE:(&str,u32)=("opcache.so",0o555);
+fn payload(opcache:bool)->impl Iterator<Item=(&'static str,u32)>{
+    PAYLOAD.into_iter().chain(opcache.then_some(OPTIONAL_OPCACHE))
+}
+fn opcache_present(root:&Path)->io::Result<bool>{
+    match fs::symlink_metadata(root.join(OPTIONAL_OPCACHE.0)){
+        Ok(_)=>Ok(true),
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),
+        Err(e)=>Err(e)
+    }
+}
 const DESTINATIONS:[&str;5]=["/opt/tensekai","/etc/tensekai","/var/lib/tensekai","/usr/local/bin/tensekai","/etc/systemd/system/tensekai.service"];
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn digest_valid(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
@@ -42,7 +55,7 @@ fn package_dir(path:&Path)->io::Result<PathBuf>{
 fn make_manifest(root:&Path,id:&str)->io::Result<Manifest>{
     if !safe_id(id){return Err(invalid("invalid release identifier"))}
     let mut files=BTreeMap::new();
-    for (name,mode) in PAYLOAD{files.insert(name.to_owned(),hash_file(&root.join(name),mode)?);}
+    for (name,mode) in payload(opcache_present(root)?){files.insert(name.to_owned(),hash_file(&root.join(name),mode)?);}
     Ok(Manifest{schema:1,product:"tensekai".into(),release:id.into(),os:"linux".into(),architecture:std::env::consts::ARCH.into(),files})
 }
 fn verify(root:&Path,expected:&str)->io::Result<Manifest>{
@@ -50,8 +63,10 @@ fn verify(root:&Path,expected:&str)->io::Result<Manifest>{
     let mut bytes=Vec::new();regular(&root.join(MANIFEST),MAX_MANIFEST)?.take(MAX_MANIFEST+1).read_to_end(&mut bytes)?;
     if bytes.len() as u64>MAX_MANIFEST||format!("{:x}",Sha256::digest(&bytes))!=expected{return Err(invalid("release manifest checksum mismatch"))}
     let m:Manifest=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    if m.schema!=1||m.product!="tensekai"||!safe_id(&m.release)||m.os!="linux"||m.architecture!=std::env::consts::ARCH||m.files.len()!=PAYLOAD.len(){return Err(invalid("unsupported release manifest identity or payload count"))}
-    for (name,mode) in PAYLOAD{
+    let opcache=m.files.contains_key(OPTIONAL_OPCACHE.0);
+    if opcache!=opcache_present(root)?{return Err(invalid("optional module does not match verified manifest"))}
+    if m.schema!=1||m.product!="tensekai"||!safe_id(&m.release)||m.os!="linux"||m.architecture!=std::env::consts::ARCH||m.files.len()!=PAYLOAD.len()+(if opcache {1} else {0}){return Err(invalid("unsupported release manifest identity or payload count"))}
+    for (name,mode) in payload(opcache){
         let entry=m.files.get(name).ok_or_else(||invalid("missing required release payload"))?;
         if entry.mode!=mode||!digest_valid(&entry.sha256)||entry.bytes==0||entry.bytes>MAX_FILE{return Err(invalid("invalid release payload metadata"))}
         let actual=hash_file(&root.join(name),mode)?;
@@ -98,7 +113,7 @@ fn stage(root:&Path,expected:&str,store:&Path)->io::Result<PathBuf>{
         let m=fs::symlink_metadata(p)?;
         if !m.is_dir()||m.uid()!=0||m.mode()&0o022!=0{return Err(invalid("release store and ancestors must be protected root-owned directories"))}
     }
-    verify(root,expected)?;
+    let manifest=verify(root,expected)?;
     let destination=store.join(expected);
     match fs::symlink_metadata(&destination){
         Ok(_)=>return Err(io::Error::new(io::ErrorKind::AlreadyExists,"release destination occupied; no overwrite")),
@@ -109,7 +124,7 @@ fn stage(root:&Path,expected:&str,store:&Path)->io::Result<PathBuf>{
     let tmp=store.join(format!(".stage-{:032x}",u128::from_le_bytes(nonce)));
     fs::DirBuilder::new().mode(0o700).create(&tmp)?;
     let result=(||->io::Result<()>{
-        for (name,mode,max) in PAYLOAD.iter().map(|(n,m)|(*n,*m,MAX_FILE)).chain([(MANIFEST,0o644,MAX_MANIFEST)]){
+        for (name,mode,max) in payload(manifest.files.contains_key(OPTIONAL_OPCACHE.0)).map(|(n,m)|(n,m,MAX_FILE)).chain([(MANIFEST,0o644,MAX_MANIFEST)]){
             let source=regular(&root.join(name),max)?;
             let mut out=OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(tmp.join(name))?;
             let copied=io::copy(&mut source.take(max+1),&mut out)?;
@@ -198,8 +213,8 @@ fn owned(prefix:&Path)->io::Result<()>{
 fn verify_staged(prefix:&Path,sha:&str)->io::Result<PathBuf>{
     if !digest_valid(sha){return Err(invalid("invalid release digest"))}
     let release=prefix.join("releases").join(sha);protected_dir(&release)?;
-    verify(&release,sha)?;
-    for (name,mode) in PAYLOAD.into_iter().chain([(MANIFEST,0o644)]){
+    let manifest=verify(&release,sha)?;
+    for (name,mode) in payload(manifest.files.contains_key(OPTIONAL_OPCACHE.0)).chain([(MANIFEST,0o644)]){
         let m=fs::symlink_metadata(release.join(name))?;
         if m.uid()!=0||!m.is_file()||m.mode()&0o7777!=mode||m.nlink()!=1{return Err(invalid("staged payload ownership or mode mismatch"))}
     }
@@ -579,6 +594,20 @@ mod tests{
         let m=make_manifest(root,"dev-123").unwrap();let sha=publish(root,&m);
         assert!(verify(root,&sha).is_ok());assert!(verify(root,&"0".repeat(64)).is_err());
         fs::write(root.join("php.ini"),"changed").unwrap();assert!(verify(root,&sha).is_err());
+    }
+    #[test]fn optional_module_requires_verified_identity(){
+        let f=fixture();let root=&f.0;
+        let prior=make_manifest(root,"old").unwrap();let prior_sha=publish(root,&prior);
+        let module=root.join(OPTIONAL_OPCACHE.0);
+        fs::write(&module,b"module").unwrap();
+        fs::set_permissions(&module,fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(verify(root,&prior_sha).is_err());
+        let m=make_manifest(root,"new").unwrap();let sha=publish(root,&m);
+        assert_eq!(m.files.len(),PAYLOAD.len()+1);
+        assert!(verify(root,&sha).is_ok());
+        fs::remove_file(&module).unwrap();assert!(verify(root,&sha).is_err());
+        symlink("tensekai-runtime",&module).unwrap();
+        assert!(verify(root,&sha).is_err());assert!(make_manifest(root,"new").is_err());
     }
     #[test]fn refuses_unknown_paths_and_symlinks(){
         let f=fixture();let root=&f.0;

@@ -4,7 +4,7 @@ import concurrent.futures, collections, http.client, json, os, pathlib, re, sign
 
 root=pathlib.Path(__file__).resolve().parents[1]
 binary=pathlib.Path(sys.argv[1]).resolve()
-opcache=binary.parent/'extensions/opcache.so'
+opcache=binary.parent/'opcache.so'
 driver=sys.argv[2]
 out=pathlib.Path(sys.argv[3]).resolve()
 out.mkdir(parents=True,exist_ok=True)
