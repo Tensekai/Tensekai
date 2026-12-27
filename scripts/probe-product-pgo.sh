@@ -5,6 +5,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 workspace="$PWD"
+# Portable native-distro qualification uses the same training suite in a
+# disposable container. Keep the normal Ubuntu profile unchanged.
+native_pic=""
+if [[ "${TENSEKAI_PGO_NATIVE_BUILD:-0}" == 1 ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${TENSEKAI_PGO_EXTERNAL_TRAIN_DB:-0}" == 1 ]]
+  native_pic=" -fPIC"
+  export CXXFLAGS="-O2 -fno-lto -fPIC"
+  export TENSEKAI_NATIVE_GCC_SUPPORT="$(gcc -print-libgcc-file-name)"
+  [[ "$TENSEKAI_NATIVE_GCC_SUPPORT" = /* && -f "$TENSEKAI_NATIVE_GCC_SUPPORT" ]]
+else
+  [[ "${TENSEKAI_PGO_EXTERNAL_TRAIN_DB:-0}" == 0 ]]
+fi
 version="${TENSEKAI_PHP_VERSION:-8.5.13}"
 source_sha="${TENSEKAI_PHP_SHA256:-607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f}"
 [[ "$version" =~ ^8\.[1-6]\.[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]]
@@ -30,7 +42,7 @@ cd "php-$version"
 python3 "$workspace/engine/isekai-tsrm/patch.py" "$PWD"
 python3 "$workspace/engine/isekai-memory/patch.py" "$PWD"
 python3 "$workspace/scripts/patch-mysqlnd-handle.py" "$PWD"
-CFLAGS="-O2 -fprofile-generate=$profile -fprofile-update=atomic" LDFLAGS="-fprofile-generate=$profile" \
+CFLAGS="-O2$native_pic -fprofile-generate=$profile -fprofile-update=atomic" LDFLAGS="-fprofile-generate=$profile" \
   ./configure --prefix="$prefix" --enable-zts --enable-embed=static --disable-cgi --without-pear \
   --with-config-file-path="$prefix/etc" --with-config-file-scan-dir="$prefix/etc/conf.d" \
   --with-openssl --with-curl --with-zlib --enable-mbstring --enable-bcmath --enable-intl \
@@ -42,7 +54,7 @@ cd "$workspace"
 export PHP_CONFIG="$prefix/bin/php-config"
 export CARGO_TARGET_DIR="$root/target"
 export CARGO_PROFILE_RELEASE_LTO=thin
-export CFLAGS="-O2 -fno-lto"
+export CFLAGS="-O2 -fno-lto$native_pic"
 core_feature=probe-owner-integration
 # Legacy Zend OPcache is an ABI-matched shared module. Training must load
 # the module built by this SDK, never the host PHP installation.
@@ -91,20 +103,32 @@ train_owner(){
 }
 # The held-out benchmark also uses PG but the training data is just a
 # distinct bounded synthetic SELECT, not the held-out application dataset.
-docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
-trap 'docker rm -f tensekai-pgo-training >/dev/null 2>&1 || true' EXIT
-for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
-docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
-if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+if [[ "${TENSEKAI_PGO_EXTERNAL_TRAIN_DB:-0}" == 1 ]]; then
+  # The disposable runner owns the loopback training DB. Do not mount its
+  # Docker socket into the native container or accept a mutable external DSN.
+  for i in {1..60}; do pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+  PGPASSWORD=tensekai-runtime-ci-test-only psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+  if PGPASSWORD=deliberately-wrong psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+else
+  docker run -d --name tensekai-pgo-training --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+  trap 'docker rm -f tensekai-pgo-training >/dev/null 2>&1 || true' EXIT
+  for i in {1..60}; do docker exec tensekai-pgo-training pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+  docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+  if docker exec -e PGPASSWORD=deliberately-wrong tensekai-pgo-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+fi
 train_actual_product(){
   local label="$1"
   ln -sfn "$prefix/bin/php" "$CARGO_TARGET_DIR/release/php"
   python3 -u tests/stage13-pgo-actual-product.py "$CARGO_TARGET_DIR/release/tensekai-runtime" "$root/training-app" "$results/$label"
 }
 export TENSEKAI_PROBE_TRAIN=1
-# This repository does not currently track Cargo.lock. Resolve once, then pin
-# the exact same dependency graph for both instrumented and optimized builds.
-if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+# Production candidates have an audited lock. Refuse native distribution
+# qualification without it. Preserve legacy engineering fallback elsewhere.
+if [[ "${TENSEKAI_PGO_NATIVE_BUILD:-0}" == 1 ]]; then
+  test -f Cargo.lock && test -f master/Cargo.lock && test -f engine/isekai-memory/http/Cargo.lock
+else
+  if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+fi
 cp Cargo.lock "$results/Cargo.lock"
 TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/php-training.log"

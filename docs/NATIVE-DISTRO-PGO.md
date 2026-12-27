@@ -1,0 +1,7 @@
+# Native distribution PGO candidate qualification
+
+Fedora and Arch local engineering packages have already passed native installation and signed repository transactions. Their initial O2 artifacts are not the release optimization profile. The reusable native distro PGO workflow compiles each platform's exact PHP and Rust ABI against the final candidate source, audited Cargo locks and the same held-out/training split as the canonical runtime. It requires a specific Rust toolchain and independently authenticated PHP 8.5 source; the compiler's matching profdata is used. Native C/C++ PIC and explicit GCC static support are opt-in build-time choices, not runtime changes.
+
+The build takes place as an unprivileged identity in a disposable distribution container. Its PostgreSQL training fixture is owned by the disposable CI runner; the container has no Docker socket, no elevated capabilities, and uses the already qualified exact-engine Isekai profile only for this training environment. No deployed host configuration or per-request verification policy changes. Evidence includes source identity, native image, compiler, locked graph and exact package hashes. PGO output must pass the native platform lifecycle and final release gates before any signed public package or index is generated.
+
+Do not label the earlier O2 local distribution artifacts as final PGO releases. This workflow is reusable, and does not start a build or publish anything simply because it exists.

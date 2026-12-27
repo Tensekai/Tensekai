@@ -1,0 +1,2 @@
+FROM fedora:44
+RUN dnf -y install clang gcc gcc-c++ make autoconf bison re2c pkgconf-pkg-config openssl-devel libcurl-devel zlib-devel oniguruma-devel libicu-devel libxml2-devel libpq-devel postgresql libzip-devel libjpeg-turbo-devel libpng-devel freetype-devel libsodium-devel sqlite-devel git python3 xz tar cmake rust cargo rpm-build rpm-sign systemd shadow-utils hostname util-linux file findutils diffutils patch && dnf clean all

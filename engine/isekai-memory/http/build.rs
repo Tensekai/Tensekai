@@ -6,6 +6,7 @@ fn config(cfg:&PathBuf,arg:&str)->String {
 }
 fn main() {
     println!("cargo:rerun-if-env-changed=PHP_CONFIG");
+    println!("cargo:rerun-if-env-changed=TENSEKAI_NATIVE_GCC_SUPPORT");
     println!("cargo:rerun-if-changed=../http.c");
     println!("cargo:rerun-if-changed=../probe.c");
     let cfg=PathBuf::from(env::var("PHP_CONFIG").expect("disposable patched PHP SDK"));
@@ -23,5 +24,11 @@ fn main() {
     println!("cargo:rustc-link-arg={}",archive.display());
     println!("cargo:rustc-link-arg={}",lib.display());
     for f in config(&cfg,"--ldflags").split_whitespace().chain(config(&cfg,"--libs").split_whitespace()) {println!("cargo:rustc-link-arg={f}");}
+    if let Some(support)=env::var_os("TENSEKAI_NATIVE_GCC_SUPPORT"){
+        let support=PathBuf::from(support);
+        assert!(support.is_absolute()&&support.is_file(),"invalid GCC support archive");
+        println!("cargo:rustc-link-arg={}",support.display());
+        println!("cargo:rustc-link-arg=-lc");
+    }
     println!("cargo:rustc-link-arg=-Wl,--end-group");
 }
