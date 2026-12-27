@@ -93,7 +93,7 @@ jobs:
           for sha in "$ADAPTER_SHA" "$HARNESS_SHA" "$SOURCE_REFERENCE" "$DIST_REFERENCE"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
           test "$BASELINE" != "$CANDIDATE"
           [[ "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION" || "$RUNTIME_TAG" =~ ^runtime-php-[0-9]+\.[0-9]+\.[0-9]+-core-[0-9][0-9A-Za-z.-]*$ ]]
-          [[ "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION"* ]]
+          [[ "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION" || "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION"-core-* ]]
           test "$(git -C adapter rev-parse HEAD)" = "$ADAPTER_SHA"
           test "$(git -C harness rev-parse HEAD)" = "$HARNESS_SHA"
           mkdir -p package runtime results
@@ -183,6 +183,7 @@ jobs:
           SERIES: ${{ inputs.series }}
           BASELINE: ${{ inputs.baseline }}
           CANDIDATE: ${{ inputs.candidate }}
+          TENSEKAI_FRAMEWORK_MATCHED_REPETITIONS: '5'
         run: |
           set -euo pipefail
           docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432

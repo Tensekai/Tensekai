@@ -6,10 +6,12 @@ report=json.loads((root/'framework-series-matched.json').read_text())
 rows={(r['series'],r['route']):r for r in report['summary']}
 samples=json.loads((root/'samples.json').read_text())
 assert baseline!=candidate and len(rows)==4
-assert len(samples)==24 and all(s['requests']>0 and s['checked']==s['requests'] and s['bad']==0 for s in samples)
+repetitions=report.get('repetitions',3)
+assert repetitions in (3,5)
+assert len(samples)==8*repetitions and all(s['requests']>0 and s['checked']==s['requests'] and s['bad']==0 for s in samples)
 for version in (baseline,candidate):
     assert (root/version/'framework-version.txt').read_text().strip()==version
-    assert len([s for s in samples if s['series']==version])==12
+    assert len([s for s in samples if s['series']==version])==4*repetitions
 out=[]
 for route in ('/probe?bench=1','/db/user'):
     a,b=rows[baseline,route],rows[candidate,route]

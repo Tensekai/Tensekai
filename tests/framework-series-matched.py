@@ -4,6 +4,8 @@ import ast,http.client,json,os,pathlib,re,shutil,socket,statistics,subprocess as
 runtime,adapter,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
 framework=sys.argv[4]
 series_list=sys.argv[5].split()
+repetitions=int(os.environ.get('TENSEKAI_FRAMEWORK_MATCHED_REPETITIONS','3'))
+assert repetitions in (3,5)
 loader=pathlib.Path(sys.argv[6]).resolve()
 assert len(series_list)>=2 and len(set(series_list))==len(series_list) and all(re.fullmatch(r"\d+(?:\.\d+){0,2}",x) for x in series_list)
 assert loader.is_file()
@@ -70,7 +72,7 @@ def run_sample(root,template,series,mode,rep):
         neutral=r"""require 'vendor/autoload.php'; $app=require 'bootstrap/app.php'; $app->instance('request',\Illuminate\Http\Request::create('/')); $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
         sp.run([php,'-c',str(ini),'-r',neutral],cwd=app,env=env,check=True,timeout=90)
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    config=root/'site.toml';config.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+    config=root/'site.toml';config.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
     logfile=out/series/f'{mode}-{rep}.log'
     rows=[]
     with logfile.open('wb') as log:
@@ -117,7 +119,7 @@ samples=[]
 with tempfile.TemporaryDirectory(prefix='framework-series-',dir=os.environ['RUNNER_TEMP']) as td:
     root=pathlib.Path(td)
     templates={series:prepare(root/series,series) for series in series_list}
-    for rep in range(3):
+    for rep in range(repetitions):
         offset=rep%len(series_list);order=series_list[offset:]+series_list[:offset]
         for series in order:
             modes=('classic','isekai') if rep%2==0 else ('isekai','classic')
@@ -131,10 +133,10 @@ for series in series_list:
         row={'series':series,'route':route}
         for mode in ('classic','isekai'):
             selected=[s for s in samples if (s['series'],s['route'],s['mode'])==(series,route,mode)]
-            assert len(selected)==3
+            assert len(selected)==repetitions
             row[mode]={key:statistics.median(x[key] for x in selected) for key in ('rps','p50_us','p95_us','p99_us','pss_kib')}
         row['isekai_vs_classic']=row['isekai']['rps']/row['classic']['rps']
         summary.append(row)
-report=dict(php=version,framework=framework,core=json.loads((runtime/'release-manifest.json').read_text())['release'],service_cpus=service,load_cpus=client,db_cpus=db,concurrency=32,php_threads=1,summary=summary)
+report=dict(php=version,framework=framework,core=json.loads((runtime/'release-manifest.json').read_text())['release'],service_cpus=service,load_cpus=client,db_cpus=db,concurrency=32,max_inflight=128,repetitions=repetitions,php_threads=1,summary=summary)
 (out/'framework-series-matched.json').write_text(json.dumps(report,indent=2))
 print('FRAMEWORK_SERIES_MATCHED',json.dumps(report),flush=True)
