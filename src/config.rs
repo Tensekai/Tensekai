@@ -122,7 +122,32 @@ pub struct Config {
     pub proxy:Option<crate::reverse_proxy::Policy>,
     pub private_delivery:Option<std::sync::Arc<crate::private_delivery::Policy>>,
 }
-fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
+fn verify_inflight(threads:usize,inflight:usize,worlds:Option<usize>,internal_ipc:bool)->Result<()> {
+    if let Some(width)=worlds {
+        let slots=threads.checked_mul(width).ok_or("Isekai world count overflow")?;
+        // Only the private, inherited application IPC child may have
+        // bounded queue headroom beyond the actual world count. Public
+        // standalone and managed configuration keep their exact contract.
+        if inflight!=slots&&(!internal_ipc||inflight<slots){
+            return Err("server.max_inflight must equal php_threads * php.isekai.count".into());
+        }
+    }
+    if inflight<threads||inflight>4096{return Err("in-flight PHP requests must be >= PHP threads and <=4096".into());}
+    Ok(())
+}
+#[cfg(test)]
+mod admission_headroom{
+    use super::verify_inflight;
+    #[test]fn internal_queue_and_public_contract(){
+        assert!(verify_inflight(2,64,Some(32),false).is_ok());
+        assert!(verify_inflight(2,128,Some(32),false).is_err());
+        assert!(verify_inflight(2,128,Some(32),true).is_ok());
+        assert!(verify_inflight(2,63,Some(32),true).is_err());
+        assert!(verify_inflight(2,4097,Some(32),true).is_err());
+    }
+}
+fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_tls:bool,internal_ipc:bool)->Result<Config> {
+    if internal_ipc&&(public_tls||public_http||pending_tls){return Err("internal IPC queue requires private transport".into());}
     let hosts=raw.server.hosts.iter().map(|name|name.to_ascii_lowercase()).collect::<Vec<_>>();
     if hosts.len()>128 || hosts.iter().any(|name|name.is_empty() || name.len()>253 || !name.split('.').all(|part|!part.is_empty() && part.len()<=63 && !part.starts_with('-') && !part.ends_with('-') && part.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-'))){return Err("server.hosts must contain valid DNS names or IPv4 literals".into())}
     let http2_max_streams=raw.server.http2_max_streams;
@@ -157,10 +182,7 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
         &&!public_tls&&!public_http&&!pending_tls&&http3.is_none();
     let inflight=raw.server.max_inflight.unwrap_or_else(||raw.php.isekai.map_or_else(
         ||if native_default {threads*32}else{128.max(threads*4)},|v|threads*v.count));
-    if raw.php.isekai.is_some_and(|v|inflight!=threads*v.count){
-        return Err("server.max_inflight must equal php_threads * php.isekai.count".into());
-    }
-    if inflight<threads || inflight>4096 {return Err("in-flight PHP requests must be >= PHP threads and <=4096".into());}
+    verify_inflight(threads,inflight,raw.php.isekai.map(|v|v.count),internal_ipc)?;
     let root=std::fs::canonicalize(base.join(raw.application.root))?;
     if !root.is_dir() {return Err("application root must be a directory".into());}
     let observer_root=match raw.application.observer_root {
@@ -263,13 +285,14 @@ fn finish(base:&Path, raw:FileConfig, public_tls:bool,public_http:bool,pending_t
     Ok(Config{listen,threads,inflight,root,observer_root,public,entrypoints:scripts,application_roots,ini,locked_ini:raw.php.locked_ini,required_extensions:raw.php.required_extensions,extensions:raw.php.extensions,forward_authorization:raw.php.forward_authorization,persistent_bootstrap:raw.php.persistent_bootstrap,persistent:raw.php.persistent,persistent_auto:raw.php.persistent_auto,isekai:raw.php.isekai,restore_verify_interval:raw.php.restore_verify_interval,restore_verify_step:raw.php.restore_verify_step,persistent_watch_exclude:raw.php.persistent_watch_exclude,tls,reject_expired,static_policy:raw.static_policy,hosts,access,connections,requests,basic_auth,response,hotlink,bandwidth,http2_max_streams,http3,logging,proxy,private_delivery})
 }
 pub fn load(args:&[String])->Result<Config> {load_mode(args,false,false,false)}
-pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {
+pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool)->Result<Config> {load_mode_internal(args,public_tls,public_http,pending_tls,false)}
+pub(crate) fn load_mode_internal(args:&[String],public_tls:bool,public_http:bool,pending_tls:bool,internal_ipc:bool)->Result<Config> {
     if args.first().map(String::as_str)==Some("--config") {
         if args.len()!=2 {return Err("usage: tensekai-runtime --config PATH".into());}
         let path=std::fs::canonicalize(&args[1])?;
         let raw:FileConfig=toml::from_str(&std::fs::read_to_string(&path)?)
             .map_err(|_| "invalid Tensekai TOML (unknown/missing fields or invalid values)")?;
-        return finish(path.parent().ok_or("configuration directory missing")?,raw,public_tls,public_http,pending_tls);
+        return finish(path.parent().ok_or("configuration directory missing")?,raw,public_tls,public_http,pending_tls,internal_ipc);
     }
     if public_tls||public_http{return Err("public handoff requires explicit worker configuration".into())}
     if args.len()>4 || args.iter().any(|x|x.starts_with("--")) {return Err("invalid arguments; use --help".into());}
@@ -293,5 +316,5 @@ pub fn load_mode(args:&[String],public_tls:bool,public_http:bool,pending_tls:boo
         logging:None,
         proxy:None,
         private_delivery:None,
-    },false,false,false)
+    },false,false,false,false)
 }

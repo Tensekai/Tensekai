@@ -62,6 +62,12 @@ with tempfile.TemporaryDirectory(prefix='stage12-mixed-',dir=os.environ['RUNNER_
     ini=work/'php.ini';ini.write_text(INI)
     p=port();cfg=work/'site.toml';logpath=out/'mixed.log'
     cfg.write_text(f'[server]\nlisten="127.0.0.1:{p}"\nphp_threads=1\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\n')
+    # Standalone explicit configurations retain their original equality
+    # contract. Only the inherited app IPC child may use queue headroom.
+    invalid=work/'standalone-invalid.toml'
+    invalid.write_text(cfg.read_text()+'persistent=true\n[php.isekai]\ncount=32\nprewarm=32\nadaptive=false\n')
+    reject=sp.run([str(runtime/'tensekai-runtime'),'--check-config',str(invalid)],env=env,capture_output=True,text=True,timeout=10)
+    assert reject.returncode!=0 and 'max_inflight must equal' in reject.stderr,(reject.returncode,reject.stderr)
     with logpath.open('wb') as log:
         proc=sp.Popen([str(runtime/'tensekai-runtime'),'--config',str(cfg)],env=env,stdout=log,stderr=sp.STDOUT,cwd=app)
         try:
@@ -75,6 +81,16 @@ with tempfile.TemporaryDirectory(prefix='stage12-mixed-',dir=os.environ['RUNNER_
                 for path,initial in [('/index.php',first),('/secondary.php',second),('/admin/index.php',classic)]:
                     status,value,headers=row(p,path+'?n='+str(i),str(i))
                     assert status==200 and value==dict(initial,uri=path+'?n='+str(i),trace=str(i)),(path,status,value)
+            # One owner has 32 live worlds. The outer bound is 128 requests;
+            # a bounded 64-client burst must queue and complete, not reject
+            # solely because the child's world count is smaller.
+            def burst(i):
+                status,value,headers=row(p,'/index.php?burst='+str(i),str(i))
+                assert status==200 and value==dict(first,uri='/index.php?burst='+str(i),trace=str(i)),(status,value)
+                assert 'x-tensei-owner' in headers
+            with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
+                list(pool.map(burst,range(128)))
+            print('TENSEKAI_MIXED_BOUNDED_ADMISSION_HEADROOM_OK',flush=True)
             assert get(p,'/public-asset.txt')==(200,b'direct-static')
             assert get(p,'/admin/Madosho')[0] in (403,404)
             # A crash in one app does not stop the satellite or another app.
