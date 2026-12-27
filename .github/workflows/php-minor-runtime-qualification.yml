@@ -38,6 +38,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
+          path: _php_maseki
+          persist-credentials: false
       - name: Verify official signed PHP source and prepare complete SDK
         run: |
           set -euo pipefail
@@ -115,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u tests/production-classic-discovery.py "$PWD/dist/tensekai-linux-x86_64" > results/classic.log 2>&1 || { tail -100 results/classic.log; exit 1; }
-          python3 -u tests/php-minor-production-smoke.py "$PWD/dist/tensekai-linux-x86_64" "$TENSEKAI_PHP_VERSION" "$PWD/results/production-smoke"
+          python3 -u tests/php-minor-production-smoke.py "$PWD/dist/tensekai-linux-x86_64" "$TENSEKAI_PHP_VERSION" "$PWD/results/production-smoke" "$PWD/_php_maseki"
       - name: Real native DB pool reset and cooperative SQL wait
         run: |
           set -euo pipefail
