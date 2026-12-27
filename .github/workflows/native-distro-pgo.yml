@@ -59,13 +59,18 @@ jobs:
           test -x "$sysroot/bin/rustc"
           test -x "$sysroot/lib/rustlib/$(rustc +"$TOOLCHAIN" -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
           printf '%s\n' "$sysroot" > "$RUNNER_TEMP/native-rust-sysroot"
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y wrk
           mkdir -p .ci-tools results
           cp -L "$(command -v composer)" .ci-tools/composer
-          chmod 0555 .ci-tools/composer
+          cp -L "$(command -v wrk)" .ci-tools/wrk
+          chmod 0555 .ci-tools/composer .ci-tools/wrk
+          sha256sum .ci-tools/wrk > results/wrk-binary.txt
           rustc +"$TOOLCHAIN" -Vv > results/rust-toolchain.txt
           sha256sum Cargo.lock master/Cargo.lock engine/isekai-memory/http/Cargo.lock > results/lock-digests.txt
           docker build --pull -f "$DOCKERFILE" -t "tensekai-native-pgo:$DISTRO" packaging/native-distro
           docker image inspect "tensekai-native-pgo:$DISTRO" > results/builder-image.json
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD/.ci-tools:/opt/bench-tools:ro" --volume "$PWD/scripts/native-pgo-load-smoke.sh:/opt/native-pgo-load-smoke.sh:ro" --volume "$PWD/benchmarks/wrk.lua:/opt/bench-wrk.lua:ro" "tensekai-native-pgo:$DISTRO" bash /opt/native-pgo-load-smoke.sh /opt/bench-tools/wrk /opt/bench-wrk.lua | tee results/wrk-native-preflight.txt
       - name: Use the previously qualified exact-engine local Isekai profile
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +106,7 @@ jobs:
           sysroot=$(cat "$RUNNER_TEMP/native-rust-sysroot")
           docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --security-opt "seccomp=$PWD/results/isekai-seccomp.json" \
             --user "$(id -u):$(id -g)" --volume "$PWD:/work" --volume "$sysroot:/opt/tensekai-rust:ro" --workdir /work \
-            -e HOME=/tmp -e CARGO_HOME=/tmp/native-cargo -e GITHUB_ACTIONS=true -e TENSEKAI_PGO_NATIVE_BUILD=1 -e TENSEKAI_PGO_EXTERNAL_TRAIN_DB=1 \
+            -e HOME=/tmp -e RUNNER_TEMP=/tmp -e CARGO_HOME=/tmp/native-cargo -e GITHUB_ACTIONS=true -e TENSEKAI_PGO_NATIVE_BUILD=1 -e TENSEKAI_PGO_EXTERNAL_TRAIN_DB=1 \
             -e TENSEKAI_PHP_VERSION="$PHP_VERSION" -e TENSEKAI_PHP_SHA256="$PHP_SHA" -e TENSEKAI_PHP_SOURCE_ARCHIVE=/work/verified/php.tar.xz \
             "tensekai-native-pgo:$DISTRO" bash -c 'set -euo pipefail; export PATH=/opt/tensekai-rust/bin:/work/.ci-tools:$PATH; rustc -Vv; cargo -V; bash scripts/probe-product-pgo.sh; TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/probe-product-pgo/runtime" bash scripts/build.sh; cmp dist/tensekai-linux-x86_64/tensekai-runtime benchmark-results/probe-product-pgo/runtime/tensekai-runtime; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$TENSEKAI_PHP_VERSION"; (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)'
           sha256sum -c results/lock-digests.txt

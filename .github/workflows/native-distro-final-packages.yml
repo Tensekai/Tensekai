@@ -105,11 +105,11 @@ jobs:
           mapfile -t files < <(find frozen -name "$pattern" -type f | sort)
           test "${#files[@]}" = 2
           sha256sum "${files[@]}"
-          common=(docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION="$PHP_VERSION")
+          common=(docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1)
           if [[ "$TEST" == direct ]]; then
-            "${common[@]}" "tensekai-test:$DISTRO" python3 -u tests/native-distro-package.py "$backend" "/work/${files[0]}" "/work/${files[1]}"
+            "${common[@]}" -e TENSEKAI_TEST_EXPECTED_PHP_VERSION="$PHP_VERSION" "tensekai-test:$DISTRO" python3 -u tests/native-distro-package.py "$backend" "/work/${files[0]}" "/work/${files[1]}"
           elif [[ "$DISTRO" == arch ]]; then
-            "${common[@]}" tensekai-test:arch bash tests/native-distro-signed-arch.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
+            "${common[@]}" -e TENSEKAI_EXPECTED_PHP_VERSION="$PHP_VERSION" tensekai-test:arch bash tests/native-distro-signed-arch.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
           else
-            "${common[@]}" tensekai-signed:fedora44 bash tests/native-distro-signed-rpm.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
+            "${common[@]}" -e TENSEKAI_EXPECTED_PHP_VERSION="$PHP_VERSION" tensekai-signed:fedora44 bash tests/native-distro-signed-rpm.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
           fi

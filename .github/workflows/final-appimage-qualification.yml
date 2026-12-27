@@ -48,11 +48,11 @@ jobs:
           python3 -m py_compile tests/appimage-candidate.py
       - name: Build portable application and run exact smoke
         env:
-          TENSEKAI_CORE_RELEASE_TAG: ${{ inputs.core_tag }}
+          RELEASE_TAG: ${{ inputs.core_tag }}
         run: |
           set -euo pipefail
-          bash scripts/package-appimage.sh "$PWD/_appimage-native" "$(cut -d' ' -f1 _appimage-native/release-manifest.sha256)" "$PWD/_appimage-tools/appimagetool" "$PWD/_appimage-tools/runtime"
-          filename=$(python3 scripts/core-release-version.py "$TENSEKAI_CORE_RELEASE_TAG" | jq -r '.appimage_filename')
+          TENSEKAI_CORE_RELEASE_TAG="$RELEASE_TAG" bash scripts/package-appimage.sh "$PWD/_appimage-native" "$(cut -d' ' -f1 _appimage-native/release-manifest.sha256)" "$PWD/_appimage-tools/appimagetool" "$PWD/_appimage-tools/runtime"
+          filename=$(python3 scripts/core-release-version.py "$RELEASE_TAG" | jq -r '.appimage_filename')
           (cd dist; sha256sum -c "$filename.sha256")
           # GitHub runners may not expose FUSE. Use the supported
           # extraction mode; no privileged FUSE or security changes.

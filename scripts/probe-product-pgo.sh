@@ -12,11 +12,20 @@ if [[ "${TENSEKAI_PGO_NATIVE_BUILD:-0}" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && "${TENSEKAI_PGO_EXTERNAL_TRAIN_DB:-0}" == 1 ]]
   native_pic=" -fPIC"
   export CXXFLAGS="-O2 -fno-lto -fPIC"
-  export TENSEKAI_NATIVE_GCC_SUPPORT="$(gcc -print-libgcc-file-name)"
-  [[ "$TENSEKAI_NATIVE_GCC_SUPPORT" = /* && -f "$TENSEKAI_NATIVE_GCC_SUPPORT" ]]
+  native_gcc="$(gcc -print-libgcc-file-name)"
+  [[ "$native_gcc" = /* && -f "$native_gcc" ]]
+  # A build-only linker option must never leak into runtime training.
+  unset TENSEKAI_NATIVE_GCC_SUPPORT
 else
   [[ "${TENSEKAI_PGO_EXTERNAL_TRAIN_DB:-0}" == 0 ]]
 fi
+cargo_native(){
+  if [[ "${TENSEKAI_PGO_NATIVE_BUILD:-0}" == 1 ]]; then
+    env TENSEKAI_NATIVE_GCC_SUPPORT="$native_gcc" cargo "$@"
+  else
+    cargo "$@"
+  fi
+}
 version="${TENSEKAI_PHP_VERSION:-8.5.13}"
 source_sha="${TENSEKAI_PHP_SHA256:-607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f}"
 [[ "$version" =~ ^8\.[1-6]\.[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]]
@@ -130,7 +139,7 @@ else
   if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
 fi
 cp Cargo.lock "$results/Cargo.lock"
-TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
+TENSEKAI_PGO_GCOV="$(gcc -print-file-name=libgcov.a)" cargo_native build --locked --release --bin tensekai-runtime --features "$core_feature"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/php-training.log"
 train_owner php-ise-runs
 train_actual_product php-actual-product
@@ -189,7 +198,7 @@ cd "$workspace"
 # Keep the PHP archive identical for Rust generate/use. A clean target avoids
 # reusing the earlier binary with GCC instrumentation or its build-script flags.
 export CARGO_TARGET_DIR="$root/rust-target"
-RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
+RUSTFLAGS="-Cprofile-generate=$rust_profile" cargo_native build --locked --release --bin tensekai-runtime --features "$core_feature"
 export LLVM_PROFILE_FILE="$rust_profile/%m-%p.profraw"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" train "$results/rust-training.log"
 train_owner rust-ise-runs
@@ -200,11 +209,11 @@ mapfile -t profiles < <(find "$rust_profile" -name '*.profraw' -type f -size +0c
 test "${#profiles[@]}" -gt 0
 "$profdata" merge -o "$root/merged.profdata" "${profiles[@]}"
 "$profdata" show "$root/merged.profdata" > "$results/rust-profile.txt"
-RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release --bin tensekai-runtime --features "$core_feature"
+RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo_native build --locked --release --bin tensekai-runtime --features "$core_feature"
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" holdout "$results/holdout.log"
 unset TENSEKAI_PROBE_TRAIN LLVM_PROFILE_FILE
 # Standalone control shares the PHP PGO archive, but Rust PGO is product-only.
-CARGO_TARGET_DIR="$root/control-target" cargo build --locked --release --manifest-path engine/isekai-memory/http/Cargo.toml
+CARGO_TARGET_DIR="$root/control-target" cargo_native build --locked --release --manifest-path engine/isekai-memory/http/Cargo.toml
 mkdir -p "$results/runtime"
 cp "$CARGO_TARGET_DIR/release/tensekai-runtime" "$results/runtime/tensekai-runtime"
 cp "$prefix/bin/php" "$results/runtime/php"

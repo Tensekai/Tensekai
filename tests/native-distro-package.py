@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-distro-test-',dir='/var/lib') 
                 try:
                     c.request('GET','/hello.php');r=c.getresponse();body=r.read()
                     assert r.status==200,(r.status,body)
-                    data=json.loads(body);assert data['version']==os.environ.get('TENSEKAI_EXPECTED_PHP_VERSION','8.5.14')
+                    data=json.loads(body);assert data['version']==os.environ.get('TENSEKAI_TEST_EXPECTED_PHP_VERSION','8.5.14')
                     uid=next(l for l in pathlib.Path(f"/proc/{data['pid']}/status").read_text().splitlines() if l.startswith('Uid:')).split()[1]
                     assert uid==str(account.pw_uid)
                     break

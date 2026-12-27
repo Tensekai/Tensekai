@@ -1,0 +1,292 @@
+name: Exact final public benchmark (matched and drained)
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: true
+      qualification_run:
+        type: string
+        required: true
+      native_qualification_run:
+        type: string
+        default: ''
+      native_source_sha:
+        type: string
+        default: ''
+      native_direct_qualification_run:
+        type: string
+        default: ''
+      native_direct_source_sha:
+        type: string
+        default: ''
+      appimage_qualification_run:
+        type: string
+        default: ''
+      appimage_source_sha:
+        type: string
+        default: ''
+      kage_qualification_run:
+        type: string
+        default: ''
+      kage_source_sha:
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  comparators:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require completed exact release qualification before timing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE: ${{ inputs.candidate_sha }}
+          RUN_ID: ${{ inputs.qualification_run }}
+          NATIVE_RUN: ${{ inputs.native_qualification_run }}
+          NATIVE_SHA: ${{ inputs.native_source_sha }}
+          NATIVE_DIRECT_RUN: ${{ inputs.native_direct_qualification_run }}
+          NATIVE_DIRECT_SHA: ${{ inputs.native_direct_source_sha }}
+          APPIMAGE_RUN: ${{ inputs.appimage_qualification_run }}
+          APPIMAGE_SHA: ${{ inputs.appimage_source_sha }}
+          KAGE_RUN: ${{ inputs.kage_qualification_run }}
+          KAGE_SHA: ${{ inputs.kage_source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CORE" =~ ^[0-9a-f]{40}$ && "$RUN_ID" =~ ^[0-9]+$ ]]
+          git diff --exit-code "$CORE" HEAD -- src native engine master Cargo.toml Cargo.lock build.rs php.ini scripts/build.sh
+          mkdir -p images
+          args=(--core-run "$RUN_ID" --core-sha "$CORE" --output images/qualification-proof.json)
+          if [[ -n "$NATIVE_RUN" || -n "$NATIVE_SHA" ]]; then
+            [[ "$NATIVE_RUN" =~ ^[0-9]+$ && "$NATIVE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$NATIVE_SHA^{commit}"
+            args+=(--native-run "$NATIVE_RUN" --native-sha "$NATIVE_SHA")
+          fi
+          if [[ -n "$APPIMAGE_RUN" || -n "$APPIMAGE_SHA" ]]; then
+            [[ "$APPIMAGE_RUN" =~ ^[0-9]+$ && "$APPIMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$APPIMAGE_SHA^{commit}"
+            args+=(--appimage-run "$APPIMAGE_RUN" --appimage-sha "$APPIMAGE_SHA")
+          fi
+          if [[ -n "$KAGE_RUN" || -n "$KAGE_SHA" ]]; then
+            [[ "$KAGE_RUN" =~ ^[0-9]+$ && "$KAGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$KAGE_SHA^{commit}"
+            args+=(--kage-run "$KAGE_RUN" --kage-sha "$KAGE_SHA")
+          fi
+          if [[ -n "$NATIVE_DIRECT_RUN" || -n "$NATIVE_DIRECT_SHA" ]]; then
+            [[ "$NATIVE_DIRECT_RUN" =~ ^[0-9]+$ && "$NATIVE_DIRECT_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$NATIVE_DIRECT_SHA^{commit}"
+            args+=(--native-direct-run "$NATIVE_DIRECT_RUN" --native-direct-sha "$NATIVE_DIRECT_SHA")
+          fi
+          python3 scripts/verify-release-qualification.py "${args[@]}"
+      - name: Build exact shared comparator images and record complete versions
+        run: |
+          set -euo pipefail
+          bash scripts/build-final-comparator-images.sh 8.5.14 1.14.3 images
+          docker save tensekai-compare:fpm tensekai-compare:franken | gzip -1 > images/comparators.tar.gz
+          (cd images; sha256sum comparators.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-shared-comparator-images
+          path: images
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  matched:
+    needs: comparators
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            mode: classic
+            driver: none
+            delay: 0
+          - framework: laravel
+            mode: classic
+            driver: postgres
+            delay: 5000
+          - framework: laravel
+            mode: classic
+            driver: mysql
+            delay: 5000
+          - framework: laravel
+            mode: isekai
+            driver: none
+            delay: 0
+          - framework: laravel
+            mode: isekai
+            driver: postgres
+            delay: 500
+          - framework: laravel
+            mode: isekai
+            driver: postgres
+            delay: 1000
+          - framework: laravel
+            mode: isekai
+            driver: postgres
+            delay: 2000
+          - framework: laravel
+            mode: isekai
+            driver: postgres
+            delay: 5000
+          - framework: laravel
+            mode: isekai
+            driver: mysql
+            delay: 500
+          - framework: laravel
+            mode: isekai
+            driver: mysql
+            delay: 1000
+          - framework: laravel
+            mode: isekai
+            driver: mysql
+            delay: 2000
+          - framework: laravel
+            mode: isekai
+            driver: mysql
+            delay: 5000
+          - framework: symfony
+            mode: classic
+            driver: none
+            delay: 0
+          - framework: symfony
+            mode: classic
+            driver: postgres
+            delay: 5000
+          - framework: symfony
+            mode: classic
+            driver: mysql
+            delay: 5000
+          - framework: symfony
+            mode: isekai
+            driver: none
+            delay: 0
+          - framework: symfony
+            mode: isekai
+            driver: postgres
+            delay: 500
+          - framework: symfony
+            mode: isekai
+            driver: postgres
+            delay: 1000
+          - framework: symfony
+            mode: isekai
+            driver: postgres
+            delay: 2000
+          - framework: symfony
+            mode: isekai
+            driver: postgres
+            delay: 5000
+          - framework: symfony
+            mode: isekai
+            driver: mysql
+            delay: 500
+          - framework: symfony
+            mode: isekai
+            driver: mysql
+            delay: 1000
+          - framework: symfony
+            mode: isekai
+            driver: mysql
+            delay: 2000
+          - framework: symfony
+            mode: isekai
+            driver: mysql
+            delay: 5000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && '81b70ebcfbaf1384ad6fc2be3f71a53091a64d59' || 'd5afea309e3e4d7c264597b12f523e22c8e990bc' }}
+          path: _adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: ${{ inputs.qualification_run }}
+          github-token: ${{ github.token }}
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-shared-comparator-images
+          path: images
+      - name: Verify exact runtime and shared comparator images
+        env:
+          CORE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$CORE" '.release==$sha' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
+          test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
+          (cd images; sha256sum -c SHA256SUMS)
+          gzip -dc images/comparators.tar.gz | docker load
+          for arm in fpm franken; do
+            test "$(docker image inspect --format '{{.Id}}' "tensekai-compare:$arm")" = "$(jq -r '.[0].Id' "images/$arm-image.json")"
+          done
+          cp images/*-version.txt images/*-php.txt images/*-image.json images/base-digests.txt images/qualification-proof.json results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+      - name: Same framework dependencies and real database fixture
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          DRIVER: ${{ matrix.driver }}
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_adapter
+          SQL_PG_MAX_CONNECTIONS: '200'
+        run: bash scripts/final-benchmark-fixture.sh "$FRAMEWORK" "$DRIVER" "$PWD/runtime" "$PWD/results"
+      - name: Four counterbalanced response-validated measurement repetitions
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          DRIVER: ${{ matrix.driver }}
+          MODE: ${{ matrix.mode }}
+          DELAY: ${{ matrix.delay }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRIVER" != none ]]; then
+            trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+            bash scripts/probe-db-delay.sh apply "$DRIVER" "$DELAY"
+          fi
+          python3 -u benchmarks/final-matched.py "$FRAMEWORK" "$DRIVER" "$MODE" "$DELAY" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-matched-${{ matrix.framework }}-${{ matrix.mode }}-${{ matrix.driver }}-${{ matrix.delay }}
+          path: results
+          if-no-files-found: warn
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true
+  report:
+    needs: matched
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: final-matched-*
+          path: measurements
+      - run: python3 benchmarks/final-report.py measurements report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-benchmark-report
+          path: report
+          if-no-files-found: error
