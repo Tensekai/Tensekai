@@ -1,0 +1,52 @@
+#!/bin/sh
+# Portable local development entrypoint. Production uses native supervisor packages.
+set -eu
+umask 077
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+payload="$here/usr/lib/tensekai"
+export LD_LIBRARY_PATH="$here/usr/lib/tensekai-libs"
+export PHP_INI_SCAN_DIR=
+usage() {
+    printf '%s\n' 'Tensekai portable local development image' '  --version  (bundled PHP version)' '  init DIRECTORY  (create stopped local project)' '  run CONFIG_TOML' '  php [CLI arguments]  (bundled PHP without host INI)' 'For system services use the qualified native package.'
+}
+case "${1:---help}" in
+    --help|-h) usage ;;
+    --version) test "$#" = 1; exec "$payload/tensekai-runtime" --php-version ;;
+    init)
+        test "$(id -u)" != 0 || { echo 'AppImage development mode must not run as root' >&2; exit 2; }
+        test "$#" = 2
+        [ ! -e "$2" ] && [ ! -L "$2" ] || { echo 'Project already exists; no changes made' >&2; exit 2; }
+        mkdir -- "$2"
+        cd -- "$2"
+        mkdir -m 0755 app app/htdocs
+        cp -- "$payload/php.ini" php.ini
+        chmod 0600 php.ini
+        cat > server.toml <<'TOML'
+[server]
+listen = "127.0.0.1:6100"
+php_threads = 2
+max_inflight = 128
+[application]
+root = "app"
+public = "htdocs"
+[php]
+ini = "php.ini"
+TOML
+        printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Tensekai</title><h1>Tensekai is ready</h1>' > app/htdocs/index.html
+        chmod 0644 app/htdocs/index.html
+        printf '%s\n' 'Project created. No service started. Run with: Tensekai.AppImage run server.toml'
+        ;;
+    run)
+        test "$(id -u)" != 0 || { echo 'AppImage development mode must not run as root' >&2; exit 2; }
+        test "$#" = 2
+        config="$(realpath -- "$2")"
+        test -f "$config"
+        cd -- "$(dirname -- "$config")"
+        exec "$payload/tensekai-runtime" --config "$config"
+        ;;
+    php)
+        shift
+        exec "$payload/php-cli" -n "$@"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac
