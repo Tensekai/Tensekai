@@ -253,11 +253,16 @@ int tensei_scheduler_resume(unsigned id,int readable){
          * with false. Its existing unwind taints and discards the lease.
          * Do not enable a subsequent wait during the cancellation unwind. */
         if(readable==1)sched_wait_scope(fiber);
+#if PHP_VERSION_ID >= 80400
         if(sched_reuse_stacks){
             /* Stock Zend API, same transfer/exception propagation as
              * Fiber::resume after checks above; no userland method frame. */
             zend_fiber_resume(fiber,&arg,&result);
-        }else{
+        }else
+#endif
+        {
+            /* PHP 8.1–8.3 expose only Fiber::resume, not the public C ABI.
+             * Keep the stock transfer/exception semantics on these minors. */
             zend_call_method_with_1_params(Z_OBJ(s->fiber),zend_ce_fiber,NULL,"resume",&result,&arg);
         }
         sched_wait_scope(NULL);

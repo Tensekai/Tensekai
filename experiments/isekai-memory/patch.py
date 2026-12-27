@@ -359,6 +359,9 @@ assert s.count(old)==5,'mixed resize sites changed'
 s=s.replace(old,old+'\n\ttensei_hash_guard(old_data);')
 import re
 s,n=re.subn(r'(?m)^([ \t]*)(void \*new(?:Data|_data) = fperealloc2\(HT_GET_DATA_ADDR\(ht\),)',r'\1tensei_hash_guard(HT_GET_DATA_ADDR(ht));\n\1\2',s)
+if minor == 801:
+    assert n==0
+    s,n=re.subn(r'(?m)^([ \t]*)(HT_SET_DATA_ADDR\(ht, perealloc2\(HT_GET_DATA_ADDR\(ht\),)',r'\1tensei_hash_guard(HT_GET_DATA_ADDR(ht));\n\1\2',s)
 assert n==2,'packed grow sites changed'
 s,n=re.subn(r'(?m)^([ \t]*)((?:pefree|efree)\(HT_GET_DATA_ADDR\(ht\)[^;\n]*;)',r'\1tensei_hash_guard(HT_GET_DATA_ADDR(ht));\n\1\2',s)
 assert n==4,'hash destroy sites changed'
@@ -405,7 +408,7 @@ old='\t/* return first element */\n\treturn bin;'
 assert s.count(old)==1
 s=s.replace(old,'\t/* return first element */\n\ttensei_mm_note(heap,2,bin,bin_data_size[bin_num],bin_num);\n\treturn bin;')
 old='\t\theap->free_slot[bin_num] = zend_mm_get_next_free_slot(heap, bin_num, p);\n\t\treturn p;'
-if minor in (801,802):
+if minor <= 803:
     old=old.replace('zend_mm_get_next_free_slot(heap, bin_num, p)','p->next_free_slot')
 assert s.count(old)==1
 s=s.replace(old,old.replace('\t\treturn p;','\t\ttensei_mm_note(heap,0,p,bin_data_size[bin_num],bin_num);\n\t\treturn p;'))
@@ -421,7 +424,7 @@ if minor == 806:
     part=part.replace(old,'\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n'+old)
     s=s[:a]+part+s[b:]
 else:
-    if minor in (801,802):
+    if minor <= 803:
         old=old.replace('zend_mm_set_next_free_slot','p->next_free_slot = heap->free_slot[bin_num];')
     assert s.count(old)==1
     s=s.replace(old,'\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n'+old)
@@ -541,7 +544,11 @@ p.write_text(s)
 # Retain PROT_NONE guards and no live Zend pointers across requests.
 p=root/'Zend/zend_fibers.c';s=p.read_text()
 # Guard the stock public C resume ABI used by the preborn candidate.
-assert s.count('ZEND_API void zend_fiber_resume(zend_fiber *fiber, zval *value, zval *return_value)')==1
+if minor <= 803:
+    assert s.count('static zend_always_inline zend_fiber_transfer zend_fiber_resume(zend_fiber *fiber, zval *value, bool exception)')==1
+    assert s.count('ZEND_METHOD(Fiber, resume)')==1
+else:
+    assert s.count('ZEND_API void zend_fiber_resume(zend_fiber *fiber, zval *value, zval *return_value)')==1
 marker='struct _zend_fiber_stack {'
 assert s.count(marker)==1
 s=s.replace(marker,r'''
@@ -651,7 +658,8 @@ part=part.replace(old,r'''
 '''+old+r'''
 #endif''')
 s=s[:a]+part+s[b:]
-a=s.index('static void zend_fiber_stack_free');b=s.index('#ifdef ZEND_CHECK_STACK_LIMIT',a)
+stack_free_end=('#ifdef ZEND_FIBER_UCONTEXT\nstatic ZEND_NORETURN void zend_fiber_trampoline' if minor <= 802 else '#ifdef ZEND_CHECK_STACK_LIMIT')
+a=s.index('static void zend_fiber_stack_free');b=s.index(stack_free_end,a)
 part=s[a:b]
 old='\n#ifdef ZEND_WIN32\n\tVirtualFree(pointer, 0, MEM_RELEASE);'
 assert part.count(old)==1
@@ -681,7 +689,7 @@ s=s[:a]+part+s[b:]
 # Reserve an actual stock-protected stack at startup. The descriptor is
 # returned to the clean owner cache, not the detached Zend heap.
 a=s.index('static void zend_fiber_stack_free')
-b=s.index('#ifdef ZEND_CHECK_STACK_LIMIT',a)
+b=s.index(stack_free_end,a)
 s=s[:b]+r'''
 ZEND_API int isekai_fiber_stack_prewarm(unsigned slot)
 {
