@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Experimental PHP 8.5.13 SDK only; no changes to production allocator."""
-import pathlib,sys
+import pathlib,re,sys
 root=pathlib.Path(sys.argv[1])
+version_id=int(re.search(r"(?m)^#define PHP_VERSION_ID (\d+)$",(root/"main/php_version.h").read_text()).group(1))
+assert 80100 <= version_id < 80700, "unqualified PHP minor"
+minor=version_id//100
 p=root/'Zend/zend_alloc.c'
 s=p.read_text()
 marker='static void alloc_globals_ctor(zend_alloc_globals *alloc_globals)'
@@ -40,13 +43,22 @@ assert s.count(marker)==1
 prefix,tail=s.split(marker,1)
 old='\theap->limit = ZEND_MM_LIMIT_MAX;\n\theap->overflow = 0;'
 new='\theap->limit = ZEND_MM_LIMIT_MAX;\n\theap->hard_limit = ZEND_MM_LIMIT_MAX;\n\theap->hard_limit_percent = -1;\n\theap->overflow = 0;'
-assert tail.count(old)==1,'custom heap memory limit initialization changed'
-s=prefix+marker+tail.replace(old,new,1)
+if minor == 801:
+    # PHP 8.1 uses the original limit field and has no hard-limit members.
+    legacy='\theap->limit = (size_t)Z_L(-1) >> 1;\n\theap->overflow = 0;'
+    assert prefix.count(legacy)==1 and tail.count(legacy)==1
+    assert 'hard_limit_percent' not in prefix
+else:
+    assert tail.count(old)==1,'custom heap memory limit initialization changed'
+    tail=tail.replace(old,new,1)
+s=prefix+marker+tail
 # Upstream's custom-storage alignment assertion masks off every high
 # address bit before comparing with the entire pointer. Check the actual
 # alignment invariant instead, and allow NULL for failed allocations.
 old='ZEND_ASSERT(((uintptr_t)((char*)ptr + (alignment-1)) & (alignment-1)) == (uintptr_t)ptr);'
 new='ZEND_ASSERT(ptr == NULL || ZEND_MM_ALIGNED_OFFSET(ptr, alignment) == 0);'
+if minor in (801,802):
+    old=old.replace('uintptr_t','zend_uintptr_t')
 assert s.count(old)==1,'custom chunk alignment assertion changed'
 s=s.replace(old,new)
 p.write_text(s)
@@ -167,6 +179,11 @@ ZEND_API int isekai_gc_verify(void *image)
         !memcmp(im->address,im->entries,(size_t)im->count*sizeof(gc_root_buffer));
 }
 '''+marker)
+if minor <= 803:
+    original=p.read_text()
+    assert 'dtor_fiber' not in original and 'zend_fiber_switch_block();' in original and 'zend_fiber_switch_unblock();' in original
+    assert s.count('GC_G(dtor_fiber)')==3
+    s=s.replace(' || GC_G(dtor_fiber)','').replace('||GC_G(dtor_fiber)','').replace('&&!GC_G(dtor_fiber)','')
 p.write_text(s)
 print('TENSEI_EXTERNAL_GC_IMAGE_PATCH_OK')
 
@@ -174,10 +191,42 @@ print('TENSEI_EXTERNAL_GC_IMAGE_PATCH_OK')
 # point into request ZendMM. Standard PCRE RSHUTDOWN clears those pointers.
 # Preserve the live persistent cache header across TSRM rollback; clear
 # request-local subpattern tables while their arena is still mapped.
-p=root/'ext/pcre/php_pcre.c';s=p.read_text()
-marker='static PHP_RSHUTDOWN_FUNCTION(pcre)\n{'
-assert s.count(marker)==1
-s=s.replace(marker,r'''
+if minor <= 803:
+    p=root/'ext/pcre/php_pcre.h';s=p.read_text()
+    old='\tHashTable pcre_cache;'
+    assert s.count(old)==1 and 'per_request_cache' in s
+    p.write_text(s.replace(old,old+'\n\tuint32_t tensei_refs;'))
+    p=root/'ext/pcre/php_pcre.c';s=p.read_text()
+    # These versions build and free named capture tables locally per call.
+    # Preserve their persistent compiled cache only for persistent SAPIs.
+    assert 'subpats_table;' not in s and 'subpat_names = make_subpats_table(' in s
+    marker='static PHP_RSHUTDOWN_FUNCTION(pcre)\n{'
+    assert s.count(marker)==1
+    s=s.replace(marker,r'''
+PHPAPI int tensei_pcre_quiesce(HashTable *image)
+{
+    if(!image||PCRE_G(per_request_cache)||mdata_used||PCRE_G(tensei_refs))return 0;
+    *image=PCRE_G(pcre_cache);
+    return 1;
+}
+PHPAPI void tensei_pcre_restore_cache(const HashTable *image)
+{
+    PCRE_G(pcre_cache)=*image;
+}
+'''+marker)
+    init='pcre_globals->per_request_cache = strcmp(sapi_module.name, "cli") == 0;'
+    assert s.count(init)==1
+    s=s.replace(init,init+'\n\tpcre_globals->tensei_refs=0;')
+    assert s.count('pce->refcount++;')==6 and s.count('pce->refcount--;')==6
+    s=s.replace('pce->refcount++;','pce->refcount++; PCRE_G(tensei_refs)++;')
+    s=s.replace('pce->refcount--;','pce->refcount--; ZEND_ASSERT(PCRE_G(tensei_refs)>0); PCRE_G(tensei_refs)--;')
+    p.write_text(s)
+    print('TENSEI_PCRE_LEGACY_PERSISTENT_CACHE_PATCH_OK')
+else:
+    p=root/'ext/pcre/php_pcre.c';s=p.read_text()
+    marker='static PHP_RSHUTDOWN_FUNCTION(pcre)\n{'
+    assert s.count(marker)==1
+    s=s.replace(marker,r'''
 PHPAPI int tensei_pcre_quiesce(HashTable *image)
 {
     pcre_cache_entry *pce;
@@ -196,24 +245,24 @@ PHPAPI void tensei_pcre_restore_cache(const HashTable *image)
     PCRE_G(pcre_cache)=*image;
 }
 '''+marker)
-p.write_text(s)
-print('TENSEI_PCRE_CACHE_BOUNDARY_PATCH_OK')
+    p.write_text(s)
+    print('TENSEI_PCRE_CACHE_BOUNDARY_PATCH_OK')
 
-# PCRE compiled patterns remain native/persistent; only the intrusive list
-# of touched named-capture records needs cleanup. Track every refcount
-# increment/decrement (including public APIs) to retain the idle guard.
-p=root/'ext/pcre/php_pcre.h';s=p.read_text()
-old='\tHashTable pcre_cache;'
-assert s.count(old)==1
-s=s.replace(old,old+'\n\tpcre_cache_entry *tensei_named_head;\n\tuint32_t tensei_refs;')
-p.write_text(s)
-p=root/'ext/pcre/php_pcre.c';s=p.read_text()
-def once(a,b):
-    global s
-    assert s.count(a)==1,a
-    s=s.replace(a,b)
-once('\tuint32_t refcount;','\tuint32_t refcount;\n\tpcre_cache_entry *tensei_next;\n\tpcre_cache_entry **tensei_prev;')
-once('static void php_free_pcre_cache(zval *data)',r'''
+    # PCRE compiled patterns remain native/persistent; only the intrusive list
+    # of touched named-capture records needs cleanup. Track every refcount
+    # increment/decrement (including public APIs) to retain the idle guard.
+    p=root/'ext/pcre/php_pcre.h';s=p.read_text()
+    old='\tHashTable pcre_cache;'
+    assert s.count(old)==1
+    s=s.replace(old,old+'\n\tpcre_cache_entry *tensei_named_head;\n\tuint32_t tensei_refs;')
+    p.write_text(s)
+    p=root/'ext/pcre/php_pcre.c';s=p.read_text()
+    def once(a,b):
+        global s
+        assert s.count(a)==1,a
+        s=s.replace(a,b)
+    once('\tuint32_t refcount;','\tuint32_t refcount;\n\tpcre_cache_entry *tensei_next;\n\tpcre_cache_entry **tensei_prev;')
+    once('static void php_free_pcre_cache(zval *data)',r'''
 static void tensei_named_unlink(pcre_cache_entry *pce)
 {
     if(!pce->tensei_prev)return;
@@ -230,18 +279,18 @@ static void tensei_named_link(pcre_cache_entry *pce)
     PCRE_G(tensei_named_head)=pce;
 }
 static void php_free_pcre_cache(zval *data)''')
-once('\tif (!pce) return;','\tif (!pce) return;\n\ttensei_named_unlink(pce);')
-once('\tzend_hash_init(&pcre_globals->pcre_cache, 0, NULL, php_free_pcre_cache, 1);',
-'\tzend_hash_init(&pcre_globals->pcre_cache, 0, NULL, php_free_pcre_cache, 1);\n\tpcre_globals->tensei_named_head=NULL;\n\tpcre_globals->tensei_refs=0;')
-once('\tnew_entry.refcount = 0;','\tnew_entry.refcount = 0;\n\tnew_entry.tensei_next=NULL;\n\tnew_entry.tensei_prev=NULL;')
-once('\t\tpce->subpats_table = make_subpats_table(name_cnt, pce);','\t\tpce->subpats_table = make_subpats_table(name_cnt, pce);\n\t\tif(pce->subpats_table)tensei_named_link(pce);')
-once('\t\t\tfree_subpats_table(pce->subpats_table, pce->capture_count + 1);\n\t\t\tpce->subpats_table = NULL;',
-'\t\t\ttensei_named_unlink(pce);\n\t\t\tfree_subpats_table(pce->subpats_table, pce->capture_count + 1);\n\t\t\tpce->subpats_table = NULL;')
-assert s.count('pce->refcount++;')==7 and s.count('pce->refcount--;')==7
-s=s.replace('pce->refcount++;','pce->refcount++; PCRE_G(tensei_refs)++;')
-s=s.replace('pce->refcount--;','pce->refcount--; ZEND_ASSERT(PCRE_G(tensei_refs)>0); PCRE_G(tensei_refs)--;')
-p.write_text(s)
-print('TENSEI_PCRE_TOUCHED_CACHE_PATCH_OK')
+    once('\tif (!pce) return;','\tif (!pce) return;\n\ttensei_named_unlink(pce);')
+    once('\tzend_hash_init(&pcre_globals->pcre_cache, 0, NULL, php_free_pcre_cache, 1);',
+    '\tzend_hash_init(&pcre_globals->pcre_cache, 0, NULL, php_free_pcre_cache, 1);\n\tpcre_globals->tensei_named_head=NULL;\n\tpcre_globals->tensei_refs=0;')
+    once('\tnew_entry.refcount = 0;','\tnew_entry.refcount = 0;\n\tnew_entry.tensei_next=NULL;\n\tnew_entry.tensei_prev=NULL;')
+    once('\t\tpce->subpats_table = make_subpats_table(name_cnt, pce);','\t\tpce->subpats_table = make_subpats_table(name_cnt, pce);\n\t\tif(pce->subpats_table)tensei_named_link(pce);')
+    once('\t\t\tfree_subpats_table(pce->subpats_table, pce->capture_count + 1);\n\t\t\tpce->subpats_table = NULL;',
+    '\t\t\ttensei_named_unlink(pce);\n\t\t\tfree_subpats_table(pce->subpats_table, pce->capture_count + 1);\n\t\t\tpce->subpats_table = NULL;')
+    assert s.count('pce->refcount++;')==7 and s.count('pce->refcount--;')==7
+    s=s.replace('pce->refcount++;','pce->refcount++; PCRE_G(tensei_refs)++;')
+    s=s.replace('pce->refcount--;','pce->refcount--; ZEND_ASSERT(PCRE_G(tensei_refs)>0); PCRE_G(tensei_refs)--;')
+    p.write_text(s)
+    print('TENSEI_PCRE_TOUCHED_CACHE_PATCH_OK')
 
 # N1 experimental symbol table backing; pinned PHP 8.5.13 only.
 p=root/'Zend/zend_hash.c';s=p.read_text()
@@ -356,11 +405,26 @@ old='\t/* return first element */\n\treturn bin;'
 assert s.count(old)==1
 s=s.replace(old,'\t/* return first element */\n\ttensei_mm_note(heap,2,bin,bin_data_size[bin_num],bin_num);\n\treturn bin;')
 old='\t\theap->free_slot[bin_num] = zend_mm_get_next_free_slot(heap, bin_num, p);\n\t\treturn p;'
+if minor in (801,802):
+    old=old.replace('zend_mm_get_next_free_slot(heap, bin_num, p)','p->next_free_slot')
 assert s.count(old)==1
 s=s.replace(old,old.replace('\t\treturn p;','\t\ttensei_mm_note(heap,0,p,bin_data_size[bin_num],bin_num);\n\t\treturn p;'))
 old='\tp = (zend_mm_free_slot*)ptr;\n\tzend_mm_set_next_free_slot'
-assert s.count(old)==1
-s=s.replace(old,'\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n'+old)
+if minor == 806:
+    # Keep the newer upstream heap protection/double-free check before
+    # recording the free; do not move or remove the check.
+    a=s.index('static zend_always_inline void zend_mm_free_small(')
+    b=s.index('/********/',a)
+    part=s[a:b]
+    old='\tzend_mm_set_next_free_slot(heap, bin_num, p, heap->free_slot[bin_num]);'
+    assert part.count(old)==1 and 'zend_mm_panic("zend_mm_heap corrupted (double free)")' in part
+    part=part.replace(old,'\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n'+old)
+    s=s[:a]+part+s[b:]
+else:
+    if minor in (801,802):
+        old=old.replace('zend_mm_set_next_free_slot','p->next_free_slot = heap->free_slot[bin_num];')
+    assert s.count(old)==1
+    s=s.replace(old,'\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n'+old)
 a=s.index('static zend_always_inline void *zend_mm_realloc_heap(')
 b=s.index('\tpage_offset = ZEND_MM_ALIGNED_OFFSET(ptr, ZEND_MM_CHUNK_SIZE);',a)
 s=s[:b]+'\ttensei_mm_note(heap,3,ptr,0,31);\n'+s[b:]
@@ -434,9 +498,14 @@ static zend_always_inline int tensei_split_quarantine(zend_mm_heap *heap,void *p
 #define tensei_split_quarantine(h,p) 0
 #endif
 '''+marker)
-old='\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n\tp = (zend_mm_free_slot*)ptr;'
-assert s.count(old)==1
-s=s.replace(old,old.replace('\n\tp =','\n\tif (tensei_split_quarantine(heap,ptr)) return;\n\tp ='))
+if minor == 806:
+    old='\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n\tzend_mm_set_next_free_slot'
+    assert s.count(old)==1
+    s=s.replace(old,old.replace('\n\tzend_mm_set_next_free_slot','\n\tif (tensei_split_quarantine(heap,ptr)) return;\n\tzend_mm_set_next_free_slot'))
+else:
+    old='\ttensei_mm_note(heap,1,ptr,bin_data_size[bin_num],bin_num);\n\tp = (zend_mm_free_slot*)ptr;'
+    assert s.count(old)==1
+    s=s.replace(old,old.replace('\n\tp =','\n\tif (tensei_split_quarantine(heap,ptr)) return;\n\tp ='))
 p.write_text(s)
 
 # Z1b.2: quarantine seal-owned large runs, including realloc shrink/grow.
@@ -668,7 +737,7 @@ s=s[:i]+r'''
 anchor='PHP_FUNCTION(session_set_save_handler)\n{'
 assert s.count(anchor)==1
 # Declaration must precede this earlier function, too.
-marker='#include "zend_attributes.h"'
+marker='#include "zend_attributes.h"' if minor >= 805 else '#include "php_session.h"'
 assert s.count(marker)==1
 s=s.replace(marker,marker+r'''
 #if defined(__linux__) && defined(__GNUC__)

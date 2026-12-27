@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Apply only to disposable, pinned PHP 8.5.13 ZTS experiment sources."""
-import pathlib, sys
+import pathlib, re, sys
 root=pathlib.Path(sys.argv[1])
+version_header=(root/"main/php_version.h").read_text()
+version_parts=tuple(int(re.search(r"^#define PHP_"+name+r"_VERSION\s+(\d+)\s*$",version_header,re.M).group(1)) for name in ("MAJOR","MINOR"))
+assert version_parts >= (8,1), "PHP before 8.1 is outside the supported runtime scope"
 p=root/'TSRM/TSRM.c';s=p.read_text()
 marker='/* fetches the requested resource for the current thread */'
 assert s.count(marker)==1
@@ -82,12 +85,17 @@ print('TENSEKAI_TSRM_EXPERIMENT_PATCH_OK')
 # RINIT allocates from the active Zend heap. A detached TSRM request
 # must not overwrite another request's parser/arena/IDNA state.
 # Register all three together during MINIT, before detached slots exist.
-p=root/'ext/uri/uri_parser_whatwg.c'
-s=p.read_text()
-old='''ZEND_TLS lexbor_mraw_t lexbor_mraw = {0};
+if version_parts < (8,5):
+    # No URI extension exists before PHP 8.5; unexpected backports fail closed.
+    assert not (root/'ext/uri/uri_parser_whatwg.c').exists(), 'unexpected URI extension in older PHP'
+    print('TENSEKAI_TSRM_WHATWG_NOT_PRESENT')
+else:
+    p=root/'ext/uri/uri_parser_whatwg.c'
+    s=p.read_text()
+    old='''ZEND_TLS lexbor_mraw_t lexbor_mraw = {0};
 ZEND_TLS lxb_url_parser_t lexbor_parser = {0};
 ZEND_TLS lxb_unicode_idna_t lexbor_idna = {0};'''
-new=r'''#ifdef ZTS
+    new=r'''#ifdef ZTS
 typedef struct {
     lexbor_mraw_t mraw;
     lxb_url_parser_t parser;
@@ -114,19 +122,19 @@ void tensekai_whatwg_register_globals(void)
 #define lexbor_idna   (TENSEKAI_WHATWG_G()->idna)
 #else
 ''' + old + '\n#endif'
-assert s.count(old)==1, 'pinned WHATWG TLS declaration changed'
-p.write_text(s.replace(old,new))
-p=root/'ext/uri/uri_parser_whatwg.h'
-s=p.read_text()
-marker='PHP_RINIT_FUNCTION(uri_parser_whatwg);'
-assert s.count(marker)==1
-p.write_text(s.replace(marker,'#ifdef ZTS\nvoid tensekai_whatwg_register_globals(void);\n#endif\n\n'+marker))
-p=root/'ext/uri/php_uri.c'
-s=p.read_text()
-marker='static PHP_MINIT_FUNCTION(uri)\n{'
-assert s.count(marker)==1
-p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\ttensekai_whatwg_register_globals();\n#endif'))
-print('TENSEKAI_TSRM_WHATWG_GLOBALS_PATCH_OK')
+    assert s.count(old)==1, 'pinned WHATWG TLS declaration changed'
+    p.write_text(s.replace(old,new))
+    p=root/'ext/uri/uri_parser_whatwg.h'
+    s=p.read_text()
+    marker='PHP_RINIT_FUNCTION(uri_parser_whatwg);'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,'#ifdef ZTS\nvoid tensekai_whatwg_register_globals(void);\n#endif\n\n'+marker))
+    p=root/'ext/uri/php_uri.c'
+    s=p.read_text()
+    marker='static PHP_MINIT_FUNCTION(uri)\n{'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\ttensekai_whatwg_register_globals();\n#endif'))
+    print('TENSEKAI_TSRM_WHATWG_GLOBALS_PATCH_OK')
 
 
 # A completed request calls zend_fiber_shutdown(), which blocks Fiber switching.
@@ -162,17 +170,27 @@ print('ISEKAI_TSRM_FIBER_GUARD_PATCH_OK')
 # is the recovery boundary. Leave stock behavior intact for all other runs.
 p=root/'ext/opcache/ZendAccelerator.c'
 s=p.read_text()
-old='static inline bool accel_is_inactive(void)\n{'
-new=old+'''
+old='static inline bool accel_is_inactive(void)\n{' if version_parts >= (8,3) else 'static inline int accel_is_inactive(void)\n{'
+guard=r'''
 #ifdef ZTS
 	const char *fixed32 = getenv("TENSEKAI_EXPERIMENTAL_FIXED32_ACCELERATOR");
-	if (fixed32 && fixed32[0] == '1' && fixed32[1] == '\\0') {
+	if (fixed32 && fixed32[0] == '1' && fixed32[1] == '\0') {
 		return false;
 	}
 #endif
 '''
 assert s.count(old)==1, 'pinned OPcache restart boundary changed'
-p.write_text(s.replace(old,new))
+# PHP 8.1/8.2 return zend SUCCESS/FAILURE, not bool. false is SUCCESS!
+s=s.replace(old,old+(guard if version_parts >= (8,3) else guard.replace('return false;', 'return FAILURE;')))
+# New security-patched upstream Linux restart path must be guarded directly,
+# before locking; accel_is_inactive() is no longer the sole restart boundary.
+restart='static bool accel_restart_begin(void)\n{'
+if 'accel_restart_begin()' in s:
+    assert s.count(restart)==1, 'upstream restart entry point changed'
+    s=s.replace(restart,restart+guard)
+else:
+    assert restart not in s
+p.write_text(s)
 print('ISEKAI_TSRM_IMMUTABLE_OPCACHE_PATCH_OK')
 
 
@@ -224,6 +242,11 @@ p=root/'ext/spl/php_spl.c'
 s=p.read_text()
 old='''ZEND_TLS zend_string *spl_autoload_extensions;
 ZEND_TLS HashTable *spl_autoload_functions;'''
+new_registry=(root/'Zend/zend_autoload.c').is_file()
+if new_registry:
+    assert version_parts >= (8,6), 'unexpected registry implementation'
+    old='ZEND_TLS zend_string *spl_autoload_extensions;'
+    assert 'ZEND_TLS HashTable *spl_autoload_functions;' not in s
 new=r'''#ifdef ZTS
 typedef struct {
     zend_string *extensions;
@@ -239,6 +262,8 @@ static void tensekai_spl_globals_ctor(void *storage)
 #define spl_autoload_functions (TENSEKAI_SPL_G()->functions)
 #else
 ''' + old + '\n#endif'
+if new_registry:
+    new=new.replace('    HashTable *functions;\n','').replace('#define spl_autoload_functions (TENSEKAI_SPL_G()->functions)\n','')
 assert s.count(old)==1, 'pinned SPL TLS declarations changed'
 s=s.replace(old,new)
 marker='PHP_MINIT_FUNCTION(spl)\n{'
@@ -250,3 +275,20 @@ p.write_text(s.replace(marker,marker+'''
 #endif
 '''))
 print('ISEKAI_TSRM_SPL_AUTOLOAD_GLOBALS_PATCH_OK')
+
+# PHP 8.6 moved the raw callback table from SPL to Zend. Restore ownership by
+# the already isolated executor globals (ordinary non-ZTS remains unchanged).
+if new_registry:
+    p=root/'Zend/zend_globals.h';s=p.read_text()
+    marker='\tzend_fiber *active_fiber;'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\tHashTable *tensekai_class_autoload_functions;\n#endif'))
+    p=root/'Zend/zend.c';s=p.read_text()
+    marker='\texecutor_globals->active_fiber = NULL;'
+    assert s.count(marker)==1
+    p.write_text(s.replace(marker,marker+'\n#ifdef ZTS\n\texecutor_globals->tensekai_class_autoload_functions = NULL;\n#endif'))
+    p=root/'Zend/zend_autoload.c';s=p.read_text()
+    marker='ZEND_TLS HashTable *zend_class_autoload_functions;'
+    assert s.count(marker)==1, 'new registry storage changed'
+    p.write_text(s.replace(marker,'#ifdef ZTS\n#include "zend_globals.h"\n#define zend_class_autoload_functions EG(tensekai_class_autoload_functions)\n#else\n'+marker+'\n#endif'))
+    print('ISEKAI_ZEND_AUTOLOAD_GLOBALS_PATCH_OK')
