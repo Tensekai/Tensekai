@@ -1,0 +1,195 @@
+name: Exact upstream framework release reusable qualification
+on:
+  workflow_call:
+    inputs:
+      framework:
+        type: string
+        required: true
+      series:
+        type: string
+        required: true
+      baseline:
+        type: string
+        required: true
+      candidate:
+        type: string
+        required: true
+      php_version:
+        type: string
+        required: true
+      runtime_tag:
+        type: string
+        required: true
+      adapter_sha:
+        type: string
+        required: true
+      harness_sha:
+        type: string
+        required: true
+      source_reference:
+        type: string
+        required: true
+      dist_reference:
+        type: string
+        required: true
+      new_series:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/Tensekai
+          ref: ${{ inputs.harness_sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ inputs.framework }}
+          ref: ${{ inputs.adapter_sha }}
+          path: adapter
+          persist-credentials: false
+      - name: Validate immutable inputs and published runtime
+        env:
+          FRAMEWORK: ${{ inputs.framework }}
+          SERIES: ${{ inputs.series }}
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+          PHP_VERSION: ${{ inputs.php_version }}
+          RUNTIME_TAG: ${{ inputs.runtime_tag }}
+          ADAPTER_SHA: ${{ inputs.adapter_sha }}
+          HARNESS_SHA: ${{ inputs.harness_sha }}
+          SOURCE_REFERENCE: ${{ inputs.source_reference }}
+          DIST_REFERENCE: ${{ inputs.dist_reference }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$FRAMEWORK" == laravel || "$FRAMEWORK" == symfony ]]
+          for version in "$BASELINE" "$CANDIDATE" "$PHP_VERSION"; do [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; done
+          [[ "$SERIES" =~ ^[0-9]+(\.[0-9]+)?$ && "$CANDIDATE" == "$SERIES".* ]]
+          for sha in "$ADAPTER_SHA" "$HARNESS_SHA" "$SOURCE_REFERENCE" "$DIST_REFERENCE"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
+          test "$BASELINE" != "$CANDIDATE"
+          test "$RUNTIME_TAG" = "runtime-php-$PHP_VERSION"
+          test "$(git -C adapter rev-parse HEAD)" = "$ADAPTER_SHA"
+          test "$(git -C harness rev-parse HEAD)" = "$HARNESS_SHA"
+          mkdir -p package runtime results
+          ref=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.sha')
+          type=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.type')
+          if [[ "$type" == tag ]]; then ref=$(gh api "repos/Tensekai/Tensekai/git/tags/$ref" --jq 'select(.object.type=="commit")|.object.sha'); else test "$type" = commit; fi
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          gh release download "$RUNTIME_TAG" --repo Tensekai/Tensekai --dir package --pattern 'tensekai-linux-x86_64.tar.gz' --pattern 'tensekai-linux-x86_64.tar.gz.sha256'
+          (cd package; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          gh attestation verify package/tensekai-linux-x86_64.tar.gz --repo Tensekai/Tensekai
+          tar -xzf package/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e --arg ref "$ref" '.release==$ref' runtime/release-manifest.json
+          test "$(sha256sum runtime/tensekai-runtime|cut -d' ' -f1)" = "$(jq -r '.files["tensekai-runtime"].sha256' runtime/release-manifest.json)"
+          test "$(sha256sum runtime/php-cli|cut -d' ' -f1)" = "$(jq -r '.files["php-cli"].sha256' runtime/release-manifest.json)"
+          sudo apt-get -o Acquire::Retries=3 update
+          bash harness/scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
+          test "$(runtime/tensekai-runtime --php-version)" = "$PHP_VERSION"
+          jq -n --arg framework "$FRAMEWORK" --arg series "$SERIES" --arg baseline "$BASELINE" --arg candidate "$CANDIDATE" --arg php "$PHP_VERSION" --arg tag "$RUNTIME_TAG" --arg core "$ref" --arg adapter "$ADAPTER_SHA" --arg harness "$HARNESS_SHA" --arg source "$SOURCE_REFERENCE" --arg dist "$DIST_REFERENCE" '{framework:$framework,series:$series,baseline:$baseline,candidate:$candidate,php:$php,runtime_tag:$tag,core:$core,adapter:$adapter,harness:$harness,source_reference:$source,dist_reference:$dist}' > results/provenance.json
+      - name: Prepare proposed manifest in an isolated copy, never modify repository source
+        env:
+          FRAMEWORK: ${{ inputs.framework }}
+          SERIES: ${{ inputs.series }}
+          CANDIDATE: ${{ inputs.candidate }}
+          NEW_SERIES: ${{ inputs.new_series }}
+        run: |
+          set -euo pipefail
+          mkdir proposed stock
+          git -C adapter archive HEAD | tar -x -C proposed
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path('proposed/composer.json')
+          d=json.loads(p.read_text()); f=os.environ['FRAMEWORK']; candidate=os.environ['CANDIDATE']; series=os.environ['SERIES']
+          if os.environ['NEW_SERIES']=='true':
+              if f=='laravel':d['require']['laravel/framework']+=' || '+candidate
+              else:
+                  d['require']['symfony/framework-bundle']+=' || '+candidate
+                  d['require']['symfony/http-foundation']+=' || ~'+series+'.0'
+                  d['require-dev']['symfony/console']+=' || ~'+series+'.0'
+              p.write_text(json.dumps(d,indent=2)+'\n')
+          PY
+          cp proposed/composer.json results/proposed-composer.json
+          cp -a proposed/. stock/
+          diff -r adapter/src proposed/src
+          runtime/php-cli -n "$(command -v composer)" --working-dir=proposed validate --strict
+      - name: Stock exact dependency lifecycle and route-cache qualification
+        env:
+          FRAMEWORK: ${{ inputs.framework }}
+          SERIES: ${{ inputs.series }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          php="$PWD/runtime/php-cli"; composer=$(command -v composer)
+          if [[ "$FRAMEWORK" == laravel ]]; then
+            "$php" -n "$composer" --working-dir=stock require --no-update --no-interaction "laravel/framework:$CANDIDATE"
+          else
+            "$php" -n "$composer" --working-dir=stock require --no-update --no-interaction "symfony/framework-bundle:$CANDIDATE"
+            for component in http-foundation http-kernel routing dependency-injection; do
+              "$php" -n "$composer" --working-dir=stock require --no-update --no-interaction "symfony/$component:$SERIES.*"
+            done
+            "$php" -n "$composer" --working-dir=stock require --dev --no-update --no-interaction "symfony/console:$SERIES.*"
+          fi
+          "$php" -n "$composer" --working-dir=stock update --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
+          "$php" -n "$composer" --working-dir=stock check-platform-reqs
+          "$php" -n "$composer" --working-dir=stock test --no-interaction
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          "$php" -n stock/tests/route-cache.php compile "$fixture"
+          "$php" -n stock/tests/route-cache.php verify "$fixture"
+          cp stock/composer.lock results/stock-composer.lock
+      - name: Real database fixture, exact native lifecycle and matched performance
+        working-directory: harness
+        env:
+          FRAMEWORK: ${{ inputs.framework }}
+          SERIES: ${{ inputs.series }}
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          export TENSEKAI_BENCH_DSN='pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable' TENSEKAI_BENCH_USER=tensekai_ci TENSEKAI_BENCH_PASSWORD=tensekai-runtime-ci-test-only TENSEKAI_BENCH_SEED=disposable-only TENSEKAI_BENCH_PERSISTENT=0
+          ../runtime/php-cli -n applications/mysql-benchmark/seed.php
+          python3 -u tests/php-minor-framework-smoke.py "$GITHUB_WORKSPACE/runtime" "$GITHUB_WORKSPACE/proposed" "$GITHUB_WORKSPACE/results/native" "$FRAMEWORK" "$SERIES" "$CANDIDATE"
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+          bash scripts/probe-db-delay.sh apply postgres 1000
+          python3 -u tests/framework-series-matched.py "$GITHUB_WORKSPACE/runtime" "$GITHUB_WORKSPACE/proposed" "$GITHUB_WORKSPACE/results" "$FRAMEWORK" "$BASELINE $CANDIDATE" "$RUNNER_TEMP/drained-http"
+          python3 -u tests/framework-version-gate.py "$GITHUB_WORKSPACE/results" "$BASELINE" "$CANDIDATE"
+      - name: Proof of package source identity and all gates
+        run: |
+          python3 - <<'PY'
+          import pathlib,json
+          root=pathlib.Path('results')
+          p=json.loads((root/'provenance.json').read_text())
+          name='laravel/framework' if p['framework']=='laravel' else 'symfony/framework-bundle'
+          for lock in (root/'stock-composer.lock',root/'native/composer.lock',root/p['candidate']/'composer.lock'):
+              data=json.loads(lock.read_text())
+              row=next(x for x in data['packages'] if x['name']==name)
+              assert row['version'].lstrip('v')==p['candidate']
+              assert row['source']['reference']==p['source_reference'] and row['dist']['reference']==p['dist_reference']
+          gate=json.loads((root/'framework-version-gate.json').read_text());native=json.loads((root/'native/summary.json').read_text())
+          assert gate['passed'] and gate['core']==p['core'] and gate['php']==p['php'] and gate['candidate']==p['candidate']
+          assert native['framework_version']==p['candidate'] and native['php']==p['php'] and native['errors']==0
+          (root/'qualified.json').write_text(json.dumps({**p,'passed':True},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: framework-upstream-${{ inputs.framework }}-${{ inputs.php_version }}-${{ inputs.candidate }}
+          path: results
+          if-no-files-found: warn
+      - name: Stop disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true
