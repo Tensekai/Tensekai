@@ -185,7 +185,7 @@ Historical configurations are evidence, not instructions for a current installat
    patch; satellite installation, activation and rollback remain explicit.
 5. Qualify Ariel's actual application in Isekai, including per-request identity
    and data isolation, SQL and NoSQL, before its final performance comparison.
-6. **Kage Fine-Tuning (mandatory pre-release memory milestone).** Complete this
+6. **Kage+ (experimental fine-tuning; mandatory pre-release memory milestone).** Complete this
    before security qualification and final release benchmarks.
 
    - Measure the actual memory breakdown of the qualified 128-world topology
@@ -195,7 +195,7 @@ Historical configurations are evidence, not instructions for a current installat
      private/ shared bytes, and transient peak memory during hot deploy. Use
      Laravel, Symfony, framework-free PHP and private Ariel fixtures with
      matched hardware and workloads; do not expose private code or data.
-   - Improve Kage toward a single sealed, canonical neutral baseline for each
+   - Develop Kage+ toward a single sealed, canonical neutral baseline for each
      admitted application generation: one dedicated reference image that never
      handles live requests, accessed read-only by its worlds rather than
      duplicated per world. Deduplicate
@@ -204,7 +204,7 @@ Historical configurations are evidence, not instructions for a current installat
      Writable request state, globals, Fiber stacks and native resources remain
      world-private. Never share mutable live Zend objects or user data. Where
      sharing cannot be proven safe, retain a private copy or fail admission.
-   - Retain the existing qualified Kage default; promote refinements only after
+   - Retain the existing qualified Kage default; promote Kage+ only after
      qualification. Measure the reduction
      against the frozen checkpoint using the same 128 worlds and CPU budget;
      a reduction obtained merely by fewer worlds or lower throughput does not
