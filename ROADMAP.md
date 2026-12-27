@@ -89,6 +89,18 @@ Historical configurations are evidence, not instructions for a current installat
      on GitHub runners before final benchmarks; publish official repositories,
      registries and package-manager listings only after security qualification
      and the final benchmark/release gates pass.
+   - Use a versioned Tensekai core release as the single distribution event:
+     after the exact source tag passes qualification, produce signed and
+     reproducible archives, package-manager indexes and OCI images from the
+     same release manifest. A subscribed installation must discover the new
+     version with its normal package manager (`apt update` and
+     `apt install --only-upgrade tensekai`, equivalent commands for RPM/Arch).
+     Keep package channels explicit, stable and prerelease separate. Verify
+     version pinning, administrator-controlled upgrade/restart, configuration
+     and certificate preservation, and rollback to a previous qualified
+     release. Do not automatically enable unattended upgrades or start a
+     service that was stopped. PHP satellite and Composer adapter updates
+     retain independent versioning and qualified compatibility requirements.
    - A fresh system installation must create a complete standard, valid server
      configuration automatically, with the qualified PHP 8.5 runtime, a dedicated
      non-root service account and a dedicated document root such as

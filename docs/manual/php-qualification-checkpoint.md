@@ -15,7 +15,7 @@ The legacy PGO packages are from core `9f8f0d01f364b331cdb41e4504c412b40f5c648a`
 
 ## Adapter coverage
 
-The same Laravel candidate (`0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1`) and Symfony candidate (`848a8b0cb2ef27fcd39c4d67469482360a38351f`) passed native Classic/Isekai lifecycle, alternating request-state canaries, database and JIT checks on compatible PHP minors. PHP 8.1–8.4 [engineering matrix](https://github.com/Tensekai/Tensekai/actions/runs/52117155861), default [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52120289997), and 8.6 [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52124446507). Exact legacy **PGO** adapter matrix [in progress](https://github.com/Tensekai/Tensekai/actions/runs/52128117502); framework-free Maseki [legacy PGO](https://github.com/Tensekai/Tensekai/actions/runs/52128117412), [8.5](https://github.com/Tensekai/Tensekai/actions/runs/52120290036), [8.6](https://github.com/Tensekai/Tensekai/actions/runs/52124446543).
+The same Laravel candidate (`0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1`) and Symfony candidate (`848a8b0cb2ef27fcd39c4d67469482360a38351f`) passed native Classic/Isekai lifecycle, alternating request-state canaries, database and JIT checks on compatible PHP minors. PHP 8.1–8.4 [engineering matrix](https://github.com/Tensekai/Tensekai/actions/runs/52117155861), default [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52120289997), and 8.6 [PGO matrix](https://github.com/Tensekai/Tensekai/actions/runs/52124446507). Exact legacy **PGO** adapter matrix [passed, 18/18](https://github.com/Tensekai/Tensekai/actions/runs/52128117502); framework-free Maseki [legacy PGO passed, 4/4](https://github.com/Tensekai/Tensekai/actions/runs/52128117412), [8.5](https://github.com/Tensekai/Tensekai/actions/runs/52120290036), [8.6](https://github.com/Tensekai/Tensekai/actions/runs/52124446543).
 
 | Framework series | Native coverage candidate PHP |
 |---|---|
@@ -26,6 +26,8 @@ The same Laravel candidate (`0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1`) and Symf
 | Symfony 8.1, 8.2 | 8.4–8.6 |
 
 Laravel 12 with PHP 8.6 currently fails in upstream Classic session initialization, before adapter use. Laravel 9–11 and Symfony 8.0 were blocked by Composer security advisories; no advisory bypass or claim of support. Coverage applies to the exact resolved versions and dependency locks in CI, not every historic patch. PHP 8.1–8.3 framework-free Isekai multipart is explicitly unsupported; Classic and PHP 8.4+ Isekai upload coverage remains intact.
+
+The consolidated core commit [e1310221](https://github.com/Tensekai/Tensekai/commit/e1310221cb9bfd84c724231c9086a1419feb43e8) passed the [canonical qualification](https://github.com/Tensekai/Tensekai/actions/runs/52128318792) (14/14 jobs) with all three candidate adapters and was promoted to main.
 
 ## Matched version comparison
 
