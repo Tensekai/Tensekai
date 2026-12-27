@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify actual AppImage local development workflow without elevated privileges."""
-import http.client,json,os,pathlib,signal,socket,subprocess as sp,sys,tempfile,time
+import http.client,json,os,pathlib,signal,socket,subprocess as sp,sys,tempfile,time,shutil
 assert os.geteuid()!=0 and os.environ.get('GITHUB_ACTIONS')=='true'
 image=pathlib.Path(sys.argv[1]).resolve()
 adapter=pathlib.Path(sys.argv[2]).resolve()
@@ -29,8 +29,8 @@ with tempfile.TemporaryDirectory(prefix='tensekai-image-',dir=os.environ['RUNNER
     fixture=pathlib.Path('tests/docker-candidate-fixture.php')
     (app/'htdocs/index.php').write_bytes(fixture.read_bytes())
     (app/'composer.json').write_text(json.dumps({'name':'tensekai/appimage-smoke','require':{'tensekai/adapter-php':'dev-test'},'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{'tensekai/adapter-php':'dev-test'}}}]}))
-    run('php','/usr/bin/composer','--working-dir='+str(app),'install','--no-dev','--no-plugins','--no-scripts','--no-interaction')
-    run('php','/usr/bin/composer','--working-dir='+str(app),'check-platform-reqs')
+    run('php',shutil.which('composer'),'--working-dir='+str(app),'install','--no-dev','--no-plugins','--no-scripts','--no-interaction')
+    run('php',shutil.which('composer'),'--working-dir='+str(app),'check-platform-reqs')
     for mode in ('classic','isekai'):
         (app/'Madosho').write_text('isekai='+str(mode=='isekai').lower()+'\n')
         logfile=root/(mode+'.log')
