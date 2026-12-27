@@ -1,0 +1,91 @@
+name: Framework minor native smoke (qualified PHP 8.5 PGO package)
+on:
+  push:
+    branches: [integration/php-clean-runtime-qualification]
+    paths: ['.github/workflows/framework-default-pgo-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            series: '12 13'
+            adapter: 0e41681eba3e6a7d5b57975b7fb14c76cb1f13a1
+          - framework: symfony
+            series: '5.4 6.4 7.4 8.1 8.2'
+            adapter: 848a8b0cb2ef27fcd39c4d67469482360a38351f
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: _adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          repository: Tensekai/Tensekai
+          github-token: ${{ github.token }}
+          run-id: 52117273183
+          path: release
+      - name: Verify exact already-qualified package and prepare runtime dependencies
+        run: |
+          set -euo pipefail
+          source=$(find release -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p runtime results
+          tar -xzf "$source" -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="3325bf484734360059bcc214c70df67fdaf92717"' runtime/release-manifest.json
+          test "$(sha256sum runtime/tensekai-runtime | cut -d' ' -f1)" = "$(jq -r '.files["tensekai-runtime"].sha256' runtime/release-manifest.json)"
+          test "$(sha256sum runtime/php-cli | cut -d' ' -f1)" = "$(jq -r '.files["php-cli"].sha256' runtime/release-manifest.json)"
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time
+          test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
+          git -C _adapter rev-parse HEAD > results/adapter-sha.txt
+      - name: Start and seed isolated PostgreSQL fixture
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..60}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          export TENSEKAI_BENCH_DSN='pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable' TENSEKAI_BENCH_USER=tensekai_ci TENSEKAI_BENCH_PASSWORD=tensekai-runtime-ci-test-only TENSEKAI_BENCH_SEED=disposable-only TENSEKAI_BENCH_PERSISTENT=0
+          runtime/php-cli -n applications/mysql-benchmark/seed.php
+      - name: Qualify each framework series in Classic and Isekai
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          SERIES: ${{ matrix.series }}
+        run: |
+          set +e
+          set -uo pipefail
+          failed=0
+          for ver in $SERIES; do
+            mkdir -p "results/$ver"
+            python3 -u tests/php-minor-framework-smoke.py "$PWD/runtime" "$PWD/_adapter" "$PWD/results/$ver" "$FRAMEWORK" "$ver" > "results/$ver/test.log" 2>&1
+            rc=$?
+            tail -120 "results/$ver/test.log"
+            echo "$ver $rc" | tee -a results/status.txt
+            if [[ "$rc" != 0 ]]; then failed=1; fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: framework-native-8.5-pgo-${{ matrix.framework }}
+          path: results
+          if-no-files-found: warn
+      - name: Stop disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true
