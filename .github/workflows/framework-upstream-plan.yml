@@ -1,0 +1,23 @@
+name: Complete upstream qualification matrix contract
+on:
+  push:
+    branches: [integration/framework-upstream-qualification]
+    paths: ['scripts/framework-upstream-plan.py','tests/framework-upstream-plan.py','.github/workflows/framework-upstream-plan.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Composer Semver and validate the matrix planning contract
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/semver"
+          printf '%s\n' '{"name":"tensekai/framework-version-planner","require":{"composer/semver":"^3.4"}}' > "$RUNNER_TEMP/semver/composer.json"
+          composer --working-dir="$RUNNER_TEMP/semver" install --no-interaction --no-dev --no-plugins --no-scripts --prefer-dist
+          python3 tests/framework-upstream-plan.py "$RUNNER_TEMP/semver/vendor/autoload.php"
