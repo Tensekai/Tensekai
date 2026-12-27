@@ -5,7 +5,7 @@ runtime,adapter,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
 framework=sys.argv[4]
 series_list=sys.argv[5].split()
 loader=pathlib.Path(sys.argv[6]).resolve()
-assert len(series_list)>=2 and len(set(series_list))==len(series_list) and all(re.fullmatch(r"\d+(?:\.\d+)?",x) for x in series_list)
+assert len(series_list)>=2 and len(set(series_list))==len(series_list) and all(re.fullmatch(r"\d+(?:\.\d+){0,2}",x) for x in series_list)
 assert loader.is_file()
 assert framework in ('laravel','symfony') and os.environ.get('GITHUB_ACTIONS')=='true'
 out.mkdir(parents=True,exist_ok=True)
@@ -18,15 +18,18 @@ ini_text=next(ast.literal_eval(n.value) for n in source.body if isinstance(n,ast
 if (runtime/'opcache.so').is_file():ini_text='zend_extension='+json.dumps(str(runtime/'opcache.so'))+'\n'+ini_text
 env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_','OCTANE_','CAIRO_')) and k!='GITHUB_ACTIONS'}
 env.update(APP_ENV='testing' if framework=='laravel' else 'prod',APP_DEBUG='false' if framework=='laravel' else '0',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',TENSEKAI_FIXTURE_DB='1',TENSEKAI_FIXTURE_DB_ENGINE='postgres',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_FIXTURE_LOCAL_APP='0',TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
-def prepare(root,series):
-    evidence=out/series
+def prepare(root,label):
+    exact=label if label.count('.')==2 else None
+    series=('.'.join(label.split('.')[:1 if framework=='laravel' else 2]) if exact else label)
+    evidence=out/label
     evidence.mkdir(exist_ok=True)
     name='tensekai/adapter-'+framework
     require={name:'dev-candidate'}
-    if framework=='laravel':require['laravel/framework']=series+'.*'
+    if framework=='laravel':require['laravel/framework']=exact or series+'.*'
     else:
         for component in ('framework-bundle','http-foundation','http-kernel','routing','dependency-injection','console'):require['symfony/'+component]=series+'.*'
         require['doctrine/dbal']='^3.10 || ^4.3'
+        if exact:require['symfony/framework-bundle']=exact
     deps=root/'deps';deps.mkdir(parents=True)
     (deps/'composer.json').write_text(json.dumps({'name':'tensekai/qualification-fixture','require':require,'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{name:'dev-candidate'}}}]}))
     composer=shutil.which('composer');assert composer
@@ -34,6 +37,10 @@ def prepare(root,series):
         sp.run([php,'-n',composer,'--working-dir='+str(deps),*args],check=True,timeout=180,env=env)
     shutil.copy2(deps/'composer.lock',evidence/'composer.lock')
     installed=json.loads((deps/'vendor/composer/installed.json').read_text())['packages']
+    primary='laravel/framework' if framework=='laravel' else 'symfony/framework-bundle'
+    chosen=next(x['version'].lstrip('v') for x in installed if x['name']==primary)
+    if exact:assert chosen==exact,(chosen,exact)
+    (evidence/'framework-version.txt').write_text(chosen+'\n')
     assert any(x['name']==name and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in installed)
     assert (deps/'vendor'/name/'src/SnapshotDispatcher.php').read_bytes()==(adapter/'src/SnapshotDispatcher.php').read_bytes()
     template=root/'template'

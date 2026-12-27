@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Engineering qualification: official Maseki, one exact downloaded runtime, real Composer and PostgreSQL."""
-import ast,concurrent.futures,http.client,json,os,pathlib,shutil,socket,subprocess as sp,sys,tempfile,time
+import ast,concurrent.futures,http.client,json,re,os,pathlib,shutil,socket,subprocess as sp,sys,tempfile,time
 runtime,adapter,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
 framework,series=sys.argv[4:6]
+exact=sys.argv[6] if len(sys.argv)==7 else None
+assert len(sys.argv) in (6,7)
+if exact:
+    assert re.fullmatch(r'\d+\.\d+\.\d+',exact) and exact.startswith(series+'.'),(series,exact)
 assert framework in ('laravel','symfony') and os.environ.get('GITHUB_ACTIONS')=='true'
 out.mkdir(parents=True,exist_ok=True)
 php=str(runtime/'php-cli')
@@ -16,10 +20,11 @@ env={k:v for k,v in os.environ.items() if not k.startswith(('TENSEI_','TENSEKAI_
 env.update(APP_ENV='testing' if framework=='laravel' else 'prod',APP_DEBUG='false' if framework=='laravel' else '0',APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',SESSION_DRIVER='array',CACHE_STORE='array',LOG_CHANNEL='stderr',TENSEKAI_FIXTURE_DB='1',TENSEKAI_FIXTURE_DB_ENGINE='postgres',PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_FIXTURE_LOCAL_APP='0',TENSEKAI_DB_POOL_MAX_TOTAL='64',TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
 name='tensekai/adapter-'+framework
 require={name:'dev-candidate'}
-if framework=='laravel':require['laravel/framework']=series+'.*'
+if framework=='laravel':require['laravel/framework']=exact or series+'.*'
 else:
     for component in ('framework-bundle','http-foundation','http-kernel','routing','dependency-injection','console'):require['symfony/'+component]=series+'.*'
     require['doctrine/dbal']='^3.10 || ^4.3'
+    if exact:require['symfony/framework-bundle']=exact
 with tempfile.TemporaryDirectory(prefix='tensekai-native-framework-',dir=os.environ['RUNNER_TEMP']) as tmp:
     root=pathlib.Path(tmp);deps=root/'deps';deps.mkdir()
     (deps/'composer.json').write_text(json.dumps({'name':'tensekai/qualification-fixture','require':require,'repositories':[{'type':'path','url':str(adapter),'options':{'symlink':False,'versions':{name:'dev-candidate'}}}]}))
@@ -28,6 +33,9 @@ with tempfile.TemporaryDirectory(prefix='tensekai-native-framework-',dir=os.envi
         sp.run([php,'-n',composer,'--working-dir='+str(deps),*args],check=True,timeout=180,env=env)
     shutil.copy2(deps/'composer.lock',out/'composer.lock')
     installed=json.loads((deps/'vendor/composer/installed.json').read_text())['packages']
+    primary='laravel/framework' if framework=='laravel' else 'symfony/framework-bundle'
+    chosen=next(x['version'].lstrip('v') for x in installed if x['name']==primary)
+    if exact:assert chosen==exact,(chosen,exact)
     assert any(x['name']==name and x.get('extra',{}).get('tensekai',{}).get('snapshot-abi')==1 for x in installed)
     assert (deps/'vendor'/name/'src/SnapshotDispatcher.php').read_bytes()==(adapter/'src/SnapshotDispatcher.php').read_bytes()
     template=root/'template'
@@ -93,5 +101,5 @@ with tempfile.TemporaryDirectory(prefix='tensekai-native-framework-',dir=os.envi
             evidence=data.read_text()
             assert p.returncode==0 and 'ISEKAI_MEMORY_FAIL' not in evidence and 'zend_mm_heap corrupted' not in evidence
             assert ('TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot' in evidence)==(mode=='isekai')
-            print('FRAMEWORK_NATIVE_MINOR_OK',framework,series,version,mode,flush=True)
-(out/'summary.json').write_text(json.dumps({'php':version,'framework':framework,'series':series,'modes':['classic','isekai'],'requests_per_mode':532,'errors':0},indent=2))
+            print('FRAMEWORK_NATIVE_MINOR_OK',framework,series,chosen,version,mode,flush=True)
+(out/'summary.json').write_text(json.dumps({'php':version,'framework':framework,'series':series,'framework_version':chosen,'modes':['classic','isekai'],'requests_per_mode':532,'errors':0},indent=2))
