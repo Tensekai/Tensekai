@@ -1,0 +1,37 @@
+name: Verify reusable upstream gate on published PHP runtime
+on:
+  push:
+    branches: [integration/framework-upstream-qualification]
+    paths: ['.github/workflows/framework-upstream-reusable-canary.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  laravel:
+    uses: ./.github/workflows/framework-upstream-native.yml
+    with:
+      framework: laravel
+      series: '13'
+      baseline: '13.48.0'
+      candidate: '13.49.0'
+      php_version: '8.5.14'
+      runtime_tag: runtime-php-8.5.14
+      adapter_sha: c16411eed672c1606419e85afbd20b8b5ebbb8c3
+      harness_sha: 15dc9918d6c0b9a3963ad19320e449b244492fb1
+      source_reference: c784622ee7ca60c909fe97bd02acbd26bc1df6ac
+      dist_reference: c784622ee7ca60c909fe97bd02acbd26bc1df6ac
+  symfony:
+    uses: ./.github/workflows/framework-upstream-native.yml
+    with:
+      framework: symfony
+      series: '8.2'
+      baseline: '8.2.1'
+      candidate: '8.2.2'
+      php_version: '8.5.14'
+      runtime_tag: runtime-php-8.5.14
+      adapter_sha: 6669919730b3b39c73dbe4dde1a8b2bfa150e9cd
+      harness_sha: 15dc9918d6c0b9a3963ad19320e449b244492fb1
+      source_reference: 7edb6bae60b02210cef78d86ca72ed18730769ba
+      dist_reference: 7edb6bae60b02210cef78d86ca72ed18730769ba
