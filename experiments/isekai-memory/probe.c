@@ -710,7 +710,16 @@ static void epoch_restore(arena *a,size_t len){
         size_t off=r->start-(uintptr_t)a->track_base,bytes=r->end-r->start;
         size_t copy=off<a->image_len?a->image_len-off:0;if(copy>bytes)copy=bytes;
         if(copy){
-            if(!mm_exact)memcpy(a->track_base+off,a->resident_image+off,copy);
+            if(!mm_exact){
+                // The epoch union contains pages written earlier in the
+                // epoch and already restored. Skip an entire reported range
+                // only after exact byte equality against the sealed image.
+                // A changed byte forces the original full-range copy.
+                // Scanning, monotone union, tail clearing and verification
+                // cadence remain unchanged.
+                if(memcmp(a->track_base+off,a->resident_image+off,copy)!=0)
+                    memcpy(a->track_base+off,a->resident_image+off,copy);
+            }
             else for(size_t j=0;j<copy;j+=4096){
                 size_t z=copy-j<4096?copy-j:4096;
                 if(memcmp(a->track_base+off+j,a->resident_image+off+j,z))
