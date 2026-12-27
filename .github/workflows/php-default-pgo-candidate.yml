@@ -1,0 +1,57 @@
+name: PHP 8.5 default production PGO qualification (unpublished candidate)
+on:
+  push:
+    branches: [integration/php-clean-runtime-qualification]
+    paths: ['.github/workflows/php-default-pgo-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      found: ${{ steps.discover.outputs.found }}
+      version: ${{ steps.discover.outputs.version }}
+      sha256: ${{ steps.discover.outputs.sha256 }}
+      tag: ${{ steps.discover.outputs.tag }}
+      baseline: ${{ steps.discover.outputs.baseline }}
+      marker: ${{ steps.discover.outputs.marker }}
+      already_published: ${{ steps.discover.outputs.already_published }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_PHP_MINOR: '8.5'
+        run: python3 scripts/php-upstream-discover.py
+  verify:
+    needs: discover
+    if: needs.discover.outputs.found == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independently verify pinned release-manager signature and official SHA256
+        env:
+          PHP_VERSION: ${{ needs.discover.outputs.version }}
+          PHP_SHA256: ${{ needs.discover.outputs.sha256 }}
+        run: bash scripts/verify-php-upstream.sh "$PHP_VERSION" "$PHP_SHA256" verified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-php-upstream
+          path: verified
+          if-no-files-found: error
+  qualify:
+    needs: [discover, verify]
+    if: needs.discover.outputs.found == 'true'
+    uses: ./.github/workflows/final-canonical-qualification.yml
+    with:
+      php_version: ${{ needs.discover.outputs.version }}
+      php_sha256: ${{ needs.discover.outputs.sha256 }}
+      verified_source: true
