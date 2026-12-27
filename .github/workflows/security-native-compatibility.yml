@@ -1,0 +1,113 @@
+name: Security dependency changes actual native PHP compatibility
+on:
+  push:
+    branches: [integration/release-security-inventory]
+    paths: ['scripts/security/build-native-check.sh','.github/workflows/security-native-compatibility.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: security-dependency-inventory
+          run-id: 52151443951
+          github-token: ${{ github.token }}
+          path: reviewed
+      - name: Pin exact audited dependency locks and authenticated PHP source
+        run: |
+          set -euo pipefail
+          (cd reviewed/locks; sha256sum -c SHA256SUMS)
+          cp reviewed/locks/runtime.Cargo.lock Cargo.lock
+          cp reviewed/locks/kami.Cargo.lock master/Cargo.lock
+          cp reviewed/locks/epoch.Cargo.lock engine/isekai-tsrm/tokio/Cargo.lock
+          cp reviewed/locks/control.Cargo.lock engine/isekai-memory/http/Cargo.lock
+          cp reviewed/locks/admission.Cargo.lock engine/isekai-memory/admission-observer/Cargo.lock
+          bash scripts/verify-php-upstream.sh 8.5.14 1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e verified
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+      - name: Engineering O2 runtime, exact audited locks, actual native SDK
+        env:
+          TENSEKAI_PHP_VERSION: '8.5.14'
+          TENSEKAI_PHP_SHA256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+        run: |
+          set -euo pipefail
+          export TENSEKAI_PHP_SOURCE_ARCHIVE="$PWD/verified/php.tar.xz"
+          bash scripts/security/build-native-check.sh
+          cmp Cargo.lock reviewed/locks/runtime.Cargo.lock
+          cmp master/Cargo.lock reviewed/locks/kami.Cargo.lock
+          test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = 8.5.14
+          jq -e --arg sha "$GITHUB_SHA" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+          (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: security-native-engineering-package
+          path: |
+            dist/tensekai-linux-x86_64.tar.gz
+            dist/tensekai-linux-x86_64.tar.gz.sha256
+            dist/native-build-profile.txt
+          if-no-files-found: error
+  functional:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [plain, mysql, pgsql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: security-native-engineering-package
+          path: release
+      - name: Exact engineering package and native dependencies
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$GITHUB_SHA" '.release==$sha' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+      - name: Actual registered Classic and Isekai native PHP
+        if: matrix.test == 'plain'
+        run: |
+          set -euo pipefail
+          python3 -u tests/production-classic-discovery.py "$PWD/runtime"
+          python3 -u tests/php-minor-production-smoke.py "$PWD/runtime" 8.5.14 "$PWD/results/smoke" "$PWD/_php_maseki"
+      - name: Real native SQL pool and cooperative readiness lifecycle
+        if: matrix.test != 'plain'
+        env:
+          DRIVER: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f tensekai-plain-db >/dev/null 2>&1 || true' EXIT
+          python3 engine/isekai-memory/plain-php-db.py "$DRIVER" results
+          pool_rc=0; scheduler_rc=0
+          python3 -u tests/probe_owner_db.py runtime/tensekai-runtime "$DRIVER" results/pool || pool_rc=$?
+          TENSEI_REGISTERED_ADAPTER=1 TENSEI_REGISTERED_METADATA=1 python3 -u tests/probe_scheduler.py runtime/tensekai-runtime results/scheduler "$DRIVER" 1 || scheduler_rc=$?
+          test "$pool_rc" = 0 && test "$scheduler_rc" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-native-compatibility-${{ matrix.test }}
+          path: results
+          if-no-files-found: warn
