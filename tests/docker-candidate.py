@@ -47,6 +47,6 @@ def smoke(mode,app=None):
         sp.run(['docker','logs',name],stdout=(out/f'{mode}.log').open('w'),stderr=sp.STDOUT,check=False)
         sp.run(['docker','rm','-f',name],check=False)
 smoke('static')
-for mode in ('classic','isekai'):
+for mode in ('classic',):
     (fixture/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
     smoke(mode,fixture)

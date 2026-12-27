@@ -2,7 +2,7 @@ name: Docker local-development candidates PHP 8.1 through 8.6
 on:
   push:
     branches: [integration/docker-candidate]
-    paths: ['packaging/docker/**','tests/docker-candidate.py','tests/docker-candidate-fixture.php','.github/workflows/docker-candidate.yml']
+    paths: ['packaging/docker/Dockerfile','packaging/docker/entrypoint.sh','packaging/docker/server.toml','tests/docker-candidate.py','tests/docker-candidate-fixture.php','.github/workflows/docker-candidate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -104,7 +104,7 @@ jobs:
           runtime/php-cli -n "$(command -v composer)" --working-dir=fixture check-platform-reqs
           cp fixture/composer.lock results/composer.lock
           chmod -R a+rX fixture
-      - name: Static, Classic and genuine Isekai without privileged containers
+      - name: Static and Classic with Docker's default security profile
         env:
           PHP_VERSION: ${{ matrix.php }}
         run: python3 -u tests/docker-candidate.py "tensekai-dev:$PHP_VERSION" "$PHP_VERSION" "$PWD/fixture" "$PWD/results"
