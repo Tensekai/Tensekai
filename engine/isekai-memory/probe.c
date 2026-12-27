@@ -41,6 +41,7 @@ struct pm_scan_arg {
 #include "../../native/isekai_epoch.h"
 #endif
 #include "php.h"
+#include "../../native/php_minor_compat.h"
 #include "ext/standard/basic_functions.h"
 #include "SAPI.h"
 #include "sapi/embed/php_embed.h"
@@ -857,7 +858,7 @@ static void seal(arena *a,int id){
     a->gc_image=isekai_gc_capture();CHECK(a->gc_image,"external GC image");
     // OPcache runtime cache slots live in a persistent native table, not
     // the captured arena. Snapshot only initialized entries, not padding.
-    a->map_static_size=zend_map_ptr_static_size;
+    a->map_static_size=TENSEKAI_MAP_PTR_STATIC_SIZE;
     a->map_last=CG(map_ptr_last);
     size_t entries=a->map_static_size+a->map_last;
     CHECK(a->map_last<=CG(map_ptr_size)&&entries<=SIZE_MAX/sizeof(void*),"map table bounds");
@@ -1020,7 +1021,7 @@ static void restore_world(int id){
     // Never restore stale map allocation metadata after a realloc. Its
     // current pointer/capacity remain owned by Zend. Static offset layout
     // cannot change after the snapshot in this experiment.
-    CHECK(zend_map_ptr_static_size==a->map_static_size,"map static layout changed");
+    CHECK(TENSEKAI_MAP_PTR_STATIC_SIZE==a->map_static_size,"map static layout changed");
     size_t map_last=CG(map_ptr_last),map_size=CG(map_ptr_size);
     void *map_real=CG(map_ptr_real_base),*map_base=CG(map_ptr_base);
     CHECK(map_last>=a->map_last&&map_last<=map_size,"map high water");

@@ -7,6 +7,7 @@ fn config(binary: &PathBuf, flag: &str) -> String {
 fn main() {
     println!("cargo:rerun-if-changed=native/bridge.c");
     println!("cargo:rerun-if-changed=native/bridge.h");
+    println!("cargo:rerun-if-changed=native/php_minor_compat.h");
     println!("cargo:rerun-if-changed=native/isekai_wait.c");
     println!("cargo:rerun-if-changed=native/isekai_wait.h");
     println!("cargo:rerun-if-changed=native/isekai_epoch.c");

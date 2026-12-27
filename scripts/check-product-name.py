@@ -6,7 +6,7 @@ Historical material belongs in the archive tag, not the active tree.
 import pathlib,re,subprocess,sys
 root=pathlib.Path(__file__).resolve().parents[1]
 # Detect obsolete product names in every tracked path and text file.
-terms=(b"ph"+b"runner",b"php"+b"runner",b"ph_"+b"runner",b"fra"+b"nner",b"sa"+b"ker",b"sa"+b"cker",b"su"+b"cker")
+terms=(b"ph"+b"runner",b"php"+b"runner",b"ph_"+b"runner",b"fra"+b"nner",b"fr"+b"unner",b"sa"+b"ker",b"sa"+b"cker",b"su"+b"cker")
 pattern=re.compile(b"|".join(terms),re.I)
 errors=[]
 tracked=subprocess.check_output(["git","ls-files","-z"],cwd=root).decode().split("\0")

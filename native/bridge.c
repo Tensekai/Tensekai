@@ -14,7 +14,7 @@
 #include <ext/pcre/php_pcre.h>
 #include <ext/standard/file.h>
 #include <Zend/zend_objects_API.h>
-#include <Zend/zend_lazy_objects.h>
+#include "php_minor_compat.h"
 #include <Zend/zend_gc.h>
 #include <Zend/zend_closures.h>
 #include <Zend/zend_fibers.h>
@@ -1438,15 +1438,11 @@ static int pr_http_clone_shutdown(void){
     if(!persistent_boot_shutdown)return 1;
     zend_string *key;php_shutdown_function_entry *source;
     ZEND_HASH_FOREACH_STR_KEY_PTR(persistent_boot_shutdown,key,source){
-        php_shutdown_function_entry copy=*source;
-        zend_fcc_addref(&copy.fci_cache);
-        copy.params=copy.param_count?safe_emalloc(copy.param_count,sizeof(zval),0):NULL;
-        for(uint32_t i=0;i<copy.param_count;i++)ZVAL_COPY(&copy.params[i],&source->params[i]);
+        php_shutdown_function_entry copy;
+        if(!tensekai_shutdown_clone(&copy,source))return 0;
         bool ok=key?register_user_shutdown_function(ZSTR_VAL(key),ZSTR_LEN(key),&copy):append_user_shutdown_function(&copy);
         if(!ok){
-            zend_fcc_dtor(&copy.fci_cache);
-            for(uint32_t i=0;i<copy.param_count;i++)zval_ptr_dtor(&copy.params[i]);
-            if(copy.params)efree(copy.params);
+            tensekai_shutdown_drop(&copy);
             return 0;
         }
     }ZEND_HASH_FOREACH_END();
@@ -1454,7 +1450,7 @@ static int pr_http_clone_shutdown(void){
 }
 static int pr_http_shutdown_entry(zval *value){
     php_shutdown_function_entry *entry=Z_PTR_P(value);
-    zend_call_known_fcc(&entry->fci_cache,NULL,entry->param_count,entry->params,NULL);
+    tensekai_shutdown_call(entry);
     return EG(exception)?ZEND_HASH_APPLY_STOP:ZEND_HASH_APPLY_KEEP;
 }
 static int pr_http_run_shutdown(void){
@@ -1851,7 +1847,7 @@ static bool pr_tracked_object(zend_object *obj){
 static bool pr_plain_object_layout(zend_object *obj){
     return obj->handlers==zend_get_std_object_handlers()&&
         (obj->ce->type==ZEND_USER_CLASS||obj->ce==zend_standard_class_def)&&
-        !zend_object_is_lazy(obj);
+        !tensekai_object_is_lazy(obj);
 }
 // Only a materialized canonical singleton in its own class constant table
 // is eligible. Never resolve constants or invoke user code during validation.
@@ -1862,7 +1858,7 @@ static zend_string *pr_boot_enum_case(zend_object *obj){
        (backing!=IS_UNDEF&&backing!=IS_LONG&&backing!=IS_STRING)||
        obj->handlers!=&zend_enum_object_handlers||
        ce->default_properties_count!=(backing==IS_UNDEF?1:2)||
-       obj->properties||ce->destructor||zend_object_is_lazy(obj)||
+       obj->properties||ce->destructor||tensekai_object_is_lazy(obj)||
        !(GC_FLAGS(obj)&GC_NOT_COLLECTABLE)||(GC_FLAGS(obj)&IS_OBJ_WEAKLY_REFERENCED))return NULL;
     zval *name=zend_enum_fetch_case_name(obj);
     if(Z_TYPE_P(name)!=IS_STRING||Z_PROP_FLAG_P(name)!=0)return NULL;
@@ -1945,7 +1941,7 @@ static int pr_object_snapshot(void){
             continue;
         }
         p->slots=obj->ce->default_properties_count;
-        p->lazy=zend_object_is_lazy(obj);
+        p->lazy=tensekai_object_is_lazy(obj);
         if(p->slots){
             p->values=safe_emalloc(p->slots,sizeof(zval),0);
             p->direct=safe_emalloc(p->slots,sizeof(bool),0);
@@ -2104,8 +2100,8 @@ static int pr_object_preflight(size_t *budget){
         }
         if(obj->handlers!=zend_get_std_object_handlers()||
            obj->ce->default_properties_count!=p->slots||
-           zend_object_is_lazy(obj)!=p->lazy){
-            if(logged++<24)fprintf(stderr,"TENSEKAI_NATIVE_OBJECT_LAYOUT_CHANGED class=%s lazy_before=%d lazy_current=%d\n",ZSTR_VAL(obj->ce->name),(int)p->lazy,(int)zend_object_is_lazy(obj));
+           tensekai_object_is_lazy(obj)!=p->lazy){
+            if(logged++<24)fprintf(stderr,"TENSEKAI_NATIVE_OBJECT_LAYOUT_CHANGED class=%s lazy_before=%d lazy_current=%d\n",ZSTR_VAL(obj->ce->name),(int)p->lazy,(int)tensekai_object_is_lazy(obj));
             ok=0;continue;
         }
         for(uint32_t k=0;k<p->slots;k++){
@@ -3141,9 +3137,7 @@ static void pr_http_end_sapi(void) {
         SG(request_info).request_body=NULL;
         php_stream_close(body);
     }
-    if(!Z_ISUNDEF(SG(callback_func))){
-        zval_ptr_dtor(&SG(callback_func));ZVAL_UNDEF(&SG(callback_func));
-    }
+    tensekai_header_callback_clear();
     // sapi_deactivate_destroy also unlinks every remaining registered
     // RFC1867 temporary file. move_uploaded_file removes moved files from
     // that registry; their explicitly chosen destination is preserved.
@@ -3414,8 +3408,14 @@ static int pr_native_http_prepare(const pr_request *req,pr_context *context,zend
         PG(connection_status)=PHP_CONNECTION_NORMAL;
         if(PG(expose_php)&&!SG(headers_sent))
             sapi_add_header("X-Powered-By: PHP/" PHP_VERSION,sizeof("X-Powered-By: PHP/" PHP_VERSION)-1,1);
+#if PHP_VERSION_ID >= 80600
+        if(PG(output_handler)&&ZSTR_LEN(PG(output_handler))){
+            zval oh;ZVAL_STR_COPY(&oh,PG(output_handler));
+#else
         if(PG(output_handler)&&PG(output_handler)[0]){
             zval oh;ZVAL_STRING(&oh,PG(output_handler));
+#endif
+
             php_output_start_user(&oh,0,PHP_OUTPUT_HANDLER_STDFLAGS);zval_ptr_dtor(&oh);
         }else if(PG(output_buffering)){
             php_output_start_user(NULL,PG(output_buffering)>1?PG(output_buffering):0,PHP_OUTPUT_HANDLER_STDFLAGS);
@@ -3513,7 +3513,7 @@ static int pr_native_http_execute(const pr_request *req,pr_response *res) {
         // cleared before destroying it. No per-request callable resolution.
         stage="dispatch";
         zend_execute_data *frame=pr_http_enter_boundary();
-        zend_call_known_fcc(&persistent_dispatch_fcc,&result,1,&arg,NULL);
+        tensekai_call_known_fcc(&persistent_dispatch_fcc,&result,1,&arg,NULL);
         good=EG(exception)?pr_http_consume_exit():Z_TYPE(result)==IS_TRUE;
         pr_http_leave_boundary(frame);
         zval_ptr_dtor(&arg);
@@ -3893,7 +3893,7 @@ int pr_fixed32_warm_begin(int id,const pr_request *req,pr_response *res,const ch
         zend_first_try {
             zval arg,result;ZVAL_COPY(&arg,&persistent_handler);ZVAL_UNDEF(&result);
             zend_execute_data *frame=pr_http_enter_boundary();
-            zend_call_known_fcc(&persistent_dispatch_fcc,&result,1,&arg,NULL);
+            tensekai_call_known_fcc(&persistent_dispatch_fcc,&result,1,&arg,NULL);
             good=EG(exception)?pr_http_consume_exit():Z_TYPE(result)==IS_TRUE;
             pr_http_leave_boundary(frame);
             zval_ptr_dtor(&arg);

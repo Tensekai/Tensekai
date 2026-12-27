@@ -6,16 +6,26 @@
 #include <sys/timerfd.h>
 #include <sys/stat.h>
 #include <limits.h>
+#if PHP_VERSION_ID < 80300
+#define TENSEKAI_SESSION_USER_OPEN PS(mod_user_names).name.ps_open
+#else
+#define TENSEKAI_SESSION_USER_OPEN PS(mod_user_names).ps_open
+#endif
+#if PHP_VERSION_ID < 80500
+#define TENSEKAI_SESSION_SAVE_PATH PS(save_path)
+#else
+#define TENSEKAI_SESSION_SAVE_PATH (PS(save_path)?ZSTR_VAL(PS(save_path)):NULL)
+#endif
 static char native_session_namespace[65];
 static _Thread_local uint64_t native_session_locks,native_session_contended,native_session_lock_waits,native_session_lock_failures;
 static bool native_session_files(void){
     return !PS(auto_start)&&PS(mod)&&!strcmp(PS(mod)->s_name,"files")&&
         PS(use_cookies)&&PS(use_only_cookies)&&!PS(use_trans_sid)&&PS(use_strict_mode)&&
-        !PS(mod_user_implemented)&&Z_ISUNDEF(PS(mod_user_names).ps_open);
+        !PS(mod_user_implemented)&&Z_ISUNDEF(TENSEKAI_SESSION_USER_OPEN);
 }
 static bool native_session_dirty(void){
     return PS(session_status)==php_session_active||PS(id)!=NULL||PS(mod_data)!=NULL||
-        !Z_ISUNDEF(PS(http_session_vars))||!Z_ISUNDEF(PS(mod_user_names).ps_open)||
+        !Z_ISUNDEF(PS(http_session_vars))||!Z_ISUNDEF(TENSEKAI_SESSION_USER_OPEN)||
         zend_hash_str_exists(&EG(symbol_table),"_SESSION",sizeof("_SESSION")-1);
 }
 static arena *native_session_world(void){
@@ -28,12 +38,12 @@ static arena *native_session_world(void){
  * private session base directory. No shared fallback in /tmp. No code,
  * credentials or session identifiers enter the namespace calculation. */
 static void tensei_native_session_capture(arena *a){
-    CHECK(PS(session_status)!=php_session_active&&PS(id)==NULL&&PS(mod_data)==NULL&&Z_ISUNDEF(PS(http_session_vars))&&Z_ISUNDEF(PS(mod_user_names).ps_open),"neutral bootstrap cannot hold a native session");
+    CHECK(PS(session_status)!=php_session_active&&PS(id)==NULL&&PS(mod_data)==NULL&&Z_ISUNDEF(PS(http_session_vars))&&Z_ISUNDEF(TENSEKAI_SESSION_USER_OPEN),"neutral bootstrap cannot hold a native session");
     // A framework may deliberately use a private _SESSION variable at
     // bootstrap; that is not the native session API and remains separate.
     if(native_session_dirty())return;
-    if(!native_session_files()||!PS(save_path)||ZSTR_LEN(PS(save_path))==0)return;
-    const char *base=ZSTR_VAL(PS(save_path));
+    if(!native_session_files()||!TENSEKAI_SESSION_SAVE_PATH||!TENSEKAI_SESSION_SAVE_PATH[0])return;
+    const char *base=TENSEKAI_SESSION_SAVE_PATH;
     if(base[0]!='/'||strchr(base,';'))return;
     char canonical[PATH_MAX],path[PATH_MAX],name[80];
     if(!realpath(base,canonical)||strcmp(base,canonical))return;
@@ -59,7 +69,7 @@ static void tensei_native_session_capture(arena *a){
     zend_result result=zend_alter_ini_entry(key,value,ZEND_INI_USER,ZEND_INI_STAGE_RUNTIME);
     SG(headers_sent)=sent;
     zend_string_release(value);zend_string_release(key);
-    a->native_session_ready=result==SUCCESS&&PS(save_path)&&!strcmp(ZSTR_VAL(PS(save_path)),path);
+    a->native_session_ready=result==SUCCESS&&PS(save_path)&&!strcmp(TENSEKAI_SESSION_SAVE_PATH,path);
 }
 int pr_tensei_session_mutation_blocked(void){
     arena *a=native_session_world();
@@ -78,7 +88,7 @@ int pr_tensei_session_enter(zval *options){
         }ZEND_HASH_FOREACH_END();
     }
     if(a->native_session_open)return 1;
-    if(!SG(request_info).no_headers||!SG(headers_sent)||!Z_ISUNDEF(SG(callback_func))||native_session_dirty())return -1;
+    if(!SG(request_info).no_headers||!SG(headers_sent)||tensekai_header_callback_pending()||native_session_dirty())return -1;
     a->native_session_neutral_headers=SG(sapi_headers);
     SG(sapi_headers)=(sapi_headers_struct){0};
     zend_llist_init(&SG(sapi_headers).headers,sizeof(sapi_header_struct),(llist_dtor_func_t)sapi_free_header,0);
@@ -160,7 +170,7 @@ static void native_session_drop_cache_control(http_reply *out){
  * SAPI header semantics are a separate feature, not silently approximated. */
 static void tensei_native_session_response(arena *a,http_reply *out,bool publish){
     if(!a->native_session_open)return;
-    CHECK(a->native_session_done&&!native_session_dirty()&&Z_ISUNDEF(SG(callback_func)),"native session finalized before publishing");
+    CHECK(a->native_session_done&&!native_session_dirty()&&!tensekai_header_callback_pending(),"native session finalized before publishing");
     if(publish){
         native_session_drop_cache_control(out);
         native_session_append(out,"cache-control",13,"private, no-store",17);

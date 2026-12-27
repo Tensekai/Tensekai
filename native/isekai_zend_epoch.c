@@ -1,4 +1,5 @@
 #include <php.h>
+#include "php_minor_compat.h"
 #include "SAPI.h"
 #include "Zend/zend_alloc.h"
 #include "Zend/zend_exceptions.h"
@@ -163,7 +164,7 @@ int pr_zend_epoch_capture(pr_zend_epoch *w){
     if(realpath_cache_size()!=0)return 0;
     w->tsrm=isekai_tsrm_capture(w->id);w->gc=isekai_gc_capture();
     if(!w->tsrm||!w->gc)return 0;
-    w->map_static=zend_map_ptr_static_size;w->map_last=CG(map_ptr_last);
+    w->map_static=TENSEKAI_MAP_PTR_STATIC_SIZE;w->map_last=CG(map_ptr_last);
     if(w->map_last>CG(map_ptr_size)||w->map_static>SIZE_MAX/sizeof(void*)-w->map_last)return 0;
     size_t entries=w->map_static+w->map_last;
     if(entries){
@@ -192,7 +193,7 @@ int pr_zend_epoch_restore(pr_zend_epoch *w){
     }
     size_t last=CG(map_ptr_last),size=CG(map_ptr_size);
     void *real=CG(map_ptr_real_base),*base=CG(map_ptr_base);
-    if(zend_map_ptr_static_size!=w->map_static||last<w->map_last||last>size||
+    if(TENSEKAI_MAP_PTR_STATIC_SIZE!=w->map_static||last<w->map_last||last>size||
        ((last||w->map_static)&&!real))return 0;
     HashTable cache;
     if(!tensei_pcre_quiesce(&cache)||!isekai_gc_restore(w->gc))return 0;

@@ -292,7 +292,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_snapshot_shutdown,0,0,IS_STRING,
 ZEND_END_ARG_INFO()
 static int logical_shutdown_entry(zval *value){
     php_shutdown_function_entry *entry=Z_PTR_P(value);
-    zend_call_known_fcc(&entry->fci_cache,NULL,entry->param_count,entry->params,NULL);
+    tensekai_shutdown_call(entry);
     return EG(exception)?ZEND_HASH_APPLY_STOP:ZEND_HASH_APPLY_KEEP;
 }
 PHP_FUNCTION(tensekai_snapshot_finalize_shutdown){
