@@ -11,3 +11,9 @@ Kage+ is a startup-only optimization of the existing Kage immutable restoration 
 - Earlier COW live mapping rejected due to throughput losses; older zero-reclaim-only configuration did not consistently satisfy the budget. No names or environment trial controls in production candidate.
 
 The integrated dependency and ingress candidate must pass canonical lifecycle, streaming, native DB, the matched checkpoint comparison and full-world coverage before release. These measurements are engineering evidence, not public benchmark claims or a global security guarantee.
+
+## Integrated candidate evidence
+
+Exact integrated PGO source 89f6988754ad273137ee61858a6add7c89714648, [CI 52153632632](https://github.com/Tensekai/Tensekai/actions/runs/52153632632): all canonical functional and wide-world gates passed; paired five-window comparison against the frozen reference satisfies the 1% throughput budget. Laravel NoSQL PSS 830272 → 486072 KiB and RPS −0.28%; Symfony 844734 → 389766 KiB and RPS +1.74%; SQL approximately +0.05% for both. Wide Laravel workload visited all 128 worlds (at least 129 requests each), PSS 813241 → 498048 KiB. The old standalone in-place observer still has a reload gap.
+
+Protected primary native HTTP/TLS immutable staging is separately exercised with the stock PHP Maseki. Engineering source f8c570497a0e6d754dc62462b70af8e644c8ebbe, [CI 52157786429](https://github.com/Tensekai/Tensekai/actions/runs/52157786429): 128 prewarmed contexts per generation, 28 successful cutover probes, active old-generation request completed, adjacent Classic site unchanged, site cgroup peak 562790400 bytes (approximately 537 MiB). This is for the PHP-pure fixture under the protected two-generation reserve, not a universal one-gigabyte site claim. Final exact PGO qualification follows.

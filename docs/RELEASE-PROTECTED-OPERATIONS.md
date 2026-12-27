@@ -1,0 +1,5 @@
+# Exact artifact protected operations
+
+The final security review supplements the canonical Maseki, Kage+ and dependency gates with the existing protected operational integration fixtures on the **same** release archive. The reusable workflow `.github/workflows/release-protected-qualification.yml` verifies the archive, manifest, exact PHP version and test binary equality before running the local disposable test suite. It never uses a remote site or a different freshly compiled binary. Historical fixture literals referring to PHP 8.5.13 are changed only to the independently verified patch under qualification.
+
+Areas: static/file access and cache privacy, configured admission and HTTPS authentication, tenant UID/cgroups and recovery, native public HTTP/TLS and certificate rotation, HTTP/3 Classic transport, private attachment delivery. Public Isekai and immutable Kage+ deployment use the separate exact registered Maseki gate. A failed area blocks promotion and requires a real fix or an explicit unsupported configuration boundary. The workflow adds no request-path feature, and passing its checks is not a guarantee of universal security.

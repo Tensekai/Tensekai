@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-static-routes-') as td:
     (pub/'link').symlink_to(pub/'docs',target_is_directory=True)
     (app/'Madosho.rules').write_text('Deny ^/blocked/home\\.htm$\nDeny ^/app/denied$\nDeny ^/downloads/denied\\.txt$\n')
     cfg=base/'worker.toml'
-    original=f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n[static]\n'
+    original=f'[server]\nlisten="127.0.0.1:{PORT}"\n[application]\nroot={json.dumps(str(app))}\n[php]\nentrypoints=[]\n[static]\n'
     cfg.write_text(original+'index_files=["home.htm","index.html"]\ndirectory_redirect=true\ndirectory_listing_prefixes=["/downloads/"]\nspa_prefixes=["/app/"]\nspa_index="/shell.html"\n[static.mime_types]\nxyz="application/x-example"\n')
     def get(path,method='GET',headers=None):
         c=http.client.HTTPConnection('127.0.0.1',PORT,timeout=5)

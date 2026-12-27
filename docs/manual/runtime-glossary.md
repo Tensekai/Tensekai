@@ -10,7 +10,7 @@ See [How Tensekai works](runtime-architecture.md) for a visual walkthrough. Use 
 | Kami | 神 | Management supervisor: site/satellite lifecycle, isolated application supervision, runtime catalog, worker generation and controlled restart. |
 | Madosho | 魔導書 | Case-sensitive application configuration file, no extension, in the appropriate private root. Declares Isekai, optional observer files, Kage and explicitly declared stream routes. |
 | Kage | 影 | Shadow restoration source: safely share proven identical read-only baseline pages while writable Zend heaps and request state remain private. This is not a shared mutable bootstrap. The full Blueprint experiment is not production-qualified. |
-| Maseki | 魔石 | The official Composer adapters, supplying the neutral application bootstrap and per-request dispatch contract for a framework. Each package lives in its own repository. Laravel and Symfony are qualified for the checkpoint; the framework-free PHP Maseki is in development. |
+| Maseki | 魔石 | The official Composer adapters, supplying the neutral application bootstrap and per-request dispatch contract for a framework. Each package lives in its own repository. Laravel and Symfony are qualified for the checkpoint; the framework-free PHP Maseki is qualified on the current candidate. |
 
 ## Technical mechanisms that need their own documentation
 
@@ -19,6 +19,7 @@ Use descriptive technical names until additional themed names are chosen. These 
 | Mechanism | Role / documentation |
 |---|---|
 | Classic | Ordinary PHP request lifecycle, no persistent Isekai application context; static files bypass PHP. |
+| Kage+ | 影+ | Startup-only memory optimization: share sealed, verified-zero restoration pages and reclaim neutral zero live pages before write tracking. All writable world state and per-request restoration remain private. Set `kage_plus=false` to retain the older Kage profile. |
 | Snapshot / K128 | Mandatory per-request restoration plus bounded tracked-write epochs, supplementary byte-level verification on configured samples. K128 means the epoch coverage mechanism, not request concurrency. See configuration and isolation contracts. |
 | Admission | Inspect approved entrypoint and Composer installed package ABI, respect Madosho and ownership boundaries. A client header cannot admit a snapshot. Failed admission before execution uses Classic; never replay an already dispatched request. |
 | Observer / hot deploy | Detect approved source changes, retire or refresh the affected app generation, avoid cross-application disruption. See Madosho and deployment manual. |

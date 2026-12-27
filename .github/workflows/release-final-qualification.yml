@@ -1,0 +1,77 @@
+name: Exact integrated release candidate qualification
+on:
+  push:
+    branches: [integration/release-final-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verified-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/verify-php-upstream.sh 8.5.14 1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e verified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-php-upstream
+          path: verified
+          if-no-files-found: error
+  inventory:
+    uses: ./.github/workflows/release-security-inventory.yml
+  canonical:
+    needs: verified-source
+    uses: ./.github/workflows/final-canonical-qualification.yml
+    with:
+      php_version: '8.5.14'
+      php_sha256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+      verified_source: true
+      rust_toolchain: '1.100.1'
+  other-php:
+    uses: ./.github/workflows/php-final-minor-pgo.yml
+  native-pgo:
+    uses: ./.github/workflows/native-distro-pgo.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      rust_toolchain: '1.100.1'
+  kage-plus:
+    needs: canonical
+    uses: ./.github/workflows/kage-plus-release-qualification.yml
+  public-managed:
+    needs: canonical
+    uses: ./.github/workflows/public-single-isekai.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+  protected:
+    needs: canonical
+    uses: ./.github/workflows/release-protected-qualification.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+  php-plain:
+    needs: other-php
+    uses: ./.github/workflows/php-final-minor-plain.yml
+  frameworks:
+    needs: [canonical, other-php]
+    uses: ./.github/workflows/final-framework-compatibility.yml
+  docker:
+    needs: [canonical, other-php]
+    uses: ./.github/workflows/final-docker-qualification.yml
+  apt:
+    needs: canonical
+    uses: ./.github/workflows/final-apt-qualification.yml
+    with:
+      core_tag: 'v0.3.0-rc.3'
+  appimage:
+    needs: canonical
+    uses: ./.github/workflows/final-appimage-qualification.yml
+    with:
+      core_tag: 'v0.3.0-rc.3'
+  native-packages:
+    needs: native-pgo
+    uses: ./.github/workflows/native-distro-final-packages.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      core_tag: 'v0.3.0-rc.3'

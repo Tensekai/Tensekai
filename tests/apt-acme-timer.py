@@ -2,7 +2,7 @@
 """Signed APT first-install, upgrade and coexistence on disposable GitHub VM only."""
 import hashlib,http.client,http.server,json,os,pathlib,pwd,shutil,socket,subprocess as sp,threading
 assert os.geteuid()==0 and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('TENSEKAI_DISPOSABLE_CI')=='1'
-V1='0.3.0~rc3.1';V2='0.3.0~rc3.2';expected_php='8.5.14'
+V1=os.environ.get('TENSEKAI_CANDIDATE_DEB_V1','0.3.0~rc3.1');V2=os.environ.get('TENSEKAI_CANDIDATE_DEB_V2','0.3.0~rc3.2');expected_php=os.environ.get('TENSEKAI_EXPECTED_PHP_VERSION','8.5.14')
 paths=[pathlib.Path(x) for x in ('/etc/tensekai','/var/lib/tensekai','/var/lib/tensekai-runtime','/var/www/tensekai','/opt/tensekai','/usr/bin/tensekai','/usr/local/bin/tensekai','/usr/lib/tensekai','/usr/lib/systemd/system/tensekai.service','/etc/systemd/system/tensekai.service')]
 assert not any(os.path.lexists(p) for p in paths),'preflight: unexpected existing installation'
 assert sp.run(['getent','passwd','tensekai-default']).returncode!=0

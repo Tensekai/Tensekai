@@ -1,0 +1,115 @@
+name: Exact native PGO candidate package lifecycle
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: true
+      core_tag:
+        type: string
+        required: true
+      php_version:
+        type: string
+        default: '8.5.14'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            dockerfile: packaging/native-distro/Arch.Dockerfile
+            backend: pacman
+          - distro: fedora44
+            dockerfile: packaging/native-distro/Fedora.Dockerfile
+            backend: rpm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-${{ matrix.distro }}
+          path: frozen
+      - name: Verify exact native PGO candidate and build package revisions
+        env:
+          CORE: ${{ inputs.candidate_sha }}
+          PHP_VERSION: ${{ inputs.php_version }}
+          CORE_TAG: ${{ inputs.core_tag }}
+          DISTRO: ${{ matrix.distro }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          test "$CORE" = "$GITHUB_SHA"
+          source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist
+          tar -xzf "$source" -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$CORE" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+          python3 scripts/core-release-version.py "$CORE_TAG" --php-version "$PHP_VERSION" > dist/version-map.json
+          docker build --pull -f "$DOCKERFILE" -t "tensekai-package:$DISTRO" packaging/native-distro
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work" --workdir /work -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" -e TENSEKAI_CORE_RELEASE_TAG="$CORE_TAG" -e BACKEND="$BACKEND" -e PHP_VERSION="$PHP_VERSION" "tensekai-package:$DISTRO" bash -c 'set -euo pipefail; groupadd -g "$BUILD_GID" tensekai-builder; useradd -u "$BUILD_UID" -g "$BUILD_GID" -m tensekai-builder; exec setpriv --reuid="$BUILD_UID" --regid="$BUILD_GID" --clear-groups --no-new-privs env HOME=/home/tensekai-builder bash -c '"'"'set -euo pipefail; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$PHP_VERSION"; manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256); bash scripts/package-native-distro.sh "$BACKEND" 1 "$manifest"; bash scripts/package-native-distro.sh "$BACKEND" 2 "$manifest"'"'"''
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-native-candidate-${{ matrix.distro }}
+          path: |
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/version-map.json
+          if-no-files-found: error
+  transaction:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [arch, fedora44]
+        test: [direct, signed-repository]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-native-candidate-${{ matrix.distro }}
+          path: frozen
+      - name: Build native disposable transaction image
+        env:
+          DISTRO: ${{ matrix.distro }}
+          TEST: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISTRO" == arch ]]; then file=Arch.Dockerfile; else file=Fedora.Dockerfile; fi
+          docker build --pull -f "packaging/native-distro/$file" -t "tensekai-test:$DISTRO" packaging/native-distro
+          if [[ "$DISTRO" == fedora44 && "$TEST" == signed-repository ]]; then
+            printf '%s\n' 'FROM tensekai-test:fedora44' 'RUN dnf -y install createrepo_c gnupg2 && dnf clean all' | docker build -t tensekai-signed:fedora44 -
+          fi
+      - name: Actual isolated package transaction
+        env:
+          CORE: ${{ inputs.candidate_sha }}
+          PHP_VERSION: ${{ inputs.php_version }}
+          DISTRO: ${{ matrix.distro }}
+          TEST: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISTRO" == arch ]]; then backend=pacman; pattern='*.pkg.tar.zst'; else backend=rpm; pattern='*.rpm'; fi
+          mapfile -t files < <(find frozen -name "$pattern" -type f | sort)
+          test "${#files[@]}" = 2
+          sha256sum "${files[@]}"
+          common=(docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION="$PHP_VERSION")
+          if [[ "$TEST" == direct ]]; then
+            "${common[@]}" "tensekai-test:$DISTRO" python3 -u tests/native-distro-package.py "$backend" "/work/${files[0]}" "/work/${files[1]}"
+          elif [[ "$DISTRO" == arch ]]; then
+            "${common[@]}" tensekai-test:arch bash tests/native-distro-signed-arch.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
+          else
+            "${common[@]}" tensekai-signed:fedora44 bash tests/native-distro-signed-rpm.sh "/work/${files[0]}" "/work/${files[1]}" "$CORE"
+          fi

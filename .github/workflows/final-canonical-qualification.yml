@@ -30,6 +30,9 @@ on:
       verified_source:
         type: boolean
         default: false
+      rust_toolchain:
+        type: string
+        default: ''
 env:
   TENSEKAI_PHP_VERSION: ${{ inputs.php_version || '8.5.14' }}
   TENSEKAI_PHP_SHA256: ${{ inputs.php_sha256 || '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e' }}
@@ -122,7 +125,14 @@ jobs:
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
       - name: Build default public release package and verify provenance
+        env:
+          RUSTUP_TOOLCHAIN: ${{ inputs.rust_toolchain }}
         run: |
+          set -euo pipefail
+          if [[ -n "$RUSTUP_TOOLCHAIN" ]]; then
+            [[ "$RUSTUP_TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
+          else unset RUSTUP_TOOLCHAIN; fi
           rustup component add llvm-tools-preview
           bash -n scripts/probe-product-pgo.sh
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go

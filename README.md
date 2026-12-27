@@ -31,6 +31,7 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | **Madosho** (魔導書) | The private application configuration file |
 | **Maseki** (魔石) | Official PHP application adapters, the magic stones that connect frameworks to Isekai |
 | **Kage** (影) | Read-only shared shadow restoration pages, with writable state kept private |
+| **Kage+** | Startup-only sealed zero-source sharing and verified-zero reclamation; selected for final qualification with unchanged per-request isolation |
 
 [Runtime glossary](docs/manual/runtime-glossary.md) · [How Tensekai works](docs/manual/runtime-architecture.md).
 

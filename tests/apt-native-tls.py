@@ -79,7 +79,7 @@ try:
     for host,directory,identity in [('first.tensekai.test',first,account),('second.tensekai.test',second,account2)]:
         for crt in (None,directory/'site.crt'):
             code,body,_=request(host,crt);assert code==200,(code,body)
-            data=json.loads(body);assert data['site']==host and data['version']=='8.5.14'
+            data=json.loads(body);assert data['site']==host and data['version']==os.environ.get('TENSEKAI_EXPECTED_PHP_VERSION','8.5.14')
             assert data['https']==('on' if crt else 'off'),data
             status=pathlib.Path('/proc')/str(data['pid'])/'status'
             assert next(l for l in status.read_text().splitlines() if l.startswith('Uid:')).split()[1]==str(identity.pw_uid)

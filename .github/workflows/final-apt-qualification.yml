@@ -1,0 +1,108 @@
+name: Exact final Debian package, native TLS and signed local APT lifecycle
+on:
+  workflow_call:
+    inputs:
+      core_tag:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          path: release
+      - name: Build two versioned Debian package candidates from the exact PGO artifact
+        env:
+          CORE_TAG: ${{ inputs.core_tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev dpkg-dev
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$GITHUB_SHA" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+          manifest=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+          for revision in 1 2; do
+            version=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision "$revision" | jq -r .debian)
+            bash scripts/package-deb.sh "$version" "$manifest"
+            test "$(dpkg-deb -f "dist/tensekai_${version}_amd64.deb" Version)" = "$version"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-debian-candidates
+          path: dist/*.deb
+          if-no-files-found: error
+  native-tls:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-debian-candidates
+          path: packages
+      - name: Primary TLS and independent site identities
+        env:
+          CORE_TAG: ${{ inputs.core_tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          v2=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision 2 | jq -r .debian)
+          pkg=$(find packages -name "tensekai_${v2}_amd64.deb" -type f)
+          test -f "$pkg"
+          sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 python3 -u tests/apt-native-tls.py "$pkg"
+  signed-apt-and-timer:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-debian-candidates
+          path: dist
+      - name: Build isolated signed local APT snapshot and exercise systemd
+        env:
+          CORE_TAG: ${{ inputs.core_tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y apt-utils dpkg-dev gnupg
+          v1=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision 1 | jq -r .debian)
+          v2=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision 2 | jq -r .debian)
+          for version in "$v1" "$v2"; do
+            test -f "dist/tensekai_${version}_amd64.deb"
+            tmp=$(mktemp -d)
+            dpkg-deb -x "dist/tensekai_${version}_amd64.deb" "$tmp"
+            jq -e --arg sha "$GITHUB_SHA" '.release==$sha' "$tmp/usr/lib/tensekai/release-manifest.json"
+            rm -rf -- "$tmp"
+          done
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="/tmp/tensekai-final-test-apt-$GITHUB_RUN_ID"
+          bash scripts/package-apt-repository.sh "$snapshot" noble "$fp" "dist/tensekai_${v1}_amd64.deb" "dist/tensekai_${v2}_amd64.deb"
+          sudo install -m 0644 "$snapshot/archive-keyring.gpg" /usr/share/keyrings/tensekai-ci-apt.gpg
+          printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-ci-apt.gpg] file:$snapshot noble main" | sudo tee /etc/apt/sources.list.d/tensekai-ci-apt.list
+          sudo apt-get update
+          sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 TENSEKAI_CANDIDATE_DEB_V1="$v1" TENSEKAI_CANDIDATE_DEB_V2="$v2" python3 -u tests/apt-acme-timer.py
