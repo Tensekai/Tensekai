@@ -101,6 +101,19 @@ Historical configurations are evidence, not instructions for a current installat
      6100 behind an existing reverse proxy. Nginx/Apache-fronted deployment is
      an optional coexistence profile documented in its own README section,
      not a requirement or the default architecture.
+   - Provide native per-virtual-host ACME integration with Let's Encrypt for
+     administrator-enabled automatic certificate issuance and renewal, with
+     a configurable ACME directory, staging/test mode, and explicit agreement
+     to the CA terms. Support HTTP-01 on port 80 for eligible public domains,
+     and manual certificate/key configuration (including externally managed
+     certificates). Do not request certificates during package installation,
+     and do not activate HTTPS for a host before a valid matching certificate
+     is available. Keep keys private, renew before expiry, reload updated
+     certificates atomically without interrupting unrelated sites, and log
+     issuance/renewal failures without exposing secrets. Test renewal and
+     failure handling against the staging CA; avoid unnecessary production
+     issuance and rate-limit consumption. Document DNS prerequisites and the
+     separate case where a front reverse proxy manages TLS itself.
    - On explicit start of the standard profile, check availability of the
      planned HTTP/HTTPS listeners, and check certificate/configuration readiness
      before activating TLS. If Apache, Nginx or any other process owns a
