@@ -2,7 +2,7 @@ name: Engineering Laravel comparator validation against previously published PHP
 on:
   push:
     branches: [integration/php-upstream-dynamic-qualification]
-    paths: ['.github/workflows/php-patch-laravel-published-canary.yml']
+    paths: ['.github/workflows/php-patch-laravel-published-canary.yml','tests/php-runtime-framework-patch-matched.py']
 permissions:
   contents: read
   actions: read
@@ -76,7 +76,7 @@ jobs:
           docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h127.0.0.1 -p15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
           export TENSEKAI_BENCH_DSN='pgsql:host=127.0.0.1;port=15432;dbname=tensekai_ci;sslmode=disable' TENSEKAI_BENCH_USER=tensekai_ci TENSEKAI_BENCH_PASSWORD=tensekai-runtime-ci-test-only TENSEKAI_BENCH_SEED=disposable-only TENSEKAI_BENCH_PERSISTENT=0
           candidate/php-cli -n applications/mysql-benchmark/seed.php
-      - name: Four matched repetitions and real one millisecond database latency
+      - name: Five paired ten-second repetitions and real one millisecond database latency
         env:
           FRAMEWORK: ${{ matrix.framework }}
           MODE: ${{ matrix.mode }}

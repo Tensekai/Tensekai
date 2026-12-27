@@ -253,7 +253,8 @@ jobs:
                   assert (c["framework"],c["mode"])==(row["framework"],row["mode"])
                   assert c["passed"] is True and c["rps_ratio"]>=.99 and c["p99_ratio"]<=1.10
                   for arm in ("baseline","candidate"):
-                      assert len(c[arm])==4 and all(v["bad"]==0 and v["requests"]==v["checked"] and v["requests"]>0 for v in c[arm])
+                      assert row['repetitions']==5 and row['measurement_seconds']==10
+                      assert len(c[arm])==5 and all(v["bad"]==0 and v["requests"]==v["checked"] and v["requests"]>0 for v in c[arm])
           pathlib.Path("framework-patch-evidence.json").write_text(json.dumps(rows,indent=2))
           PY
           mkdir -p publish

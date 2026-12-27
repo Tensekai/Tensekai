@@ -34,7 +34,7 @@ cases=[('/probe?bench=1',json.dumps(probe,separators=(',',':'))),('/db/user','{"
 rows=[]
 for path,expected in cases:
     pair={'framework':framework,'mode':mode,'route':path,'baseline':[],'candidate':[]}
-    for repetition in range(4):
+    for repetition in range(5):
         order=[('baseline',baseline),('candidate',candidate)]
         if repetition%2:order.reverse()
         for arm,runtime in order:
@@ -73,9 +73,9 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
                             except OSError:time.sleep(.15)
                         url=f'http://127.0.0.1:{port}{path}'
                         cmd=['taskset','-c',loadcpu,str(load),url,'GET',expected,'64']
-                        warm=sp.check_output([*cmd,'2'],text=True,timeout=30)
+                        warm=sp.check_output([*cmd,'3'],text=True,timeout=30)
                         assert re.search(r'bad=0\b',warm),warm
-                        result=sp.check_output([*cmd,'6'],text=True,timeout=60)
+                        result=sp.check_output([*cmd,'10'],text=True,timeout=60)
                         values={k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',result)}
                         assert values['bad']==0 and values['requests']==values['checked'] and values['requests']>0,result
                         values['rps']=values['requests']*1e6/values['duration_us'];pair[arm].append(values)
@@ -89,6 +89,6 @@ $app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();"""
     pair['p99_ratio']=statistics.median(b['p99_us']/max(1,a['p99_us']) for a,b in zip(pair['baseline'],pair['candidate']))
     pair['passed']=pair['rps_ratio']>=.99 and pair['p99_ratio']<=1.10
     print(json.dumps(pair),flush=True);rows.append(pair)
-result={'baseline_php':old_version,'candidate_php':new_version,'framework':framework,'mode':mode,'service_cpus':service,'load_cpus':loadcpu,'db_cpus':dbcpu,'cases':rows}
+result={'baseline_php':old_version,'candidate_php':new_version,'framework':framework,'mode':mode,'service_cpus':service,'load_cpus':loadcpu,'db_cpus':dbcpu,'repetitions':5,'measurement_seconds':10,'cases':rows}
 (out/'framework-patch-matched.json').write_text(json.dumps(result,indent=2))
 assert len(rows)==2 and all(x['passed'] for x in rows),'Matched framework patch performance failed'
