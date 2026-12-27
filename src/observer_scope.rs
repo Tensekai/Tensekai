@@ -40,6 +40,7 @@ fn extra_path(s: &str) -> io::Result<PathBuf> {
 pub(crate) struct Settings {
     pub isekai: Option<bool>,
     pub kage: Option<bool>,
+    pub kage_plus: Option<bool>,
     pub streaming_routes: Vec<String>,
     pub extra: Vec<PathBuf>,
 }
@@ -50,7 +51,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
         Err(_) => {
             let declared = source.lines().map(str::trim).any(|line| {
                 line.split_once('=').is_some_and(|(k, _)| {
-                    matches!(k.trim(), "isekai" | "\"isekai\"" | "'isekai'" | "kage" | "\"kage\"" | "'kage'")
+                    matches!(k.trim(), "isekai" | "\"isekai\"" | "'isekai'" | "kage" | "\"kage\"" | "'kage'" | "kage_plus" | "\"kage_plus\"" | "'kage_plus'")
                 }) || line.starts_with("[observer") || line.split_once('=').is_some_and(|(k,_)|matches!(k.trim(),"streaming_routes"|"\"streaming_routes\""|"'streaming_routes'"))
             });
             return if declared { Err(invalid("invalid observer Madosho")) }
@@ -59,7 +60,9 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     };
     let isekai = value.get("isekai").map(|v| v.as_bool().ok_or_else(|| invalid("isekai must be boolean"))).transpose()?;
     let kage=value.get("kage").map(|v|v.as_bool().ok_or_else(||invalid("kage must be boolean"))).transpose()?;
-    if kage.is_some()&&isekai!=Some(true){return Err(invalid("kage requires isekai=true"));}
+    let kage_plus=value.get("kage_plus").map(|v|v.as_bool().ok_or_else(||invalid("kage_plus must be boolean"))).transpose()?;
+    if (kage.is_some()||kage_plus.is_some())&&isekai!=Some(true){return Err(invalid("Kage requires isekai=true"));}
+    if kage==Some(false)&&kage_plus==Some(true){return Err(invalid("kage_plus=true requires Kage"));}
     let mut streaming_routes=value.get("streaming_routes").map(|v|{
         let routes=v.as_array().ok_or_else(||invalid("streaming_routes must be an array"))?;
         if routes.len()>64{return Err(invalid("too many streaming routes"))}
@@ -91,6 +94,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     Ok(Settings {
         isekai,
         kage,
+        kage_plus,
         streaming_routes,
         extra: extra.iter().map(|s| extra_path(s)).collect::<io::Result<_>>()?,
     })
@@ -100,8 +104,8 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
 // authority, and unrelated/unknown declarations remain unqualified.
 pub(crate) fn observer_opt_in(source: &str) -> bool {
     source.parse::<toml::Table>().ok().is_some_and(|table| {
-        (table.contains_key("observer")||table.contains_key("kage")||table.contains_key("streaming_routes"))
-            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer" | "kage" | "streaming_routes"))
+        (table.contains_key("observer")||table.contains_key("kage")||table.contains_key("kage_plus")||table.contains_key("streaming_routes"))
+            && table.keys().all(|k| matches!(k.as_str(), "isekai" | "observer" | "kage" | "kage_plus" | "streaming_routes"))
             && parse(source).is_ok_and(|settings| settings.isekai == Some(true))
     })
 }
@@ -217,6 +221,11 @@ mod tests {
         assert!(observer_opt_in("isekai=true\nkage=false"));
         assert_eq!(parse("isekai=true\nkage=false").unwrap().kage,Some(false));
         assert!(parse("isekai=false\nkage=true").is_err());
+        assert!(observer_opt_in("isekai=true\nkage_plus=false"));
+        assert_eq!(parse("isekai=true\nkage_plus=false").unwrap().kage_plus,Some(false));
+        assert!(parse("isekai=false\nkage_plus=true").is_err());
+        assert!(parse("isekai=true\nkage=false\nkage_plus=true").is_err());
+        assert!(!observer_opt_in("isekai=true\nkage_plus='true'"));
         assert!(!observer_opt_in("isekai=true\n[observer]\nextra_files=[\"../outside.php\"]"));
         assert!(!observer_opt_in("isekai=true\nunknown=true\n[observer]"));
         assert!(!observer_opt_in("isekai=false\n[observer]"));

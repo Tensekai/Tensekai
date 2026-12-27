@@ -1189,13 +1189,17 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // First production qualification is confined to one unprivileged app
     // process; mixed mounts are left on Classic until separately qualified.
     let selected_snapshot_script=if scripts.len()==1{scripts.values().next().cloned()}else{default_script.clone()};
+    // Public ingress retains its qualified HTTP/TLS parent. An admitted
+    // single application uses the same private child boundary as mixed
+    // mounts; never relax direct snapshot transport requirements.
+    let private_app_transport=public_tls||public_http||pending_tls;
     let mut snapshot_input=None;
     if cfg!(feature="probe-owner-integration")&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none() {
         if let Some(script)=selected_snapshot_script.as_ref(){
             let root_fd=std::fs::File::open(&root)?;
             if let Some(requested)=admission_watch::snapshot_mode_requested(&root_fd,&script.mode_path){
                 inline_persistent=false;persistent_auto=false;
-                if requested&&scripts.len()==1&&unsafe{libc::geteuid()}!=0{
+                if requested&&scripts.len()==1&&!private_app_transport&&unsafe{libc::geteuid()}!=0{
                     use std::os::unix::fs::MetadataExt;
                     let executable=std::fs::canonicalize(std::env::current_exe()?)?;
                     let runtime_dir=executable.parent().ok_or("runtime directory")?;
@@ -1224,7 +1228,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     // The satellite retains its ordinary Classic owner and routes approved
     // Isekai entrypoints to private children. One-app fast path is unchanged.
     #[cfg(feature="probe-owner-integration")]
-    let app_fleet=if scripts.len()>1&&app_ipc_sock.is_none()&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()&&unsafe{libc::geteuid()}!=0{
+    let app_fleet=if (scripts.len()>1||private_app_transport)&&app_ipc_sock.is_none()&&std::env::var_os("TENSEKAI_CI_PROBE_OWNER").is_none()&&unsafe{libc::geteuid()}!=0{
         use std::os::unix::fs::MetadataExt;
         let executable=std::fs::canonicalize(std::env::current_exe()?)?;
         let runtime_dir=executable.parent().ok_or("runtime directory")?;
@@ -1876,8 +1880,6 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if let (Some(endpoint),Some(log))=(metrics_endpoint,app.logging.as_ref()){
             tokio::spawn(endpoint.serve(log.counters.clone(),app.admission.clone(),inflight));
         }
-        // SAFETY: shutdown::reserve returns an OwnedFd moved into this
-        // registration; the signalfd has no independent closer.
         let shutdown_fd=unsafe{tokio::io::unix::AsyncFd::register(shutdown_fd)}.map_err(|e|e.into_parts().1)?;
         let mut http3_guard:Option<http3_ingress::Running>=None;
         // Preserve the ordinary Axum serving path when no per-connection cap is configured.

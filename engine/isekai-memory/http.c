@@ -237,7 +237,7 @@ extern int pr_pg_enable_product_async_reset(void);
  * override, and the path is the exact validated application entrypoint. */
 static size_t tensei_logical_read_post(char *dst,size_t max);
 int tensei_global_init_product(const char *ini,const char *bootstrap,int kage,int streaming){
-    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage!=0&&kage!=1)||(streaming!=0&&streaming!=1))return 0;
+    if(product_snapshot_profile||!bootstrap||bootstrap[0]!='/'||(kage<0||kage>2)||(streaming!=0&&streaming!=1))return 0;
     size_t n=strlen(bootstrap);if(!n||n>4096)return 0;
     unsigned char entry_digest[SHA256_DIGEST_LENGTH];
     if(!SHA256((const unsigned char*)bootstrap,n,entry_digest))return 0;
@@ -259,6 +259,7 @@ int tensei_global_init_product(const char *ini,const char *bootstrap,int kage,in
     *out++='\'';*out++=';';*out=0;
     if(!pr_pg_enable_product_async_reset()){free(product_bootstrap_eval);product_bootstrap_eval=NULL;return 0;}
     shared_image_enabled=kage!=0;
+    kage_plus_enabled=kage==2;
     product_snapshot_profile=true;
     php_embed_module.read_post=tensei_logical_read_post;
     native_stream_enabled=streaming!=0;

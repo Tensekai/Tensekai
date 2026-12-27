@@ -502,14 +502,102 @@ static void epoch_selftest(arena *a){
     epoch_clear(a);
     fprintf(stderr,"TENSEI_EPOCH_SELFTEST_OK K=%u\n",epoch_k);
 }
+#ifdef TENSEKAI_PRODUCT_PROBE
+/* Startup-only Kage+ selection. The existing sealed baseline and tracked
+ * reset remain authoritative. No environment override. */
+static bool shared_image_enabled,kage_plus_enabled;
+static bool kage_pte_present(int fd,const void *address){
+    uint64_t value=0;
+    off_t offset=(off_t)(((uintptr_t)address/4096)*sizeof(value));
+    ssize_t n;
+    do{n=pread(fd,&value,sizeof(value),offset);}while(n<0&&errno==EINTR);
+    CHECK(n==(ssize_t)sizeof(value),"Kage+ pagemap presence");
+    return (value>>63)!=0; /* only the present bit; never inspect PFNs */
+}
+static void kage_scratch_arm(arena *a,void *base){
+    struct uffdio_writeprotect wp={.range={.start=(uintptr_t)base,.len=4*4096},.mode=UFFDIO_WRITEPROTECT_MODE_WP};
+    CHECK(ioctl(a->uffd,UFFDIO_WRITEPROTECT,&wp)==0,"Kage+ scratch writeprotect");
+}
+static void kage_scratch_scan(arena *a,void *base,unsigned expected){
+    struct page_region regions[4]={0};
+    struct pm_scan_arg scan={
+        .size=sizeof(scan),.flags=PM_SCAN_CHECK_WPASYNC,
+        .start=(uintptr_t)base,.end=(uintptr_t)base+4*4096,
+        .vec=(uintptr_t)regions,.vec_len=4,
+        .category_mask=PAGE_IS_WRITTEN,.return_mask=PAGE_IS_WRITTEN
+    };
+    int n=ioctl(a->pagemap,PAGEMAP_SCAN,&scan);
+    CHECK(n>=0&&n<=4&&scan.walk_end==scan.end&&ranges_valid(regions,(size_t)n,scan.start,scan.end),"Kage+ scratch complete scan");
+    unsigned actual=0;
+    for(int i=0;i<n;i++)for(uintptr_t p=regions[i].start;p<regions[i].end;p+=4096)actual|=1u<<((p-scan.start)/4096);
+    CHECK(actual==expected,"Kage+ scratch dirty sequence");
+}
+static _Thread_local bool kage_sparse_kernel_verified;
+static void kage_sparse_kernel_selftest(arena *a){
+    if(kage_sparse_kernel_verified)return;
+    void *region=mmap(NULL,4*4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    CHECK(region!=MAP_FAILED&&madvise(region,4*4096,MADV_NOHUGEPAGE)==0,"Kage+ scratch anonymous reserve");
+    volatile unsigned char *p=region;
+    p[0]=0x29; /* genuinely populated */
+    CHECK(p[2*4096]==0,"Kage+ scratch read-zero");
+    CHECK(kage_pte_present(a->pagemap,region)&&
+          !kage_pte_present(a->pagemap,(const unsigned char*)region+4096)&&
+          !kage_pte_present(a->pagemap,(const unsigned char*)region+3*4096),"Kage+ scratch initially missing");
+    struct uffdio_register reg={.range={.start=(uintptr_t)region,.len=4*4096},.mode=UFFDIO_REGISTER_MODE_WP};
+    CHECK(ioctl(a->uffd,UFFDIO_REGISTER,&reg)==0,"Kage+ scratch register");
+    kage_scratch_arm(a,region);kage_scratch_scan(a,region,0);
+    p[4096]=0x53;                /* first write without an earlier read */
+    kage_scratch_scan(a,region,2);
+    p[0]=0x17;p[2*4096]=0x33;p[3*4096]=0x41;p[3*4096]=0;
+    kage_scratch_scan(a,region,15); /* write-then-undo must still be dirty */
+    p[0]=0x29;p[4096]=0;p[2*4096]=0;
+    kage_scratch_arm(a,region);kage_scratch_scan(a,region,0);
+    p[4096]=0x11;kage_scratch_scan(a,region,2);
+    p[4096]=0;kage_scratch_arm(a,region);kage_scratch_scan(a,region,0);
+    struct uffdio_range range={.start=(uintptr_t)region,.len=4*4096};
+    CHECK(ioctl(a->uffd,UFFDIO_UNREGISTER,&range)==0&&munmap(region,4*4096)==0,"Kage+ scratch release");
+    kage_sparse_kernel_verified=true;
+    fprintf(stderr,"TENSEKAI_KAGE_PLUS_SPARSE_KERNEL_OK owner=%u\n",owner_rank);
+}
+/* Only full, independently verified zero pages in the owned anonymous live
+ * mapping, before UFFD registration. Never reclaim an active epoch or the
+ * immutable restoration source. This requires the Kage+ startup profile. */
+static size_t kage_zero_pages(arena *a,bool reclaim){
+    static const unsigned char zero[4096]={0};
+    CHECK(resident_reset&&a->resident_image&&a->track_base==a->base-a->prefix&&
+          a->prefix<=a->reserved_prefix&&a->image_len<=CAPACITY+a->prefix,"Kage+ owned live image bounds");
+    size_t pages=a->image_len/4096,count=0,run=0;
+    for(size_t i=0;i<=pages;i++){
+        bool is_zero=i<pages&&!memcmp(a->resident_image+i*4096,zero,sizeof(zero));
+        if(is_zero){
+            CHECK(!memcmp(a->track_base+i*4096,zero,sizeof(zero)),"Kage+ live zero equality");
+            if(!run)run=i+1;
+            ++count;
+        }else if(run){
+            if(reclaim)CHECK(madvise(a->track_base+(run-1)*4096,(i-(run-1))*4096,MADV_DONTNEED)==0,"Kage+ pre-arm zero reclaim");
+            run=0;
+        }
+    }
+    if(reclaim)CHECK(!memcmp(a->track_base,a->resident_image,a->image_len),"Kage+ pre-arm full equality");
+    return count;
+}
+#endif
 static void tracked_setup(arena *a){
     CHECK(sysconf(_SC_PAGESIZE)==4096,"tracked 4K pages");
     if(!a->image_len)a->image_len=a->baseline;
     a->tracked_len=(a->image_len+4095)&~(size_t)4095;
     CHECK(a->tracked_len<=CAPACITY+a->prefix,"tracked length");
     CHECK(madvise(a->track_base,a->tracked_len,MADV_NOHUGEPAGE)==0,"tracked no hugepage");
-    for(size_t off=0;off<a->tracked_len;off+=4096){
-        volatile unsigned char *p=a->track_base+off;unsigned char v=*p;*p=v;
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(kage_plus_enabled){
+        size_t reclaimed=kage_zero_pages(a,true);
+        fprintf(stderr,"TENSEKAI_KAGE_PLUS_RECLAIM owner=%u world=%d zero_pages=%zu\n",owner_rank,a->marker,reclaimed);
+    }else
+#endif
+    {
+        for(size_t off=0;off<a->tracked_len;off+=4096){
+            volatile unsigned char *p=a->track_base+off;unsigned char v=*p;*p=v;
+        }
     }
     a->uffd=(int)syscall(SYS_userfaultfd,O_CLOEXEC|O_NONBLOCK|UFFD_USER_MODE_ONLY);
     CHECK(a->uffd>=0,"tracked userfaultfd unavailable");
@@ -520,6 +608,9 @@ static void tracked_setup(arena *a){
     CHECK(ioctl(a->uffd,UFFDIO_REGISTER,&reg)==0,"tracked register");
     a->pagemap=open("/proc/self/pagemap",O_RDONLY|O_CLOEXEC);
     CHECK(a->pagemap>=0,"tracked pagemap open");
+#ifdef TENSEKAI_PRODUCT_PROBE
+    if(kage_plus_enabled)kage_sparse_kernel_selftest(a);
+#endif
     a->dirty_capacity=a->tracked_len/4096;
     a->dirty_regions=calloc(a->dirty_capacity,sizeof(*a->dirty_regions));
     CHECK(a->dirty_regions,"tracked region vector");
@@ -748,10 +839,10 @@ static void require_no_native_leases(void){
 #endif
 #ifdef TENSEKAI_PRODUCT_PROBE
 /* Read-only restoration source only. The live Zend arena remains anonymous,
- * private, writable and resident. No COW mapping or per-request reclaim. */
-static bool shared_image_enabled;
+ * private and writable; only verified-zero pages may be reclaimed at startup.
+ * No COW mapping or per-request reclaim. */
 static pthread_mutex_t shared_image_lock=PTHREAD_MUTEX_INITIALIZER;
-static int shared_image_fd=-1;
+static int shared_image_fd=-1,shared_zero_fd=-1;
 static const unsigned char *shared_image_ref;
 static size_t shared_image_len;
 static void shared_image_shutdown(void){
@@ -759,6 +850,7 @@ static void shared_image_shutdown(void){
     CHECK(munmap((void *)shared_image_ref,shared_image_len)==0,"shared reference unmap");
     CHECK(close(shared_image_fd)==0,"shared reference close");
     shared_image_fd=-1;shared_image_ref=NULL;shared_image_len=0;
+    if(shared_zero_fd>=0){CHECK(close(shared_zero_fd)==0,"shared zero close");shared_zero_fd=-1;}
 }
 static void write_baseline_range(arena *a,size_t off,size_t end){
     while(off<end){
@@ -767,14 +859,48 @@ static void write_baseline_range(arena *a,size_t off,size_t end){
         CHECK(n>0,"write baseline");off+=(size_t)n;
     }
 }
+/* Each selected full zero page resolves to the same immutable sealed
+ * zero object at offset zero. It never needs a private backing copy.
+ * Map only inside a freshly owned source mapping, never the live arena. */
+static void map_sealed_zero_runs(unsigned char *image,const unsigned char *zero,size_t pages){
+    if(!zero)return;
+    CHECK(shared_zero_fd>=0,"shared sealed zero descriptor");
+    for(size_t i=0;i<pages;){
+        if(!zero[i]){++i;continue;}
+        size_t end=i+1;while(end<pages&&zero[end])++end;
+        size_t len=(end-i)*4096;
+        CHECK(len<=CAPACITY+ALIGN,"sealed zero bounds");
+        void *p=mmap(image+i*4096,len,PROT_READ,MAP_SHARED|MAP_FIXED,shared_zero_fd,0);
+        CHECK(p==image+i*4096,"sealed zero source mapping");
+        i=end;
+    }
+}
 static void seal_shared_image(arena *a,int id){
     enum { PAGE=4096, MAX_RUNS=128 };
     const size_t pages=a->image_len/PAGE;
     unsigned char *same=calloc(pages?pages:1,1);CHECK(same,"shared baseline bitmap");
-    size_t identical=0,mapped=0,runs=0;
+    size_t identical=0,mapped=0,runs=0,zero_count=0,zero_runs=0;
+    unsigned char *zero=NULL;
+    if(kage_plus_enabled){
+        static const unsigned char empty[PAGE]={0};
+        zero=calloc(pages?pages:1,1);CHECK(zero,"sealed zero bitmap");
+        for(size_t i=0;i<pages;){
+            if(memcmp(a->track_base+i*PAGE,empty,PAGE)){++i;continue;}
+            if(zero_runs==MAX_RUNS)break;
+            size_t end=i+1;while(end<pages&&!memcmp(a->track_base+end*PAGE,empty,PAGE))++end;
+            memset(zero+i,1,end-i);zero_count+=end-i;++zero_runs;i=end;
+        }
+    }
     CHECK(!pthread_mutex_lock(&shared_image_lock),"shared reference lock");
+    if(zero&&shared_zero_fd<0){
+        shared_zero_fd=memfd_create("isekai-zend-zero",MFD_CLOEXEC|MFD_ALLOW_SEALING);
+        CHECK(shared_zero_fd>=0&&ftruncate(shared_zero_fd,CAPACITY+ALIGN)==0,"sealed zero object");
+        const int seals=F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL;
+        CHECK(fcntl(shared_zero_fd,F_ADD_SEALS,seals)==0&&fcntl(shared_zero_fd,F_GET_SEALS)==seals,"sealed zero integrity");
+    }
     if(shared_image_ref){
         for(size_t i=0;i<pages&&i<shared_image_len/PAGE;i++){
+            if(zero&&zero[i])continue;
             if(memcmp(a->track_base+i*PAGE,shared_image_ref+i*PAGE,PAGE))continue;
             ++identical;
             if(i==0||!same[i-1]){
@@ -785,8 +911,9 @@ static void seal_shared_image(arena *a,int id){
         }
     }
     for(size_t i=0;i<pages;){
-        size_t end=i+1;while(end<pages&&same[end]==same[i])++end;
-        if(!same[i])write_baseline_range(a,i*PAGE,end*PAGE);
+        bool skip=same[i]||(zero&&zero[i]);
+        size_t end=i+1;while(end<pages&&(bool)(same[end]||(zero&&zero[end]))==skip)++end;
+        if(!skip)write_baseline_range(a,i*PAGE,end*PAGE);
         i=end;
     }
     write_baseline_range(a,pages*PAGE,a->image_len);
@@ -796,7 +923,9 @@ static void seal_shared_image(arena *a,int id){
         CHECK(!fcntl(shared_image_fd,F_SETFD,FD_CLOEXEC),"shared reference cloexec");
         shared_image_len=a->image_len;
         void *reference=mmap(NULL,shared_image_len,PROT_READ,MAP_SHARED,shared_image_fd,0);
-        CHECK(reference!=MAP_FAILED,"shared reference readonly");shared_image_ref=reference;
+        CHECK(reference!=MAP_FAILED,"shared reference readonly");
+        map_sealed_zero_runs(reference,zero,pages);
+        shared_image_ref=reference;
     }
     CHECK(!pthread_mutex_unlock(&shared_image_lock),"shared reference unlock");
     unsigned char *image=mmap(NULL,a->image_len,PROT_READ,MAP_SHARED,a->fd,0);
@@ -809,10 +938,12 @@ static void seal_shared_image(arena *a,int id){
         }
         i=end;
     }
+    map_sealed_zero_runs(image,zero,pages);
     CHECK(!memcmp(image,a->track_base,a->image_len),"deduplicated baseline byte equality");
     a->resident_image=image;
     fprintf(stderr,"TENSEKAI_KAGE_BASELINE owner=%u slot=%d pages=%zu identical=%zu shared=%zu runs=%zu\n",owner_rank,id,pages,identical,mapped,runs);
-    free(same);
+    if(zero)fprintf(stderr,"TENSEKAI_KAGE_PLUS_SEALED_ZERO owner=%u world=%d pages=%zu runs=%zu\n",owner_rank,id,zero_count,zero_runs);
+    free(zero);free(same);
 }
 #endif
 static void seal(arena *a,int id){

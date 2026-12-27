@@ -1,0 +1,94 @@
+name: Kage+ production candidate matched and all-world qualification
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: matched-laravel
+            framework: laravel
+            adapter: c16411eed672c1606419e85afbd20b8b5ebbb8c3
+            fixture: scripts/stage2-metadata-fixture.sh
+          - test: matched-symfony
+            framework: symfony
+            adapter: d5afea309e3e4d7c264597b12f523e22c8e990bc
+            fixture: scripts/stage3-symfony-fixture.sh
+          - test: wide-laravel
+            framework: laravel
+            adapter: c16411eed672c1606419e85afbd20b8b5ebbb8c3
+            fixture: scripts/stage2-metadata-fixture.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.adapter }}
+          path: _official_adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 52128318792
+          github-token: ${{ github.token }}
+          path: frozen-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          github-token: ${{ github.token }}
+          path: candidate-release
+      - name: Exact manifest, package and fixture
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/kage-plus-release-matched.py tests/kage-plus-release-wide.py
+          for arm in frozen candidate; do
+            (cd "$arm-release"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+            mkdir -p "$arm"; tar -xzf "$arm-release/tensekai-linux-x86_64.tar.gz" -C "$arm" --strip-components=1
+            (cd "$arm"; sha256sum -c release-manifest.sha256)
+            test "$("$arm/tensekai-runtime" --php-version)" = 8.5.14
+            test "$(sha256sum "$arm/tensekai-runtime" | cut -d' ' -f1)" = "$(jq -r '.files["tensekai-runtime"].sha256' "$arm/release-manifest.json")"
+          done
+          jq -e '.release=="e1310221cb9bfd84c724231c9086a1419feb43e8"' frozen/release-manifest.json
+          jq -e --arg sha "$GITHUB_SHA" '.release==$sha' candidate/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          mkdir -p results
+      - name: Prepare identical real Laravel and indexed PostgreSQL fixture
+        env:
+          SQL_RELEASE_MATRIX: "1"
+          SQL_COMPARE_OWNERS: "1"
+          SQL_PG_MAX_CONNECTIONS: "200"
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_official_adapter
+        run: bash "${{ matrix.fixture }}" "${{ matrix.framework }}" postgres "$PWD/candidate" "$PWD/results"
+      - name: Exact candidate, longer matched or all-world workload
+        env:
+          TEST: ${{ matrix.test }}
+          FRAMEWORK: ${{ matrix.framework }}
+        run: |
+          set -euo pipefail
+          trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+          bash scripts/probe-db-delay.sh apply postgres 5000
+          if [[ "$TEST" == wide-laravel ]]; then
+            python3 -u tests/kage-plus-release-wide.py "$PWD/frozen" "$PWD/candidate" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results"
+          else
+            python3 -u tests/kage-plus-release-matched.py "$PWD/frozen" "$PWD/candidate" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results" sparse-source-zero "$FRAMEWORK"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kage-plus-release-${{ matrix.test }}
+          path: results
+          if-no-files-found: warn
+      - name: Stop disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true

@@ -1,0 +1,37 @@
+name: Integrated Kage+ and dependency release candidate
+on:
+  push:
+    branches: [integration/release-candidate-kage-plus]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/verify-php-upstream.sh 8.5.14 1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e verified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-php-upstream
+          path: verified
+          if-no-files-found: error
+  qualify:
+    needs: verify-source
+    uses: ./.github/workflows/final-canonical-qualification.yml
+    with:
+      php_version: '8.5.14'
+      php_sha256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+      verified_source: true
+  kage-plus:
+    needs: qualify
+    uses: ./.github/workflows/kage-plus-release-qualification.yml
+  native-ingress:
+    needs: qualify
+    uses: ./.github/workflows/public-single-isekai.yml
+    with:
+      candidate_sha: ${{ github.sha }}

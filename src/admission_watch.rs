@@ -92,7 +92,7 @@ fn requested(bytes: &[u8]) -> bool {
 /// application code and never authorizes replay after a handler starts.
 pub(crate) struct SnapshotDeclaration {
     pub adapter:&'static str,
-    pub kage:bool,
+    pub kage:u8,
     pub streaming_routes:Vec<String>,
     pub digest:[u8;32],
     mode:Identity,
@@ -118,7 +118,8 @@ pub(crate) fn discover_snapshot(root:&File,mode_path:&Path,script_path:&Path,php
     let mode_bytes=read_current(root,mode_path,mode,MODE_MAX)?;
     if !requested(&mode_bytes){return None}
     let settings=crate::observer_scope::parse(std::str::from_utf8(&mode_bytes).ok()?).ok()?;
-    let kage=settings.kage.unwrap_or(true);
+    // 0: private baseline; 1: Kage; 2: Kage+ (default).
+    let kage=if !settings.kage.unwrap_or(true){0}else if settings.kage_plus.unwrap_or(true){2}else{1};
     let script=stamp(root,script_path)?;
     let source=read_current(root,script_path,script,SOURCE_MAX)?;
     let adapter=crate::admission_shadow::inspect_snapshot_adapter(php,&source).ok()??;
