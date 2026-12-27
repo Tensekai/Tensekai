@@ -50,6 +50,13 @@ fn main() {
     let lib = [prefix.join("lib/libphp.a"), prefix.join("lib64/libphp.a")].into_iter()
         .find(|p| p.is_file()).expect("static libphp.a missing");
     println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--export-dynamic");
+    // PHP 8.4's separate OPcache IR JIT imports the real upstream GDB
+    // descriptor from Zend. A static archive otherwise discards the
+    // unreferenced object when linking the embedded executable.
+    let php_version = config(&cfg, "--version");
+    if php_version.trim().starts_with("8.4.") {
+        println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--undefined=__jit_debug_descriptor");
+    }
     for symbol in ["PQconnectdb","PQconnectdbParams","PQconnectStart","PQconnectStartParams","PQfinish","PQreset","PQresetStart","PQtrace","PQsetNoticeProcessor","PQsetNoticeReceiver","PQexec","PQexecParams","PQprepare","PQexecPrepared"] {
         println!("cargo:rustc-link-arg-bin=tensekai-runtime=-Wl,--wrap={symbol}");
     }

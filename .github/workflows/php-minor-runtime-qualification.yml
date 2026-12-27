@@ -27,8 +27,8 @@ jobs:
             sha256: 'c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415'
           - version: '8.4.29'
             sha256: 'f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47'
-          - version: '8.6.1'
-            sha256: '0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd'
+          # PHP 8.6.1 already passed all native gates at 854ab92b (run 52103259077).
+          # This retry changes only the pre-8.5 OPcache DSO path.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -103,6 +103,17 @@ jobs:
           if "$RUNNER_TEMP/sdk/bin/php" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
             opcache="$("$PHP_CONFIG" --extension-dir)/opcache.so"
             test -f "$opcache"
+            # The DSO must resolve the current TSRM world rather than own a
+            # separate OS-thread cache of a previously selected world.
+            nm -a "$opcache" > results/opcache-symbols.txt
+            if grep -Eq '[[:space:]]_tsrm_ls_cache$' results/opcache-symbols.txt; then
+              echo "Legacy OPcache retains a private TSRM cache" >&2; exit 1
+            fi
+            if [[ "$TENSEKAI_PHP_VERSION" == 8.4.* ]]; then
+              nm -D target/release/tensekai-runtime > results/runtime-dynamic-symbols.txt
+              grep -Eq '[[:space:]][DB][[:space:]]__jit_debug_descriptor$' results/runtime-dynamic-symbols.txt
+              grep -Eq '[[:space:]]T[[:space:]]__jit_debug_register_code$' results/runtime-dynamic-symbols.txt
+            fi
             cp "$opcache" runtime-artifact/opcache.so
             (cd runtime-artifact; sha256sum opcache.so >> SHA256SUMS)
           fi

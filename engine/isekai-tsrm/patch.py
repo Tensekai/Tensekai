@@ -181,6 +181,27 @@ print('ISEKAI_TSRM_FIBER_GUARD_PATCH_OK')
 # is the recovery boundary. Leave stock behavior intact for all other runs.
 p=root/'ext/opcache/ZendAccelerator.c'
 s=p.read_text()
+# Legacy OPcache is a DSO and explicitly enumerates supported web SAPIs.
+# Register our real SAPI name, not a spoofed CLI/FPM name. Its private TLS
+# cache must not retain the previously selected owner world. Use the normal
+# upstream dynamic TSRM lookup for this DSO, without changing built-in PHP
+# extensions or the PHP >=8.5 builtin OPcache path.
+if version_parts < (8,5):
+    allow='static const char *supported_sapis[] = {\n'
+    assert s.count(allow)==1, 'legacy OPcache web SAPI allowlist changed'
+    s=s.replace(allow,allow+'\t\t"tensekai",\n')
+    flags={
+        (8,1): '-Wno-implicit-fallthrough -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1',
+        (8,2): '$PHP_OPCACHE_CFLAGS -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1',
+        (8,3): '$PHP_OPCACHE_CFLAGS -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1',
+        (8,4): '-DZEND_ENABLE_STATIC_TSRMLS_CACHE=1 $JIT_CFLAGS',
+    }[version_parts]
+    dynamic_flags=flags.replace('-DZEND_ENABLE_STATIC_TSRMLS_CACHE=1','').strip()
+    for path in (root/'ext/opcache/config.m4',root/'configure'):
+        cfg=path.read_text()
+        assert cfg.count(flags)==1, f'legacy OPcache DSO compiler flags changed: {path}'
+        path.write_text(cfg.replace(flags,dynamic_flags))
+    print('ISEKAI_TSRM_LEGACY_OPCACHE_DSO_PATCH_OK')
 old='static inline bool accel_is_inactive(void)\n{' if version_parts >= (8,3) else 'static inline int accel_is_inactive(void)\n{'
 guard=r'''
 #ifdef ZTS
