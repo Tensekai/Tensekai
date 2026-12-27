@@ -1,0 +1,551 @@
+{
+  "schema": 1,
+  "repository": "Tensekai/Tensekai",
+  "archive_tag": "archive/branch-prune-20261227",
+  "main_at_check": "f811b159c4f4c85fb7790d8b4477aaed43ffcdfa",
+  "original_branch_count": 140,
+  "retained": [
+    "feature/classic-postgres-official-guard-20261220",
+    "feature/production-deployment",
+    "integration/php-auto-minor-discovery",
+    "integration/php-legacy-abi-qualification",
+    "integration/php-minor-abi-qualification",
+    "integration/php-minor-runtime-qualification",
+    "main"
+  ],
+  "skipped": [],
+  "archived": [
+    {
+      "name": "benchmark/mysql-owner-reset-ab-20261220",
+      "sha": "e68774d75ef789bd25b2313b697f2c8b1d4fcaad"
+    },
+    {
+      "name": "benchmark/probe-laravel-classic-octane",
+      "sha": "060f5afb1a3516ec13410ad0ce449d8ba39ab84a"
+    },
+    {
+      "name": "ci/a-lifecycle-phase-retry-20261226",
+      "sha": "28ac7dd23c5e1ea549e61a255137ce36ec48c05c"
+    },
+    {
+      "name": "ci/a-native-lifecycle-phase-diagnostic-20261226",
+      "sha": "85aa5da4eab433d73af9805ea5dffecc54e45162"
+    },
+    {
+      "name": "ci/a-neutral-warmup-diagnostic-20261226",
+      "sha": "e0b268644c856e9750d33326909c813990a11d28"
+    },
+    {
+      "name": "ci/abc-stream-red-only-20261226",
+      "sha": "1d88f005deec3a13e1bf1a052ce53b84490be992"
+    },
+    {
+      "name": "ci/benchmark-laravel-direct",
+      "sha": "ea87f2778d2e7fbcea5b85ec95db8ecf930396fc"
+    },
+    {
+      "name": "ci/benchmark-laravel-inline",
+      "sha": "7b4b6f128dc442610e3270845728054ec5f3ec6b"
+    },
+    {
+      "name": "ci/benchmark-laravel-saturation",
+      "sha": "3c7961b4be980a3f5a87261100f214a545f0e3c2"
+    },
+    {
+      "name": "ci/benchmark-octane",
+      "sha": "cd3ac451dc4db7f0e8ca39db4f30da5cbede4e5f"
+    },
+    {
+      "name": "ci/benchmark-preflight",
+      "sha": "5794b580c01b5bd80c4a17728d5cd7abac9aece2"
+    },
+    {
+      "name": "ci/buffered-lifecycle-symfony-diagnostics-20261225",
+      "sha": "2aff04563dfa714fc318fb668b9f3b30e4c15e4b"
+    },
+    {
+      "name": "ci/buffered-stream-fixture-retry-20261224",
+      "sha": "4a918444147bd816f7ce97788fac84a85b62fa00"
+    },
+    {
+      "name": "ci/classic-docker-name-20261223",
+      "sha": "f40f74701d347eb58578b025a9bdbcce1e608ddf"
+    },
+    {
+      "name": "ci/classic-pool-scale-20261226",
+      "sha": "9f5cdf402e42fc703a4771d8d96ccf2d383b3218"
+    },
+    {
+      "name": "ci/combined-sql-mysql0-fixture-20261222",
+      "sha": "8f06171f38409a648b151d1ed7e6474818945aa8"
+    },
+    {
+      "name": "ci/combined-sql-pg0-fixture-20261222",
+      "sha": "1fb7015863bb3818771526507102e1ca318432ae"
+    },
+    {
+      "name": "ci/edge-overhead",
+      "sha": "22316280d4e249ccac674bcf176f180e84c83125"
+    },
+    {
+      "name": "ci/fast-path-profile-retry-20261224",
+      "sha": "9b77f30c6237354a972ebb7b6f9074a44977a275"
+    },
+    {
+      "name": "ci/isekai-docker-name-20261223",
+      "sha": "a35e0b3f6c8d13532feb88a67d6cae42744afd6b"
+    },
+    {
+      "name": "ci/kage-shadow-barrier-retry-20261226",
+      "sha": "77444e48c11af53e90cfdc74baa311dd9e1e91e9"
+    },
+    {
+      "name": "ci/kage-shadow-feasibility-20261226",
+      "sha": "0876a9db1fc12fb496d36b80c07bbd883e369176"
+    },
+    {
+      "name": "ci/laravel-routecache-fixture-mysql-20261223",
+      "sha": "df44e9b750a31b08bcdfed36ce27902efa33f219"
+    },
+    {
+      "name": "ci/laravel-routecache-fixture-pg-20261223",
+      "sha": "db8373ae97a5f30920e7992564c12f2684fc9378"
+    },
+    {
+      "name": "ci/laravel-routecache-fresh-process-20261223",
+      "sha": "c520eca1a26c47f744940b515bd423bb41939588"
+    },
+    {
+      "name": "ci/mysql-fixture-connection-headroom-20261221",
+      "sha": "2c95bb0153f232d2dc4216d37a45fb7dbcfbf2ab"
+    },
+    {
+      "name": "ci/mysql-owner-reset-main-retry-20261224",
+      "sha": "c89e65475844797a21db2998928a4283cb53fc24"
+    },
+    {
+      "name": "ci/official-adapter-optimization-20261223",
+      "sha": "3d13c514c6df01778f23a92eb4fb79ee7440a898"
+    },
+    {
+      "name": "ci/official-classic-http-headroom-20261223",
+      "sha": "e2c05e8369c955c413e73df02be5813efa068b94"
+    },
+    {
+      "name": "ci/pg-scheduler-fresh-ticket-20261223",
+      "sha": "6c5c6d0d9baf6c4f4a9f4efb0938b3138d54ba97"
+    },
+    {
+      "name": "ci/pgo-lto-framework-matrix-20261223",
+      "sha": "325545699067e20ff198a423aae8b6e380d132d0"
+    },
+    {
+      "name": "ci/process-pool-b-matched-admission-20261226",
+      "sha": "770794e7942ea1e74821d9604af3c6ffa78e4e23"
+    },
+    {
+      "name": "ci/process-pool-b-red-only-20261226",
+      "sha": "6fb173aeadca22cbcba12db508b3e9bd0f4e1c22"
+    },
+    {
+      "name": "ci/production-buffered-fd-retry-20261225",
+      "sha": "95bad8e110b80d9fadd64c7fc8b63c696c4b5c18"
+    },
+    {
+      "name": "ci/protected-k128-deploy-a-20261226",
+      "sha": "48800a1fc24ca5bf74f7cc597b845906af86806d"
+    },
+    {
+      "name": "ci/protected-k128-deploy-c-20261226",
+      "sha": "c85b453aa649d34d8079b66f5450f4ddcb6a4d2d"
+    },
+    {
+      "name": "ci/reactor-only-scheduler-fixture-20261226",
+      "sha": "ecb5cd7176ec2538f5b48bbed38752c2a617f1f7"
+    },
+    {
+      "name": "ci/reactor-pg-eight-world-coverage-20261222",
+      "sha": "ffd8aedb1ff1a265cec5eb0ac8551cd9fee00ace"
+    },
+    {
+      "name": "ci/retry-fixed32-body-seed-20261223",
+      "sha": "3e4ab972bd7319a3aa0c02f859168eb283d5d2d5"
+    },
+    {
+      "name": "ci/unified-release-harness-20261224",
+      "sha": "519db1a538fb482f5fb13ab37e3301d2a1e85922"
+    },
+    {
+      "name": "ci/verified-dispatch-nodb-retry-20261224",
+      "sha": "ed0967b0ed3ab86da024a3e7d4fd5bfc755d76af"
+    },
+    {
+      "name": "ci/31b8faf-mysql-stream-fixture-20261226",
+      "sha": "4036a88693e7203a5ae69371b409cdb11778d5f3"
+    },
+    {
+      "name": "ci/957c3e1-feature-cost-diagnostic-20261226",
+      "sha": "df85ec33a81e0db94349bf643852f212cb0e7128"
+    },
+    {
+      "name": "ci/957c3e1-feature-cost-retry-20261226",
+      "sha": "97cf68cd07ec1704add2051944b23c0d54d2076f"
+    },
+    {
+      "name": "ci/957c3e1-historical-reproduction-20261226",
+      "sha": "22d65d98b04545cac640248376e367a9b64c2fee"
+    },
+    {
+      "name": "ci/957c3e1-metadata-only-20261226",
+      "sha": "23c710a8e396d32ef4d18a151a367231b5ab557b"
+    },
+    {
+      "name": "ci/957c3e1-metadata-retry-20261226",
+      "sha": "d58a5c45790b51673deec69076127fd5e255f3e3"
+    },
+    {
+      "name": "ci/957c3e1-stage1-pure-parity-retry",
+      "sha": "4eb497841ebfca3ee8625f5816bacbac2dbf27f3"
+    },
+    {
+      "name": "ci/957c3e1-stage1-qualification",
+      "sha": "2398e5d4ff1c85a26759bb2b7c8c4b76f991009e"
+    },
+    {
+      "name": "ci/957c3e1-stage1-registration-backtrace",
+      "sha": "2be931b1ecb38aa1baf4e5ab030373a9507276ad"
+    },
+    {
+      "name": "ci/957c3e1-stage2-single-metadata-db",
+      "sha": "4dd418065283bea7978eee83e622c9fcc8e1e972"
+    },
+    {
+      "name": "ci/957c3e1-stage3-automatic-neutral",
+      "sha": "e40d1cf70641c6995d4c8d61d77dcf4b8928f917"
+    },
+    {
+      "name": "ci/957c3e1-stage3-lazy-class-profile",
+      "sha": "4ebb4fa38d31400ea6d4d03a84e46b1fdfff1677"
+    },
+    {
+      "name": "ci/957c3e1-stage3-official-entrypoint",
+      "sha": "ddbc6b9c386d8169d08fd92ca9e7617c34e9989e"
+    },
+    {
+      "name": "ci/957c3e1-stage3-symfony-entrypoint",
+      "sha": "bb2a149049199bf0aec051f08ac173801a3ad26c"
+    },
+    {
+      "name": "ci/957c3e1-stage4-exact-artifact",
+      "sha": "db6186eaa8b9e271cf9bb0b3e8d4bd1007697e70"
+    },
+    {
+      "name": "ci/957c3e1-stage4-production-db",
+      "sha": "87c8dc1362bd3168f099c7ef708043fc6063b203"
+    },
+    {
+      "name": "ci/957c3e1-symfony-single-metadata",
+      "sha": "e683d8ea2a7bcb3a5df83a2a22e08cc1d45641d9"
+    },
+    {
+      "name": "diagnostic/tls-shutdown",
+      "sha": "d0f3676c0fca44748b222add3bc147fa2e6a5a24"
+    },
+    {
+      "name": "docs/runtime-explained",
+      "sha": "63f78694fca5f1840b0a05de38dc248d660452f8"
+    },
+    {
+      "name": "docs/tensekai-nomenclature-audit",
+      "sha": "142776ef496a03fcfd5be3d4603e1af39144e9a2"
+    },
+    {
+      "name": "experiment/classic-fpm-nts",
+      "sha": "ed78171e41ab42519e9de490eebd6cace6c6ccb8"
+    },
+    {
+      "name": "experiment/core-cache-ready-consolidation-20261220",
+      "sha": "ff63bd1ea53ea4eac4cad8068ef1e834fd8434dd"
+    },
+    {
+      "name": "experiment/isekai-cow-snapshot",
+      "sha": "50ac5d42c98dd61e986e0bf070fb7e74e28c6f0a"
+    },
+    {
+      "name": "experiment/isekai-dirty-ceiling",
+      "sha": "d24f26a1478ec3982821026443e717c42dea94b8"
+    },
+    {
+      "name": "experiment/isekai-ready-batch-20261220",
+      "sha": "577b41decabb83374a555f0b72ef4c4b7c073e81"
+    },
+    {
+      "name": "experiment/mysql-owner-reset-20261220",
+      "sha": "11864a2959d03066683b46fc38f986c743474372"
+    },
+    {
+      "name": "experiment/rc2-exact-range-copy",
+      "sha": "f6c64c73fbcf76a2f7534cc96b1c5b53c9972d51"
+    },
+    {
+      "name": "experiment/rc2-owner-admission-headroom",
+      "sha": "d69b2da166836a3fe295b4aea3d0d34e7d88e371"
+    },
+    {
+      "name": "experiment/runtime-phase-attribution-20261220",
+      "sha": "275ee7ed8cdc938bee75ae0adf941b3ed46a333f"
+    },
+    {
+      "name": "experiment/runtime-phase-enum-profile-20261220",
+      "sha": "83a19aedc9d7e1841918aebb03a55c89b720be79"
+    },
+    {
+      "name": "experiment/tensei-z28-temp-arena",
+      "sha": "70a79d11c5363494b2cad753caf672254304923d"
+    },
+    {
+      "name": "feat/native-module-state",
+      "sha": "7e624f98c2b756cd009f74c365b9fc9f96cc8dbf"
+    },
+    {
+      "name": "feat/php-ini-extension-inventory",
+      "sha": "a2240b875dd900d1b93d09d8fd3030ed5906b7d0"
+    },
+    {
+      "name": "feat/sakerfile-durable",
+      "sha": "05071c5f4f3a5bfdf0452d970deb50c2897da73f"
+    },
+    {
+      "name": "feat/sandbox-snapshot-probe",
+      "sha": "838785deccf377dec51de8913549fd3136f977e8"
+    },
+    {
+      "name": "fix/isekai-bootstrap-unit-enum",
+      "sha": "b96b0d1a39c6cf129c7b9ae94ed180d0f678bf44"
+    },
+    {
+      "name": "fix/isekai-canonical-backed-enum",
+      "sha": "4848cb922020a8fb218293cdd184d866cce6445b"
+    },
+    {
+      "name": "integration/checkpoint-forward-20261226",
+      "sha": "549eb0fce4717ab82dc7a9f8b0f4903e180f4b50"
+    },
+    {
+      "name": "integration/checkpoint-forward-internal-warmup",
+      "sha": "7451a54a9f9a2f7ecc89f138f469e6cccae50122"
+    },
+    {
+      "name": "integration/checkpoint-forward-service-warmup",
+      "sha": "2f9bf25d900f2bb897bd526c377d89f1ebd576d4"
+    },
+    {
+      "name": "integration/e34ad19-verified-restore",
+      "sha": "196e5f4237bc1e5d8d40964044bde98cf62cfc5d"
+    },
+    {
+      "name": "integration/fast-production-a",
+      "sha": "45750cfdd727b65265fb73b0589a847f2bca3bb1"
+    },
+    {
+      "name": "integration/fast-production-neutral-warmup",
+      "sha": "d3216dc2d316be0d49c44d8cca7f5af2f54b1fec"
+    },
+    {
+      "name": "integration/isekai-buffered-stream",
+      "sha": "6c1619e94fbb7b6afd0dc13d00d4530efef2dcde"
+    },
+    {
+      "name": "integration/kage-real-zend-experiment",
+      "sha": "e976823fda9b067c918b5e42c9e2ea1fedf910f1"
+    },
+    {
+      "name": "integration/official-adapter-matrix-20261223",
+      "sha": "314fadf5d79b3c757f19e355fde26f456a960933"
+    },
+    {
+      "name": "integration/php-upstream-automation",
+      "sha": "838783a38d418641c74b8abd55c157e8ddb16086"
+    },
+    {
+      "name": "integration/probe-owner-feature-deploy-20261221",
+      "sha": "503682c9d8f2ac658a59b40d0dd3d311b35b6880"
+    },
+    {
+      "name": "integration/probe-owner-feature-hosting-20261221",
+      "sha": "86a3405fd629a019812243ca23cb10ddcd4e9ac2"
+    },
+    {
+      "name": "integration/probe-owner-feature-lifecycle-20261221",
+      "sha": "b45094031653933ec19ca641c95a983af0a2d262"
+    },
+    {
+      "name": "integration/probe-owner-feature-scheduler-20261221",
+      "sha": "4b9fada264532ea288a7e8f18cb3b23ffc6fd174"
+    },
+    {
+      "name": "integration/probe-owner-local-readiness-20261221",
+      "sha": "4cc0c431294468c07d20d37759ffe57831084884"
+    },
+    {
+      "name": "integration/probe-owner-sql-comparison-20261221",
+      "sha": "1d9844218bf42379f738444b4993e05cb97ef787"
+    },
+    {
+      "name": "integration/probe-owner-verified-cost-20261221",
+      "sha": "89fe3d3b167659ccdf1cb54405935b43eb2f0d36"
+    },
+    {
+      "name": "integration/probe-scheduler4x4-benchmark-20261221",
+      "sha": "6bc751e8e685b864dd00237331bd7046eb3a9daf"
+    },
+    {
+      "name": "integration/process-pool-b",
+      "sha": "8ca92f0b36297836241598e4309422e56173f55f"
+    },
+    {
+      "name": "integration/shared-bootstrap-c",
+      "sha": "c2968d4ebe7c19adcf3f14f3f526d952be481959"
+    },
+    {
+      "name": "integration/957c3e1-blueprint-census",
+      "sha": "bf11ebd314045e987d34c0314026edb855acd727"
+    },
+    {
+      "name": "integration/957c3e1-blueprint-native",
+      "sha": "723c72c7a452408e90a886badad5ae88e68febdd"
+    },
+    {
+      "name": "integration/957c3e1-kage-fast",
+      "sha": "e0f933f60de26601a8277ab48549b761b610c75c"
+    },
+    {
+      "name": "integration/957c3e1-kage-immutable-source",
+      "sha": "cda9fc95c578b0a4f049038969ad3ca05cc8270e"
+    },
+    {
+      "name": "integration/957c3e1-kage-immutable-sql",
+      "sha": "7c4a3425e2089d5af7b4df70eadcbd3921e8bddc"
+    },
+    {
+      "name": "integration/957c3e1-metadata-fixed-keys",
+      "sha": "873e819a5a68038b05d4d7968871d44a72bde65c"
+    },
+    {
+      "name": "integration/957c3e1-private-app-transport",
+      "sha": "7353a7acf07cebff32ebe651106ff3130598b238"
+    },
+    {
+      "name": "integration/957c3e1-production",
+      "sha": "31b8faf07ad4ef914f4b1e25bea2c5f393990b70"
+    },
+    {
+      "name": "integration/957c3e1-stage5-laravel-retry",
+      "sha": "1f7f45295750cffc4ee3b3968dca8d29db2671ff"
+    },
+    {
+      "name": "integration/957c3e1-stage5-official-sql",
+      "sha": "f6db2e75281a5751a20954ea40c5e6dd24a9c0e5"
+    },
+    {
+      "name": "integration/957c3e1-stage6-managed-reload",
+      "sha": "f0f37585cbe99997b592d630e9376378cfa7e4b7"
+    },
+    {
+      "name": "integration/957c3e1-stage6-reload-retry",
+      "sha": "c5179a8c9b959e7c4be782337f23b0bfcc6c5563"
+    },
+    {
+      "name": "integration/957c3e1-stage10-context",
+      "sha": "b1ca7d5af881c832d36761726a46f7e85189b4bc"
+    },
+    {
+      "name": "integration/957c3e1-stage10-isolate",
+      "sha": "111d672f861f6c73179e538667f94f1e95522f9a"
+    },
+    {
+      "name": "integration/957c3e1-stage10-native-shutdown",
+      "sha": "629795750c9579e4e0cd71e6c0b577f0b199e688"
+    },
+    {
+      "name": "integration/957c3e1-stage10-retry",
+      "sha": "a377c894a3ff83dc421dc788b0fc00e3ac643627"
+    },
+    {
+      "name": "integration/957c3e1-stage13-actual-pgo",
+      "sha": "823ac926966ad46238a092e3e6e1f8ab5c6ebc39"
+    },
+    {
+      "name": "integration/957c3e1-stage13-adapter-attribution",
+      "sha": "f4a83102efcc35736c67729cd3651fcb2163c4db"
+    },
+    {
+      "name": "integration/957c3e1-vendor-memory",
+      "sha": "e17beb63ba649e8d6e9aa2d68d2bf1eacc7ee7a6"
+    },
+    {
+      "name": "optimization/final-path-20261223",
+      "sha": "a5e8ce00e4e1918b54da5a689e4be06c4fa34df0"
+    },
+    {
+      "name": "optimization/measured-fiber-wait-20261223",
+      "sha": "b0d7ebe4b7ec7c2d7fc7f50705b5e73fc9d84e55"
+    },
+    {
+      "name": "optimization/paired-adapter-corrected-20261223",
+      "sha": "aef85fb3edf7590d297aab219bb05e57ef12cebd"
+    },
+    {
+      "name": "optimization/pdo-pool-demand-20261223",
+      "sha": "6f001a605e6c39112498d86c25506f564aa62222"
+    },
+    {
+      "name": "optimization/qualified-runtime-next-20261223",
+      "sha": "888ad3a332e3d37516ee56103c548a91652a1985"
+    },
+    {
+      "name": "perf/edge-transport",
+      "sha": "01ddbc6839128b887a43269ea5be776599b0d32f"
+    },
+    {
+      "name": "perf/isekai-response-ownership-20261223",
+      "sha": "223498909a265448a1448f031cba9201b99d8db9"
+    },
+    {
+      "name": "perf/native-dispatch-buffers-20261223",
+      "sha": "3af8e55951c52b579e71cf071eb71c40aa2e95f4"
+    },
+    {
+      "name": "perf/native-zend-fiber-suspend-20261223",
+      "sha": "dcfbea11accb2b069a9314e226f4bc9ee73dff56"
+    },
+    {
+      "name": "perf/unified-isekai-fast-path",
+      "sha": "27646452247c2ececb5d879483b8b1a9db57a1ea"
+    },
+    {
+      "name": "perf/verified-dispatch-comparison",
+      "sha": "3925102376b367fe2a4a328e6c2b6c5fe336a0f7"
+    },
+    {
+      "name": "release/publish-v0.2",
+      "sha": "fa9a6be65ca42f01449b0ea8108177bde9ee7c18"
+    },
+    {
+      "name": "release/unified-runtime-20261224",
+      "sha": "26a1224fc69b169b521018775d9ee7e631d06504"
+    },
+    {
+      "name": "release/v0.4-candidate",
+      "sha": "7e265b916e43d619746317b6b73687ed202b2076"
+    },
+    {
+      "name": "test/realpath-8m-deploy-20261220",
+      "sha": "a45b7e4c676ce622539bb0be6254d62f15d9fd7f"
+    },
+    {
+      "name": "maintenance/archive-prune-20261227",
+      "sha": "e6373079d5aa9713b2180ae5be56e13b4c0ab8b7"
+    }
+  ]
+}

@@ -1,5 +1,0 @@
-/target/\n/.build/\n/dist/\n/benchmark-results/\n*.log\napplications/*/.env\napplications/*/vendor/\n/extensions/*.so\n
-/benchmarks/workerman/vendor/
-/benchmarks/workerman/composer.lock
-/benchmarks/workerman/*.pid
-/benchmarks/workerman/*.log

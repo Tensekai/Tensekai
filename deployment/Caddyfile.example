@@ -1,8 +1,0 @@
-# Example only. Replace domains and ports; validate using caddy validate.
-# Each backend is a distinct Unix user and loopback service.
-site-a.example.com {
-    reverse_proxy 127.0.0.1:8081
-}
-site-b.example.com {
-    reverse_proxy 127.0.0.1:8082
-}

@@ -1,8 +1,0 @@
-app/
-laravel-rust/
-phrunner-src/
-phrunner-bin/
-.cache/
-results/
-__pycache__/
-*.pyc

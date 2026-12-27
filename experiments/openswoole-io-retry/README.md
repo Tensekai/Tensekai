@@ -1,1 +1,0 @@
-Retry only failed OpenSwoole native and Fiber backends from run 49309279083, using extension Coroutine Scheduler add/start instead of unavailable namespaced run helper. Same workload and versions, own serial controls, different host: compare normalized ratios, not absolute throughput across runs. Original CI and artifacts retained. No production extension dependency.
