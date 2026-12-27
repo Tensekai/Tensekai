@@ -1,0 +1,17 @@
+name: Framework compatibility ledger fail-closed contract
+on:
+  push:
+    branches: [integration/framework-upstream-qualification]
+    paths: ['scripts/framework-upstream-record.py','tests/framework-upstream-record.py','.github/workflows/framework-upstream-record.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/framework-upstream-record.py
