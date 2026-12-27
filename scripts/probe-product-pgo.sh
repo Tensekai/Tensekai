@@ -129,8 +129,36 @@ PY
 # Fail before completing the SDK if critical Zend profile inputs are missing.
 make -j2 Zend/zend_alloc.lo Zend/zend_execute.lo > "$results/php-use-preflight.log" 2>&1 || { tail -80 "$results/php-use-preflight.log"; exit 1; }
 make -j"$(nproc)" > "$results/php-use.log" 2>&1 || { tail -80 "$results/php-use.log"; exit 1; }
-if grep -E 'Zend/(zend_execute|zend_alloc)\.c:.*profile.*not found' "$results/php-use-preflight.log" "$results/php-use.log"; then exit 1; fi
+if [[ "$version" =~ ^8\.[1-4]\. ]]; then
+  # Older libtool builds both PIC and non-PIC .lo variants. The product links
+  # libphp.a, so verify the exact non-PIC profile and archived object, not the
+  # unused PIC companion. Never copy profiles between different object variants.
+  python3 - "$profile" "$results/php-use-preflight.log" "$results/php-use.log" <<'PYPROFILE'
+import pathlib,re,sys
+profile=pathlib.Path(sys.argv[1])
+for unit in ("zend_alloc","zend_execute"):
+    files=list(profile.glob("*#Zend#"+unit+".gcda"))
+    assert len(files)==1 and files[0].stat().st_size>0, (unit,files)
+    for log in sys.argv[2:]:
+        for line in pathlib.Path(log).read_text(errors="replace").splitlines():
+            if re.search(r"Zend/"+unit+r"\.c:.*profile.*not found",line):
+                assert "#Zend#.libs#"+unit+".gcda" in line, line
+    preflight=pathlib.Path(sys.argv[2]).read_text(errors="replace")
+    assert any("-fprofile-use=" in line and ("-o Zend/"+unit+".lo") in line for line in preflight.splitlines()), unit
+    print("Verified static Zend profile",unit,files[0],flush=True)
+PYPROFILE
+else
+  if grep -E 'Zend/(zend_execute|zend_alloc)\.c:.*profile.*not found' "$results/php-use-preflight.log" "$results/php-use.log"; then exit 1; fi
+fi
 make install
+if [[ "$version" =~ ^8\.[1-4]\. ]]; then
+  for unit in zend_alloc zend_execute; do
+    test -f "Zend/$unit.o"
+    test "$(ar t "$prefix/lib/libphp.a" | grep -Fxc "$unit.o")" = 1
+    ar p "$prefix/lib/libphp.a" "$unit.o" | cmp - "Zend/$unit.o"
+    echo "Verified exact static Zend PGO archive member: $unit.o"
+  done
+fi
 prepare_training_opcache
 "$prefix/bin/php" -n -r 'if (!PHP_ZTS || PHP_VERSION !== $argv[1]) exit(1);' -- "$version"
 cd "$workspace"

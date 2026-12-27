@@ -20,8 +20,7 @@ jobs:
             sha256: 'c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415'
           - version: '8.4.29'
             sha256: 'f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47'
-          - version: '8.6.1'
-            sha256: '0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd'
+          # PHP 8.6.1 is being qualified independently on the original run.
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
