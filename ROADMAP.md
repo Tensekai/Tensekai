@@ -55,6 +55,23 @@ Historical configurations are evidence, not instructions for a current installat
    request isolation, SQL and matched performance on comparable runners; do
    not force unsupported dependency combinations. The framework-free Maseki
    must have documented lifecycle integration, not automatic unsafe PHP persistence.
+   Cover Laravel 9–13 and Symfony 5.4, 6.4, 7.4 and qualified 8.x series,
+   subject to genuine upstream Composer constraints and security support.
+   Report framework-specific changes or lack thereof; distinguish technical
+   compatibility from upstream security maintenance. Add a scheduled
+   upstream-release qualification workflow for each adapter: discover new
+   stable major, minor and patch versions from official package metadata,
+   deduplicate by exact version and adapter/core revision, resolve real
+   Composer dependencies on all eligible qualified PHP minors, and run
+   stock lifecycle/route-cache plus native Classic/Isekai isolation, SQL,
+   representative matched performance and relevant regression gates.
+   Never broaden constraints, label a version compatible in README, or
+   publish a package on discovery alone. Automatically update the verified
+   compatibility table on main only after exact gates pass; record version,
+   core and adapter commit, evidence link and upstream maintenance status.
+   A failed or unsupported version keeps the previous table and package
+   unchanged and produces an actionable alert with logs; create a separate
+   adapter release only if a safe shared implementation is not possible.
 3. Complete real-server install, upgrade, rollback, uninstall, multi-site,
    TLS/ACME/failover and supervision acceptance. A failure in an isolated
    application must not affect unrelated applications; validate that boundary.
@@ -68,6 +85,10 @@ Historical configurations are evidence, not instructions for a current installat
      Document actual tested distributions, architectures, dependencies,
      install/update/remove commands, provenance and version pinning. Do not
      advertise a package manager or architecture before its installation gates pass.
+     Build unpublished candidate packages for installation and upgrade tests
+     on GitHub runners before final benchmarks; publish official repositories,
+     registries and package-manager listings only after security qualification
+     and the final benchmark/release gates pass.
    - A fresh system installation must create a complete standard, valid server
      configuration automatically, with the qualified PHP 8.5 runtime, a dedicated
      non-root service account and a dedicated document root such as
