@@ -168,7 +168,8 @@ fn require_pinned_opcache_ini(package:&RuntimePackageManifest,pin:&RuntimePackag
     }
     protected(&ini,false)?;
     let values=crate::ini_portable::parse(&read_toml(&ini)?)?;
-    if values.get("zend_extension").map(String::as_str)!=module.to_str()||values.contains_key("extension_dir"){
+    let expected=module.to_str().ok_or("invalid package OPcache path")?;
+    if values.get("zend_extension").map(String::as_str)!=Some(expected)||values.contains_key("extension_dir"){
         return Err("legacy runtime requires its exact protected OPcache companion in the administrator INI".into())
     }
     Ok(())
