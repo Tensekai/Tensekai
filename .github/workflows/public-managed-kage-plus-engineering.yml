@@ -1,7 +1,7 @@
 name: Public managed Kage+ startup and deployment engineering qualification
 on:
   push:
-    branches: [integration/public-managed-kage-plus]
+    branches: [integration/public-managed-kage-plus-final]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,6 +46,18 @@ jobs:
           test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = 8.5.14
           jq -e --arg sha "$GITHUB_SHA" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
           (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+      - name: Preserve exact engineering SDK for source-only retries
+        run: |
+          set -euo pipefail
+          mkdir -p sdk-evidence
+          tar -C .build/distro-native -czf sdk-evidence/php-sdk.tar.gz php
+          cp .build/distro-native/artifact/{PHP-LICENSE,php-source-sha256.txt,php-version.txt,core-sha.txt,build-profile.txt} sdk-evidence/
+          (cd sdk-evidence; sha256sum php-sdk.tar.gz PHP-LICENSE php-source-sha256.txt php-version.txt core-sha.txt build-profile.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-managed-engineering-sdk
+          path: sdk-evidence
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: security-native-engineering-package

@@ -1294,6 +1294,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let has_app_fleet=app_fleet.is_some();
     #[cfg(not(feature="probe-owner-integration"))]
     let has_app_fleet=false;
+    // An admitted fleet has already consumed the configured topology in its
+    // private child configuration. The ordinary public parent is not a local
+    // experimental Fixed32 owner. Keep the original guard for every other
+    // configuration; child startup independently checks the real topology.
+    let isekai=if has_app_fleet{None}else{isekai};
     let legacy_persistent=std::env::var_os("TENSEKAI_EXPERIMENTAL_PERSISTENT_BOOTSTRAP").map(PathBuf::from);
     if persistent_bootstrap.is_some() && legacy_persistent.is_some(){
         return Err("set either php.persistent_bootstrap or the legacy environment variable, not both".into())
