@@ -32,6 +32,12 @@ on:
       dist_reference:
         type: string
         required: true
+      engineering_run_id:
+        type: string
+        default: ''
+      engineering_core_sha:
+        type: string
+        default: ''
       new_series:
         type: boolean
         default: false
@@ -56,7 +62,15 @@ jobs:
           ref: ${{ inputs.adapter_sha }}
           path: adapter
           persist-credentials: false
-      - name: Validate immutable inputs and published runtime
+      - uses: actions/download-artifact@v4
+        if: inputs.engineering_run_id != ''
+        with:
+          name: packaged-unified-release
+          repository: Tensekai/Tensekai
+          run-id: ${{ inputs.engineering_run_id }}
+          github-token: ${{ github.token }}
+          path: package
+      - name: Validate immutable inputs and qualified runtime
         env:
           FRAMEWORK: ${{ inputs.framework }}
           SERIES: ${{ inputs.series }}
@@ -69,6 +83,8 @@ jobs:
           SOURCE_REFERENCE: ${{ inputs.source_reference }}
           DIST_REFERENCE: ${{ inputs.dist_reference }}
           GH_TOKEN: ${{ github.token }}
+          ENGINEERING_RUN: ${{ inputs.engineering_run_id }}
+          ENGINEERING_CORE: ${{ inputs.engineering_core_sha }}
         run: |
           set -euo pipefail
           [[ "$FRAMEWORK" == laravel || "$FRAMEWORK" == symfony ]]
@@ -76,17 +92,29 @@ jobs:
           [[ "$SERIES" =~ ^[0-9]+(\.[0-9]+)?$ && "$CANDIDATE" == "$SERIES".* ]]
           for sha in "$ADAPTER_SHA" "$HARNESS_SHA" "$SOURCE_REFERENCE" "$DIST_REFERENCE"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
           test "$BASELINE" != "$CANDIDATE"
-          test "$RUNTIME_TAG" = "runtime-php-$PHP_VERSION"
+          [[ "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION" || "$RUNTIME_TAG" =~ ^runtime-php-[0-9]+\.[0-9]+\.[0-9]+-core-[0-9][0-9A-Za-z.-]*$ ]]
+          [[ "$RUNTIME_TAG" == "runtime-php-$PHP_VERSION"* ]]
           test "$(git -C adapter rev-parse HEAD)" = "$ADAPTER_SHA"
           test "$(git -C harness rev-parse HEAD)" = "$HARNESS_SHA"
           mkdir -p package runtime results
-          ref=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.sha')
-          type=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.type')
-          if [[ "$type" == tag ]]; then ref=$(gh api "repos/Tensekai/Tensekai/git/tags/$ref" --jq 'select(.object.type=="commit")|.object.sha'); else test "$type" = commit; fi
-          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
-          gh release download "$RUNTIME_TAG" --repo Tensekai/Tensekai --dir package --pattern 'tensekai-linux-x86_64.tar.gz' --pattern 'tensekai-linux-x86_64.tar.gz.sha256'
+          if [[ -n "$ENGINEERING_RUN" ]]; then
+            # An unpublished artifact can only be used by this repository's
+            # dedicated engineering branch. Never qualifies a public adapter ledger.
+            test "$GITHUB_REPOSITORY" = Tensekai/Tensekai
+            test "$GITHUB_REF" = refs/heads/integration/framework-upstream-qualification
+            [[ "$ENGINEERING_RUN" =~ ^[0-9]+$ && "$ENGINEERING_CORE" =~ ^[0-9a-f]{40}$ ]]
+            gh api "repos/Tensekai/Tensekai/actions/runs/$ENGINEERING_RUN" | jq -e --arg sha "$ENGINEERING_CORE" '.head_sha==$sha and .conclusion=="success"'
+            ref="$ENGINEERING_CORE"; published=false
+          else
+            ref=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.sha')
+            type=$(gh api "repos/Tensekai/Tensekai/git/ref/tags/$RUNTIME_TAG" --jq '.object.type')
+            if [[ "$type" == tag ]]; then ref=$(gh api "repos/Tensekai/Tensekai/git/tags/$ref" --jq 'select(.object.type=="commit")|.object.sha'); else test "$type" = commit; fi
+            [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+            gh release download "$RUNTIME_TAG" --repo Tensekai/Tensekai --dir package --pattern 'tensekai-linux-x86_64.tar.gz' --pattern 'tensekai-linux-x86_64.tar.gz.sha256'
+            gh attestation verify package/tensekai-linux-x86_64.tar.gz --repo Tensekai/Tensekai
+            published=true
+          fi
           (cd package; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
-          gh attestation verify package/tensekai-linux-x86_64.tar.gz --repo Tensekai/Tensekai
           tar -xzf package/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
           (cd runtime; sha256sum -c release-manifest.sha256)
           jq -e --arg ref "$ref" '.release==$ref' runtime/release-manifest.json
@@ -96,7 +124,7 @@ jobs:
           bash harness/scripts/ci-noble-libpq.sh
           sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
           test "$(runtime/tensekai-runtime --php-version)" = "$PHP_VERSION"
-          jq -n --arg framework "$FRAMEWORK" --arg series "$SERIES" --arg baseline "$BASELINE" --arg candidate "$CANDIDATE" --arg php "$PHP_VERSION" --arg tag "$RUNTIME_TAG" --arg core "$ref" --arg adapter "$ADAPTER_SHA" --arg harness "$HARNESS_SHA" --arg source "$SOURCE_REFERENCE" --arg dist "$DIST_REFERENCE" '{framework:$framework,series:$series,baseline:$baseline,candidate:$candidate,php:$php,runtime_tag:$tag,core:$core,adapter:$adapter,harness:$harness,source_reference:$source,dist_reference:$dist}' > results/provenance.json
+          jq -n --arg framework "$FRAMEWORK" --arg series "$SERIES" --arg baseline "$BASELINE" --arg candidate "$CANDIDATE" --arg php "$PHP_VERSION" --arg tag "$RUNTIME_TAG" --arg core "$ref" --arg adapter "$ADAPTER_SHA" --arg harness "$HARNESS_SHA" --arg source "$SOURCE_REFERENCE" --arg dist "$DIST_REFERENCE" --argjson published "$published" '{published_runtime:$published,framework:$framework,series:$series,baseline:$baseline,candidate:$candidate,php:$php,runtime_tag:$tag,core:$core,adapter:$adapter,harness:$harness,source_reference:$source,dist_reference:$dist}' > results/provenance.json
       - name: Prepare proposed manifest in an isolated copy, never modify repository source
         env:
           FRAMEWORK: ${{ inputs.framework }}
@@ -112,9 +140,9 @@ jobs:
           p=pathlib.Path('proposed/composer.json')
           d=json.loads(p.read_text()); f=os.environ['FRAMEWORK']; candidate=os.environ['CANDIDATE']; series=os.environ['SERIES']
           if os.environ['NEW_SERIES']=='true':
-              if f=='laravel':d['require']['laravel/framework']+=' || '+candidate
+              if f=='laravel':d['require']['laravel/framework']+=' || ^'+candidate
               else:
-                  d['require']['symfony/framework-bundle']+=' || '+candidate
+                  d['require']['symfony/framework-bundle']+=' || ~'+series+'.0'
                   d['require']['symfony/http-foundation']+=' || ~'+series+'.0'
                   d['require-dev']['symfony/console']+=' || ~'+series+'.0'
               p.write_text(json.dumps(d,indent=2)+'\n')
