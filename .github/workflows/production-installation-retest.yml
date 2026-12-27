@@ -1,0 +1,56 @@
+name: Retest exact signed Debian package candidate
+on:
+  push:
+    branches: [integration/production-installation]
+    paths: ['tests/apt-default-production-verified.py','.github/workflows/production-installation-retest.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-debian-packages
+          run-id: 52140511292
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify immutable package metadata and prepare signed local APT snapshot
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/apt-default-production-verified.py
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev dpkg-dev apt-utils gnupg
+          for v in 0.3.0~rc3.1 0.3.0~rc3.2; do
+            test "$(dpkg-deb -f dist/tensekai_${v}_amd64.deb Version)" = "$v"
+            test "$(dpkg-deb -f dist/tensekai_${v}_amd64.deb Package)" = tensekai
+            tmp=$(mktemp -d)
+            dpkg-deb -x dist/tensekai_${v}_amd64.deb "$tmp"
+            jq -e '.release=="e1310221cb9bfd84c724231c9086a1419feb43e8"' "$tmp/usr/lib/tensekai/release-manifest.json"
+            test "$("$tmp/usr/lib/tensekai/tensekai-runtime" --php-version)" = 8.5.14
+            rm -rf -- "$tmp"
+          done
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="/tmp/tensekai-test-apt-$GITHUB_RUN_ID"
+          bash scripts/package-apt-repository.sh "$snapshot" noble "$fp" dist/tensekai_0.3.0~rc3.1_amd64.deb dist/tensekai_0.3.0~rc3.2_amd64.deb
+          sudo install -m 0644 "$snapshot/archive-keyring.gpg" /usr/share/keyrings/tensekai-ci-apt.gpg
+          printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-ci-apt.gpg] file:$snapshot noble main" | sudo tee /etc/apt/sources.list.d/tensekai-ci-apt.list
+          sudo apt-get update
+      - name: Real isolated APT and systemd first install, port conflict, static, PHP, upgrades
+        run: sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 python3 -u tests/apt-default-production-verified.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-debian-retest-packages
+          path: dist/*.deb
+          if-no-files-found: warn
