@@ -71,7 +71,7 @@ def isolation(get):
     assert get('/handle-nested')['ok'] is True
     # External kill of an idle physical session; no application query replay.
     last=get('/metadata')['id']
-    subprocess.run(['docker','exec','tensekai-fixture-mysql','mysql','-uroot','-pphrunner-ci-root-only','-e',f'KILL CONNECTION {last}'],check=True)
+    subprocess.run(['docker','exec','tensekai-fixture-mysql','mysql','-uroot','-ptensekai-runtime-ci-root-only','-e',f'KILL CONNECTION {last}'],check=True)
     # KILL is acknowledged on the admin connection; wait briefly for the
     # idle socket EOF to arrive. A future failure is still not replayed.
     time.sleep(.1)

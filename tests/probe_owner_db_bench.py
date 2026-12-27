@@ -2,7 +2,7 @@
 """Measure native pool on/off in the same process configuration and runner."""
 import json,os,pathlib,re,signal,socket,statistics,subprocess,sys,tempfile,time
 root=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root/'experiments/isekai-memory'))
+sys.path.insert(0,str(root/'engine/isekai-memory'))
 from service_metrics import snapshot,delta
 binary=pathlib.Path(sys.argv[1]).resolve();driver=sys.argv[2];out=pathlib.Path(sys.argv[3]).resolve()
 assert driver in ('mysql','pgsql')
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as temp:
     td=pathlib.Path(temp);app=td/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected stock entrypoint");')
     (app/'.tensekai-generation').write_text('1\n')
-    base.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'experiments/isekai-memory/plain-php.php'))
+    base.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'engine/isekai-memory/plain-php.php'))
     ini=td/'php.ini'
     ini.write_text('precision=14\nmax_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     for rep in range(3):
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as temp:
                     for route,expected in cases.items():
                         for c in ((1,64) if rep%2==0 else (64,1)):
                             def load(seconds):
-                                raw=subprocess.check_output(['taskset','-c',client,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(root/'benchmark-preflight/scripts/wrk.lua'),f'http://127.0.0.1:{port}'+route,'--','GET',json.dumps(expected,separators=(',',':'))],text=True,timeout=seconds+30)
+                                raw=subprocess.check_output(['taskset','-c',client,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(root/'benchmarks/wrk.lua'),f'http://127.0.0.1:{port}'+route,'--','GET',json.dumps(expected,separators=(',',':'))],text=True,timeout=seconds+30)
                                 m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
                                 assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
                                 n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0,raw

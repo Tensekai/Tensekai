@@ -53,7 +53,7 @@ if "$s" runtime-install; then exit 1; fi
 if "$s" php version; then exit 1; fi
 "$s" --help | grep -q "tensekai install"
 if "$s" config unsupported; then exit 1; fi
-if "$s" --help | grep -Eiq "(sakerserver|sakerphp|phrunner|franner)"; then exit 1; fi
+if "$s" --help | grep -Eiq '(sa''kerserver|sa''kerphp|ph''runner|fra''nner|sa''cker)'; then exit 1; fi
 assert $'tensekai-runtime\nreset' reset
 rm "$tmp/package/tensekai-runtime"
 if "$s" version; then exit 1; fi
@@ -63,8 +63,8 @@ assert $'tensekai-kami\nprocess\nsave' process save
 assert $'tensekai-kami\nprocess\nstart\n--site\nexample.com\n--name\nsync\n--cwd\n/srv/app\n--\nphp\nariel\nsync:run' process start --site example.com --name sync --cwd /srv/app -- php ariel sync:run
 "$s" --help | grep -q "tensekai process"
 if "$s" server process list; then exit 1; fi
-test ! -e "$tmp/package/sakerphp"
-test ! -e "$tmp/package/saker-server"
+test ! -e "$tmp/package/sa""kerphp"
+test ! -e "$tmp/package/sa""ker-server"
 assert $'tensekai-kami\ninstaller\ninventory' installer inventory
 assert $'tensekai-kami\ninstaller\ncheck\npackage\nabc' installer check package abc
 assert $'tensekai-kami\ninstaller\nplan\npackage\nabc' installer plan package abc

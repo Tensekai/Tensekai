@@ -103,7 +103,7 @@ else
 fi
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
-sed "s/getenv('TENSEKAI_FIXTURE_DB') === '1'/getenv('TENSEKAI_FIXTURE_DB') !== '1'/;s/getenv('TENSEKAI_FIXTURE_DB')==='1'/getenv('TENSEKAI_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
+sed "s/getenv('TENSEKAI_FIXTURE_DB') === '1'/getenv('TENSEKAI_FIXTURE_DB') !== '1'/;s/getenv('TENSEKAI_FIXTURE_DB')==='1'/getenv('TENSEKAI_FIXTURE_DB')!=='1'/" "engine/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
 grep -q "GITHUB_ACTIONS.*TENSEKAI_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
 if [[ "$framework" == laravel ]]; then
  # Keep the application's established, explicit SQL lifecycle (including

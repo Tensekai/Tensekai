@@ -6,7 +6,7 @@ RUNTIME=ROOT/'target/release/tensekai-runtime'
 PORT=18193
 with tempfile.TemporaryDirectory(prefix='tensekai-static-stream-') as td:
     base=pathlib.Path(td);app=base/'app';pub=app/'public';pub.mkdir(parents=True)
-    text=(b'Hello SakerPHP static compression and HTTP ranges.\n'*2000)
+    text=(b'Hello Tensekai static compression and HTTP ranges.\n'*2000)
     for name in ('asset.txt','side.txt','stale.txt','unsafe.txt','forbidden.txt'):
         (pub/name).write_bytes(text)
     (pub/'media.png').write_bytes(text)

@@ -59,9 +59,9 @@ pub(crate) fn wordpress_early_recipe_sha256()->String{
     let mut h=Sha256::new();
     field(&mut h,b"tensekai.wordpress.early.recipe.v1");
     for bytes in [
-        include_bytes!("../experiments/isekai-memory/retired-wordpress-adapter/src/Frontend.php").as_slice(),
-        include_bytes!("../experiments/isekai-memory/wordpress-early-bootstrap.php").as_slice(),
-        include_bytes!("../experiments/isekai-memory/wordpress-early-dispatch.php").as_slice(),
+        include_bytes!("../engine/isekai-memory/retired-wordpress-adapter/src/Frontend.php").as_slice(),
+        include_bytes!("../engine/isekai-memory/wordpress-early-bootstrap.php").as_slice(),
+        include_bytes!("../engine/isekai-memory/wordpress-early-dispatch.php").as_slice(),
     ]{field(&mut h,bytes);}
     format!("{:x}",h.finalize())
 }

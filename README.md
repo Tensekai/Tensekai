@@ -77,3 +77,5 @@ Isolation, native database reset, cancellation, application reload and lifecycle
 - [Roadmap](ROADMAP.md) · [Release candidates](https://github.com/Tensekai/Tensekai/releases)
 
 MIT licensed. Developed with AI assistance under project-owner supervision.
+
+Historical experiments, one-off benchmarks and obsolete workflows are preserved in the [December 2026 archive](https://github.com/Tensekai/Tensekai/tree/archive/branch-prune-20261227), not in the active source tree. Current runtime implementation lives in `src/`, `native/`, `engine/` and `master/`; current qualification tooling remains in `tests/` and `benchmarks/`.

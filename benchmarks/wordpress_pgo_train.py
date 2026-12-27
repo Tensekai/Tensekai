@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix="tensekai-pgo-training-") as tmp:
     root=Path(tmp);app=root/"public";out=root/"fixture"
     try:
         # Train on a separate fresh fixture; the measured run recreates it.
-        sp.run([sys.executable,str(ROOT/"experiments/isekai-memory/wordpress-fixture.py"),str(app),str(ROOT/".build/php/bin/php"),str(out)],check=True,timeout=250)
+        sp.run([sys.executable,str(ROOT/"engine/isekai-memory/wordpress-fixture.py"),str(app),str(ROOT/".build/php/bin/php"),str(out)],check=True,timeout=250)
         log=root/"server.log"
         with log.open("w") as f:
             server=sp.Popen([str(php),"-n",*policy,"-S","127.0.0.1:18080","-t",str(app)],env=env,stdout=f,stderr=sp.STDOUT)

@@ -167,9 +167,9 @@ fi
 if [[ "${SQL_RELEASE_MATRIX:-0}" != 1 || "${SQL_COMPARE_OWNERS:-0}" == 1 ]]; then
 # Same source fixture and dispatch as pinned no-SQL run. Explicitly opt into
 # disposable DB routes; no framework source changes, no prewarming SQL handles.
-sed "s/getenv('TENSEKAI_FIXTURE_DB') === '1'/getenv('TENSEKAI_FIXTURE_DB') !== '1'/;s/getenv('TENSEKAI_FIXTURE_DB')==='1'/getenv('TENSEKAI_FIXTURE_DB')!=='1'/" "experiments/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
+sed "s/getenv('TENSEKAI_FIXTURE_DB') === '1'/getenv('TENSEKAI_FIXTURE_DB') !== '1'/;s/getenv('TENSEKAI_FIXTURE_DB')==='1'/getenv('TENSEKAI_FIXTURE_DB')!=='1'/" "engine/isekai-memory/$framework.php" > "$RUNNER_TEMP/framework-sql-bootstrap.php"
 if [[ "$driver" == none ]]; then
- cp "experiments/isekai-memory/$framework.php" "$RUNNER_TEMP/framework-sql-bootstrap.php"
+ cp "engine/isekai-memory/$framework.php" "$RUNNER_TEMP/framework-sql-bootstrap.php"
 else
  grep -q "GITHUB_ACTIONS.*TENSEKAI_FIXTURE_DB.*!==.*1" "$RUNNER_TEMP/framework-sql-bootstrap.php"
 fi

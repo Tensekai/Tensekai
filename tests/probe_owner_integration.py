@@ -3,7 +3,7 @@
 import concurrent.futures, http.client, json, os, pathlib, signal, socket, statistics, subprocess, sys, tempfile, time, re
 from collections import defaultdict
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'experiments/isekai-memory'))
+sys.path.insert(0,str(ROOT/'engine/isekai-memory'))
 from service_metrics import snapshot,delta
 product,probe,php,app,suite,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:7])
 frozen=pathlib.Path(sys.argv[7]).resolve() if len(sys.argv)>7 else None
@@ -46,7 +46,7 @@ cpus=sorted(os.sched_getaffinity(0))
 server=','.join(map(str,cpus[:4]));driver=','.join(map(str,cpus[4:8] or cpus[:4]))
 print('CPU_AFFINITY',server,driver,flush=True)
 env=dict(os.environ,**suite['environment']);env.update(suite['warm_env'])
-env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'experiments/isekai-memory'/f'{framework}.php'),
+env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(ROOT/'engine/isekai-memory'/f'{framework}.php'),
            TENSEI_RESET_MODE='tracked-verified',TENSEI_TRACKED_EPOCH='128',PHP_INI_SCAN_DIR='',
            USE_ZEND_ALLOC='1',TENSEI_PHASE_TELEMETRY='0',TENSEI_NATIVE_PREFIX='all',
            TENSEI_SCAN_VEC='128',TENSEI_MAP_COPY='block256',TENSEI_NEUTRAL_BOOT='1',
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as td:
                     work=suite['workloads'][0]
                     for c in (() if repeat<0 else (1,64) if repeat%2==0 else (64,1)):
                         def load(seconds):
-                            raw=subprocess.check_output(['taskset','-c',driver,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(ROOT/'benchmark-preflight/scripts/wrk.lua'),f'http://127.0.0.1:{port}'+work['path'],'--','GET',work['expected']],text=True,timeout=seconds+35)
+                            raw=subprocess.check_output(['taskset','-c',driver,'wrk','-t'+str(min(c,4)),'-c'+str(c),'-d'+str(seconds)+'s','--timeout','10s','--latency','-s',str(ROOT/'benchmarks/wrk.lua'),f'http://127.0.0.1:{port}'+work['path'],'--','GET',work['expected']],text=True,timeout=seconds+35)
                             m=re.search(r'BENCH_METRIC requests=(\d+) checked=(\d+) bad=(\d+) duration_us=(\d+) p50_us=(\d+) p95_us=(\d+) p99_us=(\d+)',raw)
                             assert m and 'Socket errors:' not in raw and 'Non-2xx or 3xx responses:' not in raw,raw
                             n,checked,bad,d,p50,p95,p99=map(int,m.groups());assert n==checked and n>0 and bad==0

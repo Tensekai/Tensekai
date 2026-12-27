@@ -21,9 +21,9 @@ def early_recipe():
         h.update(b)
     field(b"tensekai.wordpress.early.recipe.v1")
     for path in (
-        "experiments/isekai-memory/retired-wordpress-adapter/src/Frontend.php",
-        "experiments/isekai-memory/wordpress-early-bootstrap.php",
-        "experiments/isekai-memory/wordpress-early-dispatch.php",
+        "engine/isekai-memory/retired-wordpress-adapter/src/Frontend.php",
+        "engine/isekai-memory/wordpress-early-bootstrap.php",
+        "engine/isekai-memory/wordpress-early-dispatch.php",
     ):
         field((ROOT/path).read_bytes())
     return h.hexdigest()

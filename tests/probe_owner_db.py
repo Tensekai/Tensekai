@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as td:
     app=td/'app';(app/'public').mkdir(parents=True)
     (app/'public/index.php').write_text('<?php throw new RuntimeException("unexpected stock entrypoint");')
     (app/'.tensekai-generation').write_text('1\n')
-    env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'experiments/isekai-memory/plain-php.php'))
+    env.update(TENSEI_APP=str(app),TENSEI_BOOTSTRAP=str(root/'engine/isekai-memory/plain-php.php'))
     ini=td/'php.ini'
     ini.write_text('precision=14\nmax_execution_time=0\nmax_input_time=-1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.memory_consumption=128\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\n')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]

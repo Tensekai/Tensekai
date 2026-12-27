@@ -14,4 +14,4 @@ Keep loopback/trusted deployment restrictions and do not promote a stable releas
 
 - Direct buffered response admission passed CI #53 and merged via PR #2; combined #55 running at latest check.
 - Streamed Bytes now retain the same request permit through queued chunks and Hyper clone/slice lifetime. Focused CI 47614155456 passed unit ownership, actual streaming, direct/edge slow-reader tests, classic and persistent lifecycle. PR #3 merged at 5ff49b331c43805c0ca98437f89e544590d79c8f. Combined candidate still requires validation. Aggregate memory, socket/header/write timeouts and other original audit items remain open.
-- [Gateway benchmark](EDGE-BENCHMARK.md) finished all 224 samples. Preserve direct mode pending optimized managed-path results; security boundaries must not be relaxed for throughput.
+- [Gateway benchmark](https://github.com/Tensekai/Tensekai/blob/f811b159c4f4c85fb7790d8b4477aaed43ffcdfa/docs/EDGE-BENCHMARK.md) finished all 224 samples. Preserve direct mode pending optimized managed-path results; security boundaries must not be relaxed for throughput.

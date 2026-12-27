@@ -1,12 +1,8 @@
-name: Canonical live source identity
+name: Tensekai repository identity and source integrity
 on:
   push:
-    branches: [docs/tensekai-nomenclature-audit]
-    paths:
-      - 'scripts/check-product-name.py'
-      - '.github/workflows/current-product-name-audit.yml'
-      - 'src/routing.rs'
-      - 'master/src/supervisor.rs'
+    branches: [main, maintenance/clean-repository-20261227]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,3 +14,10 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/check-product-name.py
+      - run: python3 -m compileall -q scripts tests engine benchmarks
+      - run: php adapters/runtime/tests/entrypoint-inspector.php
+      - run: |
+          set -euo pipefail
+          for f in scripts/*.sh tests/*.sh; do bash -n "$f"; done
+          cargo metadata --no-deps --format-version 1 > /dev/null
+          cargo metadata --manifest-path master/Cargo.toml --no-deps --format-version 1 > /dev/null

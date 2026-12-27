@@ -27,7 +27,7 @@ Before installing the global `tensekai` executable, run `/bin/bash deployment/ch
 
 ## Native ACME renewal timer (candidate)
 
-Add `acme_email` to each intended Let's Encrypt site in the protected master configuration; omit it for manual certificates. Set the site's protected ACME webroot, verify public HTTP:80 and HTTPS:443 and use the native issuance instructions in [TLS-ROTATION.md](../docs/TLS-ROTATION.md). Inspect the sample `tensekai-acme-renew.service` paths (default `/opt/tensekai/tensekai` and `/etc/tensekai/master.toml`) and change them to match the actual installation. Run the offline preflight as root before enabling. Then copy the two unit files into `/etc/systemd/system/` and run:
+Add `acme_email` to each intended Let's Encrypt site in the protected master configuration; omit it for manual certificates. Set the site's protected ACME webroot, verify public HTTP:80 and HTTPS:443 and use the native issuance instructions in [TLS-ROTATION.md](../docs/manual/tls.md). Inspect the sample `tensekai-acme-renew.service` paths (default `/opt/tensekai/tensekai` and `/etc/tensekai/master.toml`) and change them to match the actual installation. Run the offline preflight as root before enabling. Then copy the two unit files into `/etc/systemd/system/` and run:
 
 ```sh
 sudo /opt/tensekai/tensekai tls renew-all /etc/tensekai/master.toml --plan

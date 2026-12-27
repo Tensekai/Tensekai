@@ -27,8 +27,8 @@ fi
 printf '%s  php.tar.xz\n' "$source_sha" | sha256sum -c -
 tar -xf php.tar.xz
 cd "php-$version"
-python3 "$workspace/experiments/isekai-tsrm/patch.py" "$PWD"
-python3 "$workspace/experiments/isekai-memory/patch.py" "$PWD"
+python3 "$workspace/engine/isekai-tsrm/patch.py" "$PWD"
+python3 "$workspace/engine/isekai-memory/patch.py" "$PWD"
 python3 "$workspace/scripts/patch-mysqlnd-handle.py" "$PWD"
 CFLAGS="-O2 -fprofile-generate=$profile -fprofile-update=atomic" LDFLAGS="-fprofile-generate=$profile" \
   ./configure --prefix="$prefix" --enable-zts --enable-embed=static --disable-cgi --without-pear \
@@ -125,7 +125,7 @@ RUSTFLAGS="-Cprofile-use=$root/merged.profdata" cargo build --locked --release -
 python3 -u tests/classic_pgo_gate.py "$CARGO_TARGET_DIR/release/tensekai-runtime" holdout "$results/holdout.log"
 unset TENSEKAI_PROBE_TRAIN LLVM_PROFILE_FILE
 # Standalone control shares the PHP PGO archive, but Rust PGO is product-only.
-CARGO_TARGET_DIR="$root/control-target" cargo build --release --manifest-path experiments/isekai-memory/http/Cargo.toml
+CARGO_TARGET_DIR="$root/control-target" cargo build --release --manifest-path engine/isekai-memory/http/Cargo.toml
 mkdir -p "$results/runtime"
 cp "$CARGO_TARGET_DIR/release/tensekai-runtime" "$results/runtime/tensekai-runtime"
 cp "$prefix/bin/php" "$results/runtime/php"

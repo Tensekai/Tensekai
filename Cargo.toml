@@ -17,7 +17,7 @@ probe-owner-integration = ["core-default"]
 experimental-ci-snapshot-bridge = []
 
 [dependencies]
-isekai-fixed32-readiness = { path = "experiments/isekai-tsrm/tokio", optional = true }
+isekai-fixed32-readiness = { path = "engine/isekai-tsrm/tokio", optional = true }
 quinn-proto = { version = "=0.11.19", default-features = false, features = ["rustls-aws-lc-rs"] }
 aws-lc-rs = "1"
 regex = "1"

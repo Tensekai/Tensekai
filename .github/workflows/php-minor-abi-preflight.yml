@@ -43,8 +43,8 @@ jobs:
           set -euo pipefail
           mkdir sdk
           tar -xf verified/php.tar.xz -C sdk
-          python3 experiments/isekai-tsrm/patch.py "$PWD/sdk/php-$PHP_VERSION"
-          python3 experiments/isekai-memory/patch.py "$PWD/sdk/php-$PHP_VERSION"
+          python3 engine/isekai-tsrm/patch.py "$PWD/sdk/php-$PHP_VERSION"
+          python3 engine/isekai-memory/patch.py "$PWD/sdk/php-$PHP_VERSION"
           python3 scripts/patch-mysqlnd-handle.py "$PWD/sdk/php-$PHP_VERSION"
       - name: Compile actual patched Zend allocator, executor and TSRM translation units
         env:

@@ -82,20 +82,20 @@ fn launch_fixture(
         // Literal-plan descriptors are not passed to this executor. Choose
         // only repository-owned bootstrap code matching the checked recipe.
         for (relative,built) in [
-            ("experiments/isekai-memory/retired-wordpress-adapter/src/Frontend.php",include_bytes!("../../experiments/isekai-memory/retired-wordpress-adapter/src/Frontend.php").as_slice()),
-            ("experiments/isekai-memory/wordpress-early-bootstrap.php",include_bytes!("../../experiments/isekai-memory/wordpress-early-bootstrap.php").as_slice()),
-            ("experiments/isekai-memory/wordpress-early-dispatch.php",include_bytes!("../../experiments/isekai-memory/wordpress-early-dispatch.php").as_slice()),
+            ("engine/isekai-memory/retired-wordpress-adapter/src/Frontend.php",include_bytes!("../../engine/isekai-memory/retired-wordpress-adapter/src/Frontend.php").as_slice()),
+            ("engine/isekai-memory/wordpress-early-bootstrap.php",include_bytes!("../../engine/isekai-memory/wordpress-early-bootstrap.php").as_slice()),
+            ("engine/isekai-memory/wordpress-early-dispatch.php",include_bytes!("../../engine/isekai-memory/wordpress-early-dispatch.php").as_slice()),
         ]{
             if fs::read(repo.join(relative))?!=built{
                 return Err(io::Error::other("fixture adapter differs from its compiled recipe"));
             }
         }
         cmd.env("TENSEI_CI_PRIVATE_ONLY","1")
-            .env("TENSEI_APP",root).env("TENSEI_BOOTSTRAP",repo.join("experiments/isekai-memory/wordpress-early-bootstrap.php"));
+            .env("TENSEI_APP",root).env("TENSEI_BOOTSTRAP",repo.join("engine/isekai-memory/wordpress-early-bootstrap.php"));
         if std::env::var("TENSEKAI_CI_WP_HTTP_COMPARE").as_deref()==Ok("1"){
             fs::write(&ini,"memory_limit=128M\nmax_execution_time=0\nmax_input_time=-1\nopcache.enable=0\nopcache.enable_cli=0\nsession.auto_start=0\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nrealpath_cache_size=0\n")?;
             cmd.env("TENSEI_CI_WORDPRESS_EARLY_HTTP","1")
-                .env("TENSEI_DISPATCH_SCRIPT",repo.join("experiments/isekai-memory/wordpress-early-dispatch.php"))
+                .env("TENSEI_DISPATCH_SCRIPT",repo.join("engine/isekai-memory/wordpress-early-dispatch.php"))
                 .env("TENSEI_SCRIPT_SHUTDOWN","1").env("TENSEI_TRACKED_EPOCH","1")
                 .env("TENSEI_NATIVE_COPY","block256").env("TENSEI_MAP_COPY","block256")
                 .env("TENSEI_SCAN_VEC","128");
