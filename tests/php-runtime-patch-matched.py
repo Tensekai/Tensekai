@@ -3,6 +3,7 @@
 Do not publish if any case is unqualified or a measured regression exceeds the gate.
 """
 import http.client,json,os,pathlib,re,signal,socket,statistics,subprocess as sp,sys,tempfile,time,shutil
+from php_patch_legacy_ini import locked_ini
 baseline,candidate,template,load,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:6])
 out.mkdir(exist_ok=True,parents=True)
 assert os.environ.get("GITHUB_ACTIONS")=="true"
@@ -46,7 +47,7 @@ for mode in ("classic","isekai"):
                     (app/"public/index.php").write_text(front)
                     (app/"Madosho").write_text("isekai="+("true" if mode=="isekai" else "false")+"\n")
                     ini=work/"php.ini"
-                    ini.write_text("display_errors=0\nlog_errors=1\nvariables_order=GPCS\nrequest_order=GP\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n")
+                    ini.write_text(locked_ini(runtime,version(runtime),"display_errors=0\nlog_errors=1\nvariables_order=GPCS\nrequest_order=GP\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\n"))
                     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
                     cfg=work/"server.toml"
                     cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight=128\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')

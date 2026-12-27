@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Same-runner native framework patch qualification with real registered Maseki."""
 import ast,http.client,json,os,pathlib,re,shutil,socket,statistics,subprocess as sp,sys,tempfile,time
+from php_patch_legacy_ini import locked_ini
 baseline,candidate,source,load,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:6])
 framework,mode=sys.argv[6:8]
 assert framework in ('laravel','symfony') and mode in ('classic','isekai')
@@ -42,7 +43,7 @@ for path,expected in cases:
                 (app/'public/index.php').write_text(front)
                 (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
                 (app/'.tensekai-generation').unlink(missing_ok=True)
-                inip=root/'php.ini';inip.write_text(ini)
+                inip=root/'php.ini';inip.write_text(locked_ini(runtime,version(runtime),ini))
                 if framework=='laravel' and mode=='isekai':
                     # Package/service manifests are deploy-time metadata. The
                     # exact qualified fixture already prepares these before
