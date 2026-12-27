@@ -26,6 +26,13 @@ else
     for p in /etc/tensekai /var/lib/tensekai /var/lib/tensekai-runtime; do
         if exists "$p"; then fail "existing unowned path: $p"; fi
     done
+    # A default site is provisioned only for a new, unowned installation.
+    for p in /var/www/tensekai /var/log/tensekai; do
+        if exists "$p"; then fail "existing unowned path: $p"; fi
+    done
+    if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
+        fail "existing unowned account: tensekai-default"
+    fi
 fi
 # dpkg may call install with an old version after removal; only package-owned
 # files may survive. Refuse unrelated preexisting executable/unit paths.

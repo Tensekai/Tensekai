@@ -8,10 +8,20 @@ protected_dir() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = "0:$2" ] || fail "unsafe directory: $1"
 }
 owner=/var/lib/tensekai/.apt-owner
+fresh=0
 if ! exists "$owner"; then
+    fresh=1
     for p in /etc/tensekai /var/lib/tensekai /var/lib/tensekai-runtime; do
         if exists "$p"; then fail "unowned layout; inspect interrupted install"; fi
     done
+
+    # A default site is provisioned only for a new, unowned installation.
+    for p in /var/www/tensekai /var/log/tensekai; do
+        if exists "$p"; then fail "existing unowned path: $p"; fi
+    done
+    if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
+        fail "existing unowned account: tensekai-default"
+    fi
     # Verify every ancestor before provisioning, not after creating state.
     for p in / /var /var/lib /etc; do
         [ -d "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %u "$p")" = 0 ] || fail "unsafe ancestor: $p"
@@ -44,7 +54,126 @@ if exists "$release"; then
 else
     "$package/tensekai-kami" installer stage "$package" "$sha" /var/lib/tensekai-runtime/releases >/dev/null
 fi
-# No first-install listener, generated public site, or boot enable.
+
+# First-install default site. The site is deliberately static and harmless
+# until the administrator adds application code and assigns additional hosts.
+# Public HTTP is configured, not bound here. No certificate order, firewall
+# change, automatic start or enable. Existing installations remain untouched.
+if [ "$fresh" = 1 ]; then
+    for p in /var/www /var/log; do
+        if exists "$p"; then
+            [ -d "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %u "$p")" = 0 ] || fail "unsafe parent: $p"
+            mode="$(stat -c %a "$p")"
+            [ "$((0$mode & 022))" = 0 ] || fail "writable parent: $p"
+        else
+            install -d -m 0755 "$p"
+        fi
+    done
+    for p in /var/www/tensekai /var/log/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/master.toml; do
+        if exists "$p"; then fail "default-site path already exists: $p"; fi
+    done
+    if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
+        fail "existing unowned account: tensekai-default"
+    fi
+    # Non-login dedicated identity; Kami's tenant policy requires IDs >=1000.
+    useradd --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin tensekai-default
+    site_uid="$(id -u tensekai-default)"
+    site_gid="$(id -g tensekai-default)"
+    [ "$site_uid" -ge 1000 ] && [ "$site_gid" -ge 1000 ] &&
+        [ "$site_uid" -ne 65534 ] && [ "$site_gid" -ne 65534 ] || fail "invalid default site identity"
+    install -d -m 0755 /var/www/tensekai /var/www/tensekai/htdocs /etc/tensekai/sites /etc/tensekai/sites/default
+    install -d -m 0750 -o 0 -g "$site_gid" /var/log/tensekai
+    install -d -m 0700 /etc/tensekai/tls
+    # Exact host allowlist, not a wildcard. Include local machine hostname
+    # and current valid IPv4 addresses; never interpolate arbitrary text.
+    hosts="$(
+        {
+            printf '%s\n' localhost 127.0.0.1
+            hostname 2>/dev/null || true
+            hostname -I 2>/dev/null | tr ' ' '\n' || true
+        } | awk '
+            length($0)>0 && length($0)<=253 && $0 ~ /^[A-Za-z0-9.-]+$/ {
+                n=split($0,a,"."); ok=1
+                for(i=1;i<=n;i++) if(length(a[i])>63 || a[i] !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/) ok=0
+                if(ok) print tolower($0)
+            }' | LC_ALL=C sort -u | head -n 120 | sed 's/.*/"&"/' | paste -sd, -
+    )"
+    [ -n "$hosts" ] || fail "could not construct default host allowlist"
+    php_version="$("$release/tensekai-runtime" --php-version)"
+    case "$php_version" in *[!0-9.]*|'') fail "invalid bundled PHP version";; esac
+    cli_sha="$(sha256sum "$release/php-cli" | cut -d ' ' -f 1)"
+    default=/etc/tensekai/sites/default
+    install -m 0640 -o 0 -g "$site_gid" "$release/php.ini" "$default/php.ini"
+    (set -C; cat > /var/www/tensekai/htdocs/index.html <<'HTML'
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tensekai</title><main><h1>Tensekai</h1><p>It works. Your server is ready to configure.</p></main></html>
+HTML
+    )
+    chmod 0644 /var/www/tensekai/htdocs/index.html
+    (set -C; cat > "$default/initial.toml" <<EOF
+# Initial immutable site revision. Copy to a new revision before changing.
+[server]
+listen = "0.0.0.0:80"
+hosts = [$hosts]
+php_threads = 2
+max_inflight = 128
+[application]
+root = "/var/www/tensekai"
+public = "htdocs"
+[php]
+ini = "$default/php.ini"
+EOF
+    )
+    chown 0:"$site_gid" "$default/initial.toml"
+    chmod 0640 "$default/initial.toml"
+    (set -C; printf '%s\n' initial.toml > "$default/current")
+    (set -C; cat > /etc/tensekai/master.toml <<EOF
+# Primary Tensekai HTTP service. Enable HTTPS explicitly with approved TLS.
+# Configuration is generated once, never replaced by package upgrades.
+listen = "0.0.0.0:80"
+public_http = true
+isolate_users = true
+restart_workers = true
+cgroup_parent = "/sys/fs/cgroup/system.slice/tensekai.service/sites"
+process_state_dir = "/var/lib/tensekai/processes"
+[runtimes.default_php]
+binary = "$release/tensekai-runtime"
+php_version = "$php_version"
+[runtimes.default_php.cli]
+binary = "$release/php-cli"
+sha256 = "$cli_sha"
+[[sites]]
+hosts = [$hosts]
+runtime_id = "default_php"
+config = "$default/initial.toml"
+uid = $site_uid
+gid = $site_gid
+[sites.limits]
+cpu_millis = 2000
+memory_mib = 1024
+pids_max = 128
+[sites.deploy]
+marker = "$default/current"
+generation_memory_mib = 512
+generation_pids_max = 64
+EOF
+    )
+    chmod 0600 /etc/tensekai/master.toml "$default/current"
+    (set -C; cat > /etc/tensekai/tls/README <<'EOF'
+HTTPS is deliberately not activated by package installation.
+Configure an approved certificate/private key and the public TLS / HTTP
+listeners (443 / 80) according to the Tensekai TLS manual, or explicitly
+configure ACME after DNS and domain ownership are established.
+Do not put certificates inside the public document root.
+EOF
+    )
+    (set -C; printf 'tensekai:default:v1\nuid=%s\ngid=%s\n' "$site_uid" "$site_gid" > /var/lib/tensekai/.default-site-owner)
+    sync -f /var/lib/tensekai
+    printf '%s\n' 'Default site configured at /var/www/tensekai/htdocs; service remains stopped.'
+fi
+# No first-install listener or boot enable; only the ordinary administrator 
+# configuration above has been generated.
 # Resume an existing active service only after package configuration succeeds.
 marker=/var/lib/tensekai/.apt-restart-needed
 if [ -d /run/systemd/system ]; then

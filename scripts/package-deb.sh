@@ -20,6 +20,7 @@ install -d -m 0755 "$pkg/DEBIAN" "$pkg/usr/lib/tensekai" "$pkg/usr/lib/systemd/s
 for f in tensekai-runtime tensekai-kami php-cli tensekai; do
     install -m 0555 "$source/$f" "$pkg/usr/lib/tensekai/$f"
 done
+if [[ -f "$source/opcache.so" ]]; then install -m 0555 "$source/opcache.so" "$pkg/usr/lib/tensekai/opcache.so"; fi
 for f in php.ini release-manifest.json; do
     install -m 0644 "$source/$f" "$pkg/usr/lib/tensekai/$f"
 done
@@ -43,7 +44,9 @@ Package: tensekai
 Architecture: amd64
 Description: Native isolated PHP application server
 EOF
-deps="$(cd "$tmp" && dpkg-shlibdeps -O -e"$pkg/usr/lib/tensekai/tensekai-runtime" -e"$pkg/usr/lib/tensekai/tensekai-kami" -e"$pkg/usr/lib/tensekai/php-cli")"
+elf_args=(-e"$pkg/usr/lib/tensekai/tensekai-runtime" -e"$pkg/usr/lib/tensekai/tensekai-kami" -e"$pkg/usr/lib/tensekai/php-cli")
+if [[ -f "$pkg/usr/lib/tensekai/opcache.so" ]]; then elf_args+=(-e"$pkg/usr/lib/tensekai/opcache.so"); fi
+deps="$(cd "$tmp" && dpkg-shlibdeps -O "${elf_args[@]}")"
 deps="$(printf '%s\n' "$deps" | sed -n 's/^shlibs:Depends=//p')"
 [[ -n "$deps" ]]
 # Placeholder maintainer is for development artifacts; set verified release
@@ -56,11 +59,11 @@ Architecture: amd64
 Section: httpd
 Priority: optional
 Maintainer: $maintainer
-Depends: $deps, systemd, coreutils
+Depends: $deps, systemd, coreutils, passwd, hostname
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Description: Native isolated PHP application server
  Bundled Rust server and native ZTS PHP runtime with systemd supervision.
- Requires administrator configuration and a compatible cgroup v2 host.
+ Generates a stopped default HTTP site on a compatible cgroup v2 host.
 EOF
 # The packaged copy is identical to the independently verified release.
 "$source/tensekai-kami" installer check "$pkg/usr/lib/tensekai" "$expected" >/dev/null
