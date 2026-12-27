@@ -41,6 +41,8 @@ try:
     assert site.stat().st_uid==0 and site.stat().st_gid==account.pw_gid and site.stat().st_mode&0o777==0o640
     assert doc.stat().st_uid==0 and doc.stat().st_mode&0o777==0o755
     master_text=config.read_text()
+    catalog_marker=pathlib.Path("/etc/tensekai/runtimes/current")
+    assert catalog_marker.read_text().strip()=="initial.toml" and catalog_marker.stat().st_mode&0o777==0o600
     assert 'listen = "0.0.0.0:80"' in master_text and 'public_http = true' in master_text
     assert 'acme_email' not in master_text and '[tls]' not in master_text
     failed=ctl('start',check=False);assert failed.returncode,failed.stdout+failed.stderr
@@ -51,7 +53,14 @@ try:
     server.shutdown();server.server_close();thread.join(timeout=5)
     ctl('start');assert ctl('is-active').stdout.strip()=='active'
     status,body=get();assert status==200 and b'Tensekai' in body and b'Your server is ready' in body,(status,body)
-    assert get(host='unknown.invalid')[0]!=200
+    try:
+        assert get(host='unknown.invalid')[0]!=200
+    except (ConnectionResetError,http.client.RemoteDisconnected):
+        # The exact-host ingress may close an unrecognized connection
+        # before dispatching HTTP. Only this negative probe allows a close.
+        pass
+    assert get()[0]==200
+    assert any(line.split()[:2]==['default_php',expected_php] for line in run('tensekai','versions',str(config)).stdout.splitlines())
     with socket.socket() as check443:
         check443.settimeout(.5);assert check443.connect_ex(('127.0.0.1',443))!=0,'fresh install must not bind TLS without a certificate'
     (doc/'hello.php').write_text('<?php echo json_encode(["version"=>PHP_VERSION,"pid"=>getmypid()]);')
@@ -61,7 +70,7 @@ try:
     php=json.loads(payload);assert php['version']==expected_php
     status=pathlib.Path(f"/proc/{php['pid']}/status").read_text()
     assert next(l for l in status.splitlines() if l.startswith('Uid:')).split()[1]==str(account.pw_uid)
-    before={p:p.read_bytes() for p in (config,site,doc/'index.html',doc/'hello.php')}
+    before={p:p.read_bytes() for p in (config,site,catalog_marker,pathlib.Path('/etc/tensekai/runtimes/initial.toml'),doc/'index.html',doc/'hello.php')}
     sha=hashlib.sha256(pathlib.Path('/usr/lib/tensekai/release-manifest.json').read_bytes()).hexdigest()
     inode=(pathlib.Path('/var/lib/tensekai-runtime/releases')/sha/'php-cli').stat().st_ino
     run('apt-get','install','-y','tensekai='+V2)

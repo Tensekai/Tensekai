@@ -69,7 +69,7 @@ if [ "$fresh" = 1 ]; then
             install -d -m 0755 "$p"
         fi
     done
-    for p in /var/www/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/master.toml; do
+    for p in /var/www/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/runtimes /etc/tensekai/master.toml; do
         if exists "$p"; then fail "default-site path already exists: $p"; fi
     done
     if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
@@ -85,7 +85,9 @@ if [ "$fresh" = 1 ]; then
     # Standard Ubuntu /var/log may be writable by its trusted logging group.
     # Do not loosen ownership checks or adopt a path there: log to the journal.
     install -d -m 0700 /var/lib/tensekai/logs
-    install -d -m 0700 /etc/tensekai/tls
+    install -d -m 0700 /etc/tensekai/tls /etc/tensekai/runtimes
+    (set -C; printf '[runtimes]\n' > /etc/tensekai/runtimes/initial.toml)
+    (set -C; printf 'initial.toml\n' > /etc/tensekai/runtimes/current)
     # Exact host allowlist, not a wildcard. Include local machine hostname
     # and current valid IPv4 addresses; never interpolate arbitrary text.
     hosts="$(
@@ -139,6 +141,7 @@ isolate_users = true
 restart_workers = true
 cgroup_parent = "/sys/fs/cgroup/system.slice/tensekai.service/sites"
 process_state_dir = "/var/lib/tensekai/processes"
+catalog_marker = "/etc/tensekai/runtimes/current"
 [runtimes.default_php]
 binary = "$release/tensekai-runtime"
 php_version = "$php_version"
@@ -151,6 +154,7 @@ runtime_id = "default_php"
 config = "$default/initial.toml"
 uid = $site_uid
 gid = $site_gid
+validate_portable_ini = true
 [sites.limits]
 cpu_millis = 2000
 memory_mib = 1024
