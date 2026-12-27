@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tensekai
+Comment=Portable local PHP development server
+Exec=tensekai --help
+Icon=tensekai
+Terminal=true
+Categories=Development;
