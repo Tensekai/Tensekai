@@ -1,0 +1,73 @@
+name: Release security dependency and upstream inventory (preflight)
+on:
+  push:
+    branches: [integration/release-security-inventory]
+    paths: ['scripts/security/**','.github/workflows/release-security-inventory.yml','Cargo.toml','master/Cargo.toml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rustsec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve and retain exact dependency locks for review, no builds
+        run: |
+          set -euo pipefail
+          mkdir -p security-results/locks
+          for entry in 'runtime:Cargo.toml' 'kami:master/Cargo.toml' 'epoch:engine/isekai-tsrm/tokio/Cargo.toml' 'admission:engine/isekai-memory/admission-observer/Cargo.toml' 'control:engine/isekai-memory/http/Cargo.toml'; do
+            name="${entry%%:*}"; manifest="${entry#*:}"
+            cargo generate-lockfile --manifest-path "$manifest"
+            cp "$(dirname "$manifest")/Cargo.lock" "security-results/locks/$name.Cargo.lock"
+          done
+          (cd security-results/locks; sha256sum *.Cargo.lock > SHA256SUMS)
+      - name: Audit known RustSec advisories against one immutable database checkout
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/audit-tool"
+          curl -fL --retry 3 'https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz' -o "$RUNNER_TEMP/audit-tool/tool.tgz"
+          printf '%s\n' '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  tool.tgz' | (cd "$RUNNER_TEMP/audit-tool"; sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/audit-tool/tool.tgz" -C "$RUNNER_TEMP/audit-tool"
+          tool=$(find "$RUNNER_TEMP/audit-tool" -name cargo-audit -type f)
+          test -x "$tool"
+          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/advisory-db"
+          git -C "$RUNNER_TEMP/advisory-db" rev-parse HEAD > security-results/rustsec-db-sha.txt
+          "$tool" --version
+          for lock in security-results/locks/*.Cargo.lock; do
+            name=$(basename "$lock" .Cargo.lock)
+            rc=0
+            "$tool" audit --db "$RUNNER_TEMP/advisory-db" --no-fetch --file "$lock" --json > "security-results/$name.audit.json" || rc=$?
+            test "$rc" = 0 || test "$rc" = 1
+          done
+          python3 scripts/security/rustsec-summary.py security-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-dependency-inventory
+          path: security-results
+          if-no-files-found: warn
+  php:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Current official PHP release and support policy review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/php-upstream-discover.py
+          python3 scripts/security/php-support-review.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-security-support-inventory
+          path: |
+            php-upstream-watch.json
+            php-security-support.json
+          if-no-files-found: warn
