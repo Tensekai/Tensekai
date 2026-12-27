@@ -1203,17 +1203,17 @@ static int pr_fixed32_epoch_enabled(void){
 int pr_fixed32_compatible(int warm,int accelerator){
     if(pr_fixed32_epoch_enabled()&&(!warm||!accelerator||!pr_zend_epoch_available()))return 0;
     if(pr_inline_mode!=(warm?1:0)||pr_isekai_enabled||
-       INI_INT("max_execution_time")!=0||INI_INT("max_input_time")>0)return 0;
-    if(!accelerator)return !INI_BOOL("opcache.enable");
+       TENSEKAI_INI_INT("max_execution_time")!=0||TENSEKAI_INI_INT("max_input_time")>0)return 0;
+    if(!accelerator)return !TENSEKAI_INI_BOOL("opcache.enable");
     /* Experimental immutable process generation. No shared-cache reset,
        preloading, disk cache, protected mappings or forced restart. */
-    const char *disk=INI_STR("opcache.file_cache"),*preload=INI_STR("opcache.preload"),
-               *restrict_api=INI_STR("opcache.restrict_api"),*jit=INI_STR("opcache.jit");
-    return warm&&INI_BOOL("opcache.enable")&&
-        !INI_BOOL("opcache.validate_timestamps")&&!INI_BOOL("opcache.file_cache_only")&&
-        !INI_BOOL("opcache.protect_memory")&&!INI_BOOL("opcache.enable_file_override")&&
-        INI_INT("opcache.force_restart_timeout")==0&&
-        INI_INT("opcache.file_update_protection")==0&&
+    const char *disk=TENSEKAI_INI_STR("opcache.file_cache"),*preload=TENSEKAI_INI_STR("opcache.preload"),
+               *restrict_api=TENSEKAI_INI_STR("opcache.restrict_api"),*jit=TENSEKAI_INI_STR("opcache.jit");
+    return warm&&TENSEKAI_INI_BOOL("opcache.enable")&&
+        !TENSEKAI_INI_BOOL("opcache.validate_timestamps")&&!TENSEKAI_INI_BOOL("opcache.file_cache_only")&&
+        !TENSEKAI_INI_BOOL("opcache.protect_memory")&&!TENSEKAI_INI_BOOL("opcache.enable_file_override")&&
+        TENSEKAI_INI_INT("opcache.force_restart_timeout")==0&&
+        TENSEKAI_INI_INT("opcache.file_update_protection")==0&&
         (!disk||!*disk)&&(!preload||!*preload)&&(!restrict_api||!*restrict_api)&&
         jit&&(!strcmp(jit,"disable")||!strcmp(jit,"function")||!strcmp(jit,"tracing"));
 }
@@ -1519,13 +1519,13 @@ static int pr_session_restore_ini(void){
 static int pr_session_dirty(void){
     return PS(session_status)==php_session_active||PS(id)!=NULL||
         PS(mod_data)!=NULL||!Z_ISUNDEF(PS(http_session_vars))||
-        !Z_ISUNDEF(PS(mod_user_names).ps_open)||
+        !Z_ISUNDEF(TENSEKAI_SESSION_USER_OPEN)||
         zend_hash_str_exists(&EG(symbol_table),"_SESSION",sizeof("_SESSION")-1);
 }
 static int pr_session_files_only(void){
     return !PS(auto_start)&&PS(mod)&&!strcmp(PS(mod)->s_name,"files")&&
         !PS(use_trans_sid)&&PS(use_only_cookies)&&
-        !PS(mod_user_implemented)&&Z_ISUNDEF(PS(mod_user_names).ps_open);
+        !PS(mod_user_implemented)&&Z_ISUNDEF(TENSEKAI_SESSION_USER_OPEN);
 }
 static int pr_session_finish(void){
     if(!pr_session_dirty())return 1;
@@ -1599,10 +1599,10 @@ static __thread struct { char *persistent_timezone; } pr_warm_storage_19[PR_WARM
 static __thread char *persistent_timezone;
 #endif
 #ifdef TENSEKAI_FIXED32
-static __thread struct { php_json_error_code persistent_json_error; } pr_warm_storage_20[PR_WARM_WORLD_COUNT];
+static __thread struct { tensekai_json_error_state persistent_json_error; } pr_warm_storage_20[PR_WARM_WORLD_COUNT];
 #define persistent_json_error (pr_warm_storage_20[pr_warm_owner].persistent_json_error)
 #else
-static __thread php_json_error_code persistent_json_error;
+static __thread tensekai_json_error_state persistent_json_error;
 #endif
 #ifdef TENSEKAI_FIXED32
 static __thread struct { int persistent_json_depth,persistent_json_max_depth; } pr_warm_storage_21[PR_WARM_WORLD_COUNT];
@@ -1669,7 +1669,7 @@ static int pr_ini_safe_restore(zend_string *name){
     static const char *safe[]={"precision","serialize_precision","default_charset","default_mimetype","display_errors","log_errors","error_log","error_reporting","memory_limit","date.timezone","intl.default_locale"};
     if(ZSTR_LEN(name)>=8&&!memcmp(ZSTR_VAL(name),"session.",8))return 1;
     for(size_t i=0;i<sizeof(safe)/sizeof(safe[0]);i++)
-        if(zend_string_equals_cstr(name,safe[i],strlen(safe[i])))return 1;
+        if(tensekai_string_equals_cstr(name,safe[i],strlen(safe[i])))return 1;
     return 0;
 }
 static int pr_runtime_snapshot(void){
@@ -1687,7 +1687,7 @@ static int pr_runtime_snapshot(void){
     if(!persistent_date_globals)return 0;
     persistent_timezone=persistent_date_globals->timezone?estrdup(persistent_date_globals->timezone):NULL;
     // Snapshot scalar fields only, never copy allocator or cache pointers.
-    persistent_json_error=JSON_G(error_code);
+    persistent_json_error=TENSEKAI_JSON_ERROR_STATE;
     persistent_json_depth=JSON_G(encoder_depth);
     persistent_json_max_depth=JSON_G(encode_max_depth);
     persistent_pcre_error=PCRE_G(error_code);
@@ -1796,7 +1796,7 @@ static bool pr_weakmap_type(zend_object *obj){
     if(!pr_warm_owner)return false;
     zend_class_entry *ce=zend_hash_str_find_ptr(EG(class_table),"weakmap",sizeof("weakmap")-1);
     return ce&&ce->type==ZEND_INTERNAL_CLASS&&obj->ce==ce&&
-       obj->handlers==ce->default_object_handlers&&obj->handlers->count_elements&&
+       TENSEKAI_WEAKMAP_HANDLERS_MATCH(obj,ce)&&obj->handlers->count_elements&&
        obj->handlers->get_properties_for&&!obj->properties&&!obj->ce->default_properties_count&&
        !(GC_FLAGS(obj)&IS_OBJ_WEAKLY_REFERENCED);
 #else
@@ -1856,7 +1856,7 @@ static zend_string *pr_boot_enum_case(zend_object *obj){
     uint8_t backing=ce->enum_backing_type;
     if(!(ce->ce_flags&ZEND_ACC_ENUM)||
        (backing!=IS_UNDEF&&backing!=IS_LONG&&backing!=IS_STRING)||
-       obj->handlers!=&zend_enum_object_handlers||
+       !TENSEKAI_ENUM_HANDLERS_MATCH(obj)||
        ce->default_properties_count!=(backing==IS_UNDEF?1:2)||
        obj->properties||ce->destructor||tensekai_object_is_lazy(obj)||
        !(GC_FLAGS(obj)&GC_NOT_COLLECTABLE)||(GC_FLAGS(obj)&IS_OBJ_WEAKLY_REFERENCED))return NULL;
@@ -3038,11 +3038,11 @@ static int pr_runtime_restore(void){
     }
     if(BG(strtok_string)){zend_string_release(BG(strtok_string));BG(strtok_string)=NULL;}
     BG(strtok_last)=NULL;BG(strtok_len)=0;
-    JSON_G(error_code)=persistent_json_error;
+    TENSEKAI_JSON_ERROR_STATE=persistent_json_error;
     JSON_G(encoder_depth)=persistent_json_depth;
     JSON_G(encode_max_depth)=persistent_json_max_depth;
     PCRE_G(error_code)=persistent_pcre_error;
-    zval_ptr_dtor(&BG(last_http_headers));ZVAL_UNDEF(&BG(last_http_headers));
+    tensekai_clear_http_header_state();
     if(EG(exception)){
         fprintf(stderr,"TENSEKAI_NATIVE_RUNTIME_UNRESTORABLE reason=exception\n");return 0;
     }
@@ -3201,9 +3201,9 @@ void pr_persistent_shutdown(void) {
 static int pr_invalidate_cached_code(void) {
     php_clear_stat_cache(1,NULL,0);
     if(!zend_hash_str_exists(EG(function_table),"opcache_get_status",sizeof("opcache_get_status")-1))return 1;
-    const char *disk=INI_STR("opcache.file_cache"),*restrict_api=INI_STR("opcache.restrict_api");
+    const char *disk=TENSEKAI_INI_STR("opcache.file_cache"),*restrict_api=TENSEKAI_INI_STR("opcache.restrict_api");
     if((disk&&*disk)||(restrict_api&&*restrict_api))return 0;
-    if(!INI_BOOL("opcache.enable"))return 1;
+    if(!TENSEKAI_INI_BOOL("opcache.enable"))return 1;
     zval fn,arg,result;ZVAL_STRING(&fn,"opcache_get_status");ZVAL_TRUE(&arg);ZVAL_UNDEF(&result);
     int ok=call_user_function(EG(function_table),NULL,&fn,&result,1,&arg)==SUCCESS&&!EG(exception);
     zval_ptr_dtor(&fn);
@@ -3332,7 +3332,7 @@ bootstrap_done:;
     }
     // A Zend request spans the worker generation, not the logical request.
     // Stop the bootstrap timer before waiting idle for the next HTTP job.
-    persistent_timeout=INI_INT("max_execution_time");
+    persistent_timeout=TENSEKAI_INI_INT("max_execution_time");
     if(persistent_native_http){
         persistent_boundary_function=zend_hash_str_find_ptr(EG(function_table),"tensekai_on_request",sizeof("tensekai_on_request")-1);
         if(!persistent_boundary_function||persistent_boundary_function->type!=ZEND_INTERNAL_FUNCTION){
@@ -3453,7 +3453,7 @@ static int pr_native_http_cleanup(pr_response *res,zend_long resource_floor,vola
         // Buffered output only, no streaming claim.
         php_output_end_all();
         if(sapi_send_headers()==FAILURE||EG(exception)||res->failed||
-           BG(user_shutdown_function_names)||pr_http_unsupported_state()||pr_session_dirty()||!pr_session_files_only()||INI_INT("max_execution_time")!=persistent_timeout){good=0;return 0;}
+           BG(user_shutdown_function_names)||pr_http_unsupported_state()||pr_session_dirty()||!pr_session_files_only()||TENSEKAI_INI_INT("max_execution_time")!=persistent_timeout){good=0;return 0;}
         if(pr_has_retained_fiber())pr_fiber_fail_closed();
         *stage="request-cleanup";
         pr_isekai_before_teardown();
@@ -3615,7 +3615,7 @@ int pr_persistent_execute(const pr_request *req,pr_response *res,const char *boo
         pr_isekai_before_teardown();
         zend_unset_timeout();
         // A callback that changed its deadline must not alter subsequent jobs.
-        if (INI_INT("max_execution_time")!=persistent_timeout) good=0;
+        if (TENSEKAI_INI_INT("max_execution_time")!=persistent_timeout) good=0;
         if (!SG(headers_sent)) sapi_header_op(SAPI_HEADER_DELETE_ALL,NULL);
     } zend_catch { fprintf(stderr,"Tensekai: persistent callback bailout; refusing reuse\n"); abort(); } zend_end_try();
     SG(server_context)=NULL;

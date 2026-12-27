@@ -6,6 +6,10 @@
 #include <SAPI.h>
 #include <Zend/zend_API.h>
 #include <Zend/zend_map_ptr.h>
+#include <Zend/zend_ini.h>
+#include <Zend/zend_enum.h>
+#include <ext/session/php_session.h>
+#include <ext/json/php_json.h>
 #include <ext/standard/basic_functions.h>
 
 /* All branches reflect the corresponding upstream minor's layout. Never
@@ -24,6 +28,54 @@ static inline bool tensekai_object_is_lazy(zend_object *obj) { (void)obj; return
 #define TENSEKAI_MAP_PTR_STATIC_SIZE zend_map_ptr_static_size
 #define tensekai_object_is_lazy zend_object_is_lazy
 #endif
+
+/* Old Zend exports the same internal object behavior but keeps its handler
+ * tables private. The pinned SDK exposes only identity predicates; the
+ * bridge still enforces all existing class/layout/constant checks. */
+#if PHP_VERSION_ID < 80300
+extern bool tensekai_legacy_weakmap_handlers(const zend_object *);
+extern bool tensekai_legacy_enum_handlers(const zend_object *);
+#define TENSEKAI_WEAKMAP_HANDLERS_MATCH(obj,ce) tensekai_legacy_weakmap_handlers(obj)
+#define TENSEKAI_ENUM_HANDLERS_MATCH(obj) tensekai_legacy_enum_handlers(obj)
+#define TENSEKAI_SESSION_USER_OPEN PS(mod_user_names).name.ps_open
+#else
+#define TENSEKAI_WEAKMAP_HANDLERS_MATCH(obj,ce) ((obj)->handlers==(ce)->default_object_handlers)
+#define TENSEKAI_ENUM_HANDLERS_MATCH(obj) ((obj)->handlers==&zend_enum_object_handlers)
+#define TENSEKAI_SESSION_USER_OPEN PS(mod_user_names).ps_open
+#endif
+
+#if PHP_VERSION_ID < 80200
+static inline bool tensekai_string_equals_cstr(const zend_string *str,const char *value,size_t len) {
+    return ZSTR_LEN(str)==len && memcmp(ZSTR_VAL(str),value,len)==0;
+}
+#else
+#define tensekai_string_equals_cstr zend_string_equals_cstr
+#endif
+
+/* 8.6 stores the error code and source location together; all three
+ * scalar fields belong to the same world and must be restored together. */
+#if PHP_VERSION_ID >= 80600
+typedef php_json_error_details tensekai_json_error_state;
+#define TENSEKAI_JSON_ERROR_STATE JSON_G(error_details)
+#define TENSEKAI_INI_INT(name) zend_ini_long_literal(name)
+#define TENSEKAI_INI_BOOL(name) zend_ini_bool_literal(name)
+#define TENSEKAI_INI_STR(name) zend_ini_string_ex((name),sizeof(name)-1,false,NULL)
+#else
+typedef php_json_error_code tensekai_json_error_state;
+#define TENSEKAI_JSON_ERROR_STATE JSON_G(error_code)
+#define TENSEKAI_INI_INT(name) INI_INT(name)
+#define TENSEKAI_INI_BOOL(name) INI_BOOL(name)
+#define TENSEKAI_INI_STR(name) INI_STR(name)
+#endif
+
+static inline void tensekai_clear_http_header_state(void) {
+#if PHP_VERSION_ID >= 80400
+    zval_ptr_dtor(&BG(last_http_headers)); ZVAL_UNDEF(&BG(last_http_headers));
+#endif
+    /* Before 8.4 the wrapper stores its response headers only in the
+     * current local variable table. pr_http_clear_globals restores the
+     * global symbol, and normal call teardown releases local scopes. */
+}
 
 #ifndef ZEND_HASH_MAP_FOREACH_PTR
 #define ZEND_HASH_MAP_FOREACH_PTR(ht, ptr) ZEND_HASH_FOREACH_PTR(ht, ptr)

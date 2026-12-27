@@ -806,3 +806,17 @@ for signature in ['ZEND_API zend_result zend_alter_ini_entry_ex(zend_string *nam
 #endif
 ''')
 p.write_text(s)
+
+# In PHP 8.1/8.2 the exact Zend enum and WeakMap handler tables are static.
+# Backport identity predicates only (no change to stock handler behavior).
+if minor < 803:
+    for file,table,func in (
+        ('Zend/zend_enum.c','enum_handlers','tensekai_legacy_enum_handlers'),
+        ('Zend/zend_weakrefs.c','zend_weakmap_handlers','tensekai_legacy_weakmap_handlers'),
+    ):
+        p=root/file;s=p.read_text()
+        marker='static zend_object_handlers '+table+';'
+        assert s.count(marker)==1 and func not in s
+        p.write_text(s.replace(marker,marker+'\nZEND_API bool '+func+
+            '(const zend_object *obj) { return obj->handlers == &'+table+'; }\n'))
+    print('ISEKAI_LEGACY_HANDLER_IDENTITY_PATCH_OK')

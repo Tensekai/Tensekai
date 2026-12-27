@@ -16,13 +16,15 @@ require_once dirname(__DIR__).'/Runtime.php';
 \Tensekai\Runtime::run(static fn()=> (object)['identity'=>null,'boot'=>bin2hex(random_bytes(12))],
     static function($state,$method,$uri,$body,$headers) {
         $prior=$state->identity;
+        $jsonPrior=json_last_error();
         $global=$GLOBALS['minor_fixture_identity']??null;
         $identity=$_SERVER['HTTP_X_FIXTURE_IDENTITY']??null;
         $state->identity=$identity;
         $GLOBALS['minor_fixture_identity']=$identity;
+        if ($identity!==null) json_decode('{invalid');
         return [200,[['Content-Type','application/json']],json_encode([
             'version'=>PHP_VERSION,'zts'=>PHP_ZTS,'prior'=>$prior,'global'=>$global,
-            'identity'=>$identity,'boot'=>$state->boot,'method'=>$method
+            'identity'=>$identity,'boot'=>$state->boot,'method'=>$method,'json_prior'=>$jsonPrior
         ],JSON_THROW_ON_ERROR)];
     });
 """
@@ -50,7 +52,7 @@ for mode in ('classic','isekai'):
                     assert r.status==200,(mode,i,r.status,raw[:300])
                     data=json.loads(raw)
                     assert data['version']==version and data['zts']==1 and data['method']=='GET',data
-                    assert data['identity']==token and data['prior'] is None and data['global'] is None,data
+                    assert data['identity']==token and data['prior'] is None and data['global'] is None and data['json_prior']==0,data
                     world=r.getheader('X-Tensei-World')
                     assert (world is not None)==(mode=='isekai'),(mode,r.getheaders())
                     return world,data['boot']
