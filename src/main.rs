@@ -1255,8 +1255,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
                 if width<2||isekai.is_some_and(|v|v.prewarm_count()!=v.count){return Err("mixed Isekai requires prewarmed worlds".into())}
                 let q=|s:&str|serde_json::to_string(s).expect("JSON string");
                 let qs=|p:&Path|p.to_str().map(q).ok_or("invalid configuration path");
+                // Preserve the parent's configured bounded admission headroom.
+                // More admitted jobs may queue; world count and prewarm remain
+                // exactly threads * width. The public parent's semaphore still
+                // bounds total requests across children, including responses
+                // that have not yet finished IPC delivery.
                 let mut child=format!("[server]\nlisten=\"127.0.0.1:18080\"\nphp_threads={threads}\nmax_inflight={}\n[application]\nroot={}\npublic={}\nobserver_root={}\n[php]\nini={}\npersistent=true\nentrypoints=[{}]\nforward_authorization={}\nrestore_verify_interval={}\nrestore_verify_step={}\n",
-                    threads*width,qs(&root)?,qs(public_relative)?,qs(&observer_root)?,qs(ini.as_ref().unwrap())?,q(&script.name),forward_authorization,restore_verify_interval,restore_verify_step);
+                    inflight.max(threads*width),qs(&root)?,qs(public_relative)?,qs(&observer_root)?,qs(ini.as_ref().unwrap())?,q(&script.name),forward_authorization,restore_verify_interval,restore_verify_step);
                 let excludes=persistent_watch_exclude.iter().map(|p|qs(p)).collect::<Result<Vec<_>,_>>()?;
                 child.push_str(&format!("persistent_watch_exclude=[{}]\n",excludes.join(",")));
                 child.push_str(&format!("[php.isekai]\ncount={width}\nprewarm={width}\nadaptive=false\n"));
