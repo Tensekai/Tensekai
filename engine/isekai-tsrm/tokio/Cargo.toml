@@ -8,5 +8,5 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-tokio = { version = "=1.48.0", features = ["rt-multi-thread", "net", "time", "sync"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "time", "sync"] }
 libc = "0.2"

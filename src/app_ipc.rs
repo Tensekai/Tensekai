@@ -44,7 +44,10 @@ impl Incoming{
     pub(crate) fn new(channel:UnixDatagram)->io::Result<Self>{
         channel.set_nonblocking(true)?;
         let parent=credentials(channel.as_raw_fd())?;
-        Ok(Self{control:AsyncFd::new(channel)?,parent})
+        // SAFETY: the owned control socket is moved into AsyncFd and remains
+        // valid until AsyncFd deregisters it.
+        let control=unsafe{AsyncFd::register(channel)}.map_err(|e|e.into_parts().1)?;
+        Ok(Self{control,parent})
     }
     pub(crate) async fn accept(&self)->io::Result<UnixStream>{
         loop{

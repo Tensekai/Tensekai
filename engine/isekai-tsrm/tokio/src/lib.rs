@@ -42,7 +42,9 @@ impl Broker {
         let tx = self.tx.clone();
         let profile = self.profile;
         let task = self.rt.spawn(async move {
-            let status = match AsyncFd::with_interest(fd,if interest==1{Interest::READABLE}else{Interest::WRITABLE}) {
+            // SAFETY: the duplicated descriptor is an OwnedFd transferred
+            // into the registration and never closed independently.
+            let status = match unsafe{AsyncFd::register_with_interest(fd,if interest==1{Interest::READABLE}else{Interest::WRITABLE})} {
                 Ok(watch) => match tokio::time::timeout(Duration::from_millis(ms), async {
                     if interest==1{watch.readable().await.map(|_|())}else{watch.writable().await.map(|_|())}
                 }).await {

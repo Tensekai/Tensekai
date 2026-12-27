@@ -4,7 +4,7 @@
 //! the session and destroys its backend socket rather than guessing framing.
 use sha2::{Digest,Sha256};
 use subtle::ConstantTimeEq;
-use rsa::{RsaPublicKey,Oaep,pkcs8::DecodePublicKey,pkcs1::DecodeRsaPublicKey,traits::PublicKeyParts,rand_core::OsRng};
+use rsa::{PublicKey,pkcs8::DecodePublicKey,pkcs1::DecodeRsaPublicKey,traits::PublicKeyParts};
 use std::{io,net::SocketAddr,os::fd::AsRawFd,sync::{Arc,Mutex,RwLock,atomic::{AtomicBool,AtomicU32,AtomicU64,Ordering}},time::{Duration,Instant}};
 use tokio::{io::{AsyncRead,AsyncWrite,AsyncReadExt,AsyncWriteExt,BufReader,ReadBuf},net::{TcpListener,TcpStream},sync::{Semaphore,OwnedSemaphorePermit},task::JoinSet,time::timeout};
 
@@ -116,7 +116,7 @@ fn greeting(id:u32,nonce:&[u8;20])->Vec<u8>{
     b.extend((FRONT as u16).to_le_bytes());b.push(45);b.extend(2u16.to_le_bytes());b.extend(((FRONT>>16)as u16).to_le_bytes());
     b.push(21);b.extend([0;10]);b.extend(&nonce[8..]);b.push(0);b.extend(PLUGIN);b.push(0);b
 }
-struct Settings{listen:SocketAddr,upstream:SocketAddr,user:Vec<u8>,db:Vec<u8>,password:Vec<u8>,upstream_password:Vec<u8>,max:usize,rsa_key:Option<RsaPublicKey>}
+struct Settings{listen:SocketAddr,upstream:SocketAddr,user:Vec<u8>,db:Vec<u8>,password:Vec<u8>,upstream_password:Vec<u8>,max:usize,rsa_key:Option<PublicKey>}
 impl Settings{
     fn from_env(native:bool)->Result<Self>{
         if !native && std::env::var("TENSEKAI_EXPERIMENTAL_MYSQL_PROXY").as_deref()!=Ok("1"){return Err(config_error())}
@@ -179,7 +179,7 @@ async fn backend_connect(s:&Settings)->Result<Backend>{
             let key=s.rsa_key.as_ref().ok_or_else(auth_error)?;
             let mut masked=s.upstream_password.clone();masked.push(0);
             for (i,b) in masked.iter_mut().enumerate(){*b^=nonce[i%nonce.len()]}
-            let encrypted=key.encrypt(&mut OsRng,Oaep::new::<sha1::Sha1>(),&masked);masked.fill(0);
+            let encrypted=key.oaep_encrypt::<sha1_oaep::Sha1>(&masked);masked.fill(0);
             send(&mut back,&mut seq,&encrypted.map_err(|_|auth_error())?).await?;
         },
         _=>return Err(auth_error())
@@ -557,7 +557,7 @@ pub fn start_native_from_env()->Result<()> {
             if !upstream.ip().is_loopback()||upstream.port()==0||user.is_empty()||user.len()>64||db.is_empty()||db.len()>64||password.is_empty()||password.len()>1024{return Err(config_error())}
             if configs.iter().any(|(s,_,_):&(Arc<Settings>,Option<Duration>,Option<cfg::KeepAlive>)|s.upstream==upstream&&s.user==user&&s.db==db){return Err(cfg::bad())}
             let rsa_key=cfg::optional(&key("RSA_PUBLIC_KEY"))?.map(|pem|{
-                let key=RsaPublicKey::from_public_key_pem(&pem).or_else(|_|RsaPublicKey::from_pkcs1_pem(&pem)).map_err(|_|config_error())?;
+                let key=PublicKey::from_public_key_pem(&pem).or_else(|_|PublicKey::from_pkcs1_pem(&pem)).map_err(|_|config_error())?;
                 if !(256..=512).contains(&key.size())||password.len()+1>key.size()-42{return Err(config_error())}Ok(key)
             }).transpose()?;
             configs.push((Arc::new(Settings{listen:upstream,upstream,user,db,password:password.clone(),upstream_password:password,max,rsa_key}),Some(cfg::idle("MYSQL",i)?),cfg::mysql_keepalive(Some(i),max)?));

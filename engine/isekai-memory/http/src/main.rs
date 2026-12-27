@@ -153,7 +153,8 @@ fn main(){
     let app=App{tx,admission:admission.clone(),ingress:ingress.clone(),verified_mount};
     let rt=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     rt.block_on(async move{
-        let fd=tokio::io::unix::AsyncFd::new(signal).unwrap();
+        // SAFETY: the fixture's owned signalfd is moved into AsyncFd.
+        let fd=unsafe{tokio::io::unix::AsyncFd::register(signal)}.map_err(|e|e.into_parts().1).unwrap();
         let listener=if private_only{None}else{Some(tokio::net::TcpListener::bind(("127.0.0.1",port)).await.unwrap())};
         let router=Router::new().fallback(route).with_state(app);
         let private=std::env::var_os("TENSEI_FIXTURE_DATA_SOCKET").map(|path|{

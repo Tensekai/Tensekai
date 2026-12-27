@@ -79,8 +79,9 @@ fn watch(fd:i32,ms:u64)->Option<u64>{
         let handle=s.rt.spawn(async move{
             // The duplicated OwnedFd stays valid until AsyncFd deregisters
             // it; the original PHP socket may close independently.
-            // with_interest is the public API in Tokio 1.48 and later.
-            let status=match AsyncFd::with_interest(fd,Interest::READABLE){
+            // SAFETY: this independent OwnedFd is moved into the registration;
+            // the original PHP descriptor can close without replacing it.
+            let status=match unsafe{AsyncFd::register_with_interest(fd,Interest::READABLE)}{
                 Ok(sock)=>match tokio::time::timeout(Duration::from_millis(ms),sock.readable()).await{
                     Ok(Ok(_))=>1,Ok(Err(_))=>-1,Err(_)=>0
                 },

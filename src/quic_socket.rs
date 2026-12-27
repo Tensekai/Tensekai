@@ -16,7 +16,10 @@ pub fn endpoint(socket:UnixDatagram,identity:Identity,local:SocketAddr,tls:&rust
     config.token_key(identity.token_key()).retry_token_lifetime(std::time::Duration::from_secs(10));
     let mut validation=quinn_proto::ValidationTokenConfig::default();validation.sent(0);
     config.validation_token_config(validation);
-    let io=Arc::new(Socket{fd:AsyncFd::new(socket)?,local});
+    // SAFETY: the owned UnixDatagram is moved into the registration and
+    // neither replaced nor closed independently during its lifetime.
+    let fd=unsafe{AsyncFd::register(socket)}.map_err(|e|e.into_parts().1)?;
+    let io=Arc::new(Socket{fd,local});
     quinn::Endpoint::new_with_abstract_socket(identity.endpoint_config(),Some(config),io,Arc::new(quinn::TokioRuntime))
 }
 struct Socket{fd:AsyncFd<UnixDatagram>,local:SocketAddr}

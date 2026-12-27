@@ -1876,7 +1876,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if let (Some(endpoint),Some(log))=(metrics_endpoint,app.logging.as_ref()){
             tokio::spawn(endpoint.serve(log.counters.clone(),app.admission.clone(),inflight));
         }
-        let shutdown_fd=tokio::io::unix::AsyncFd::new(shutdown_fd)?;
+        // SAFETY: shutdown::reserve returns an OwnedFd moved into this
+        // registration; the signalfd has no independent closer.
+        let shutdown_fd=unsafe{tokio::io::unix::AsyncFd::register(shutdown_fd)}.map_err(|e|e.into_parts().1)?;
         let mut http3_guard:Option<http3_ingress::Running>=None;
         // Preserve the ordinary Axum serving path when no per-connection cap is configured.
         macro_rules! serve_worker {
