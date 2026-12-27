@@ -9,7 +9,8 @@
         "F1F692238FBC1666E5A5CCD4199F9DFEF6FFBAFD"
       ],
       "baseline_tag": null,
-      "upstream_security_end": "2025-12-31"
+      "upstream_security_end": "2025-12-31",
+      "qualified_candidate_version": "8.1.34"
     },
     "8.2": {
       "automatic": false,
@@ -19,7 +20,8 @@
         "E60913E4DF209907D8E30D96659A97C9CF2A795A"
       ],
       "baseline_tag": null,
-      "upstream_security_end": "2026-12-31"
+      "upstream_security_end": "2026-12-31",
+      "qualified_candidate_version": "8.2.37"
     },
     "8.3": {
       "automatic": false,
@@ -29,7 +31,8 @@
         "C28D937575603EB4ABB725861C0779DC5C0A9DE4"
       ],
       "baseline_tag": null,
-      "upstream_security_end": "2027-12-31"
+      "upstream_security_end": "2027-12-31",
+      "qualified_candidate_version": "8.3.38"
     },
     "8.4": {
       "automatic": false,
@@ -39,7 +42,8 @@
         "0616E93D95AF471243E26761770426E17EBBB3DD"
       ],
       "baseline_tag": null,
-      "upstream_security_end": "2028-12-31"
+      "upstream_security_end": "2028-12-31",
+      "qualified_candidate_version": "8.4.29"
     },
     "8.5": {
       "automatic": true,
@@ -49,7 +53,8 @@
         "D95C03BC702BE9515344AE3374E44BC9067701A5"
       ],
       "baseline_tag": "runtime-php-8.5.14",
-      "upstream_security_end": "2029-12-31"
+      "upstream_security_end": "2029-12-31",
+      "qualified_candidate_version": "8.5.14"
     },
     "8.6": {
       "automatic": false,
@@ -59,7 +64,8 @@
         "5CFF17B64DC1C244F5D0EAC3E43535E2EB19010E"
       ],
       "baseline_tag": null,
-      "upstream_security_end": "2030-12-31"
+      "upstream_security_end": "2030-12-31",
+      "qualified_candidate_version": "8.6.1"
     }
   }
 }

@@ -13,3 +13,10 @@ assert m.decide('8.5.15','8.5',supported,published,{'automatic':True,'keys':['ab
 assert m.decide('8.4.30','8.4',supported,published,{'automatic':True,'keys':['abc'],'baseline_tag':'runtime-php-8.4.29-core-0.3.0'})==('eligible-patch','runtime-php-8.4.29-core-0.3.0')
 assert m.decide('8.6.2','8.6',supported,published,{'automatic':True,'keys':['abc'],'baseline_tag':'runtime-php-8.5.14'})==('awaiting-qualified-baseline',None)
 print('PHP_UPSTREAM_MULTI_MINOR_DISCOVERY_OK')
+
+assert m.requires_review('8.7.0','new-minor-review',None)
+assert m.requires_review('8.6.2','awaiting-qualified-baseline',{'qualified_candidate_version':'8.6.1'})
+assert not m.requires_review('8.6.1','awaiting-qualified-baseline',{'qualified_candidate_version':'8.6.1'})
+assert not m.requires_review('8.1.34','archival',{'qualified_candidate_version':'8.1.34'})
+assert not m.requires_review('8.5.15','eligible-patch',{'qualified_candidate_version':'8.5.14'})
+print('PHP_UPSTREAM_REVIEW_POLICY_OK')

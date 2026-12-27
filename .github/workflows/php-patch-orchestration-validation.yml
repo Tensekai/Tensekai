@@ -1,0 +1,31 @@
+name: Dynamic PHP upstream workflow validation
+on:
+  push:
+    branches: [integration/php-upstream-dynamic-qualification]
+    paths: ['scripts/php-upstream-discover.py','packaging/php-release-policy.json','tests/php-upstream-multi-minor.py','.github/workflows/php-patch-*.yml','.github/workflows/php-upstream-release.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/php-upstream-discover.py tests/php-upstream-multi-minor.py
+          python3 tests/php-upstream-multi-minor.py
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes= .github/workflows/php-upstream-release.yml .github/workflows/php-patch-native.yml .github/workflows/php-patch-framework-lifecycle.yml .github/workflows/php-patch-pure-lifecycle.yml .github/workflows/php-patch-framework-performance.yml
+      - name: Live upstream discovery, no publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/php-upstream-discover.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-upstream-dynamic-discovery-evidence
+          path: php-upstream-watch.json
+          if-no-files-found: warn
