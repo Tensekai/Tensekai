@@ -1,6 +1,26 @@
 {
   "release_tag_prefix": "runtime-php-",
   "minors": {
+    "8.1": {
+      "automatic": false,
+      "keys": [
+        "528995BFEDFBA7191D46839EF9BA0ADA31CBD89E",
+        "39B641343D8C104B2B146DC3F9C39DC0B9698544",
+        "F1F692238FBC1666E5A5CCD4199F9DFEF6FFBAFD"
+      ],
+      "baseline_tag": null,
+      "upstream_security_end": "2025-12-31"
+    },
+    "8.2": {
+      "automatic": false,
+      "keys": [
+        "1198C0117593497A5EC5C199286AF1F9897469DC",
+        "39B641343D8C104B2B146DC3F9C39DC0B9698544",
+        "E60913E4DF209907D8E30D96659A97C9CF2A795A"
+      ],
+      "baseline_tag": null,
+      "upstream_security_end": "2026-12-31"
+    },
     "8.3": {
       "automatic": false,
       "keys": [
@@ -8,7 +28,8 @@
         "AFD8691FDAEDF03BDF6E460563F15A9B715376CA",
         "C28D937575603EB4ABB725861C0779DC5C0A9DE4"
       ],
-      "baseline_tag": null
+      "baseline_tag": null,
+      "upstream_security_end": "2027-12-31"
     },
     "8.4": {
       "automatic": false,
@@ -17,7 +38,8 @@
         "9D7F99A0CB8F05C8A6958D6256A97AF7600A39A6",
         "0616E93D95AF471243E26761770426E17EBBB3DD"
       ],
-      "baseline_tag": null
+      "baseline_tag": null,
+      "upstream_security_end": "2028-12-31"
     },
     "8.5": {
       "automatic": true,
@@ -26,7 +48,8 @@
         "49D9AF6BC72A80D6691719C8AA23F5BE9C7097D4",
         "D95C03BC702BE9515344AE3374E44BC9067701A5"
       ],
-      "baseline_tag": "v0.3.0-rc.2"
+      "baseline_tag": "runtime-php-8.5.14",
+      "upstream_security_end": "2029-12-31"
     },
     "8.6": {
       "automatic": false,
@@ -35,7 +58,8 @@
         "016895DE9A475111D537A6E69134FF30BC5A99B5",
         "5CFF17B64DC1C244F5D0EAC3E43535E2EB19010E"
       ],
-      "baseline_tag": null
+      "baseline_tag": null,
+      "upstream_security_end": "2030-12-31"
     }
   }
 }
