@@ -20,6 +20,18 @@ case "$1" in install|upgrade) ;; *) exit 0 ;; esac
 for p in /opt/tensekai /usr/local/bin/tensekai /usr/local/sbin/tensekai /usr/sbin/tensekai /etc/systemd/system/tensekai.service /run/systemd/system/tensekai.service /usr/local/lib/systemd/system/tensekai.service /etc/systemd/system/tensekai.service.d /run/systemd/system/tensekai.service.d /usr/local/lib/systemd/system/tensekai.service.d /usr/lib/systemd/system/tensekai.service.d; do
     if exists "$p"; then fail "conflicting standalone or external path: $p"; fi
 done
+for unit in tensekai-acme-renew.service tensekai-acme-renew.timer; do
+    for dir in /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system; do
+        if exists "$dir/$unit.d"; then fail "unreviewed unit override: $dir/$unit.d"; fi
+        if [ "$dir" != /usr/lib/systemd/system ] && exists "$dir/$unit"; then fail "conflicting external unit: $dir/$unit"; fi
+    done
+    path=/usr/lib/systemd/system/$unit
+    if exists "$path"; then
+        exists /var/lib/tensekai/.apt-owner || fail "existing ACME unit without retained ownership: $path"
+        owner="$(dpkg-query -S "$path" 2>/dev/null || true)"
+        [ "$owner" = "tensekai: $path" ] || [ "$owner" = "tensekai:amd64: $path" ] || fail "unowned package unit: $path"
+    fi
+done
 if exists /var/lib/tensekai/.apt-owner; then
     owned_layout
 else
@@ -46,6 +58,24 @@ done
 # A failed upgrade leaves its durable restart marker. Do not overwrite it.
 if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
     owned_layout
+    if systemctl is-active --quiet tensekai-acme-renew.service; then
+        fail "native ACME renewal is active; retry upgrade after it completes"
+    fi
+    if systemctl is-active --quiet tensekai-acme-renew.timer; then
+        [ "$(systemctl show -p FragmentPath --value tensekai-acme-renew.timer)" = /usr/lib/systemd/system/tensekai-acme-renew.timer ] || fail "unexpected ACME timer unit"
+        [ "$(systemctl show -p DropInPaths --value tensekai-acme-renew.timer)" = "" ] || fail "unreviewed ACME timer override"
+        renewal_marker=/var/lib/tensekai/.apt-acme-timer-resume
+        if exists "$renewal_marker"; then
+            [ ! -L "$renewal_marker" ] && [ -f "$renewal_marker" ] && [ "$(stat -c '%u:%a:%h' "$renewal_marker")" = 0:600:1 ] || fail "invalid ACME timer marker"
+        else
+            (set -C; printf '%s\n' resume > "$renewal_marker")
+        fi
+        sync -f /var/lib/tensekai
+        systemctl stop tensekai-acme-renew.timer
+        if systemctl is-active --quiet tensekai-acme-renew.service; then
+            fail "native ACME renewal began before timer paused; retry upgrade after it completes"
+        fi
+    fi
     if systemctl is-active --quiet tensekai.service; then
         [ "$(systemctl show -p FragmentPath --value tensekai.service)" = /usr/lib/systemd/system/tensekai.service ] || fail "unexpected unit"
         [ "$(systemctl show -p DropInPaths --value tensekai.service)" = "" ] || fail "unreviewed systemd override"

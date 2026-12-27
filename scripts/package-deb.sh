@@ -27,6 +27,8 @@ done
 ln -s ../lib/tensekai/tensekai "$pkg/usr/bin/tensekai"
 sed 's|/opt/tensekai/current/tensekai-kami|/usr/lib/tensekai/tensekai-kami|; /^# Standalone layout/d' \
     deployment/tensekai.service.example > "$pkg/usr/lib/systemd/system/tensekai.service"
+sed 's|/opt/tensekai/tensekai|/usr/bin/tensekai|' deployment/tensekai-acme-renew.service > "$pkg/usr/lib/systemd/system/tensekai-acme-renew.service"
+install -m 0644 deployment/tensekai-acme-renew.timer "$pkg/usr/lib/systemd/system/tensekai-acme-renew.timer"
 for f in preinst postinst prerm postrm; do
     sh -n "deployment/debian/$f"
     install -m 0755 "deployment/debian/$f" "$pkg/DEBIAN/$f"

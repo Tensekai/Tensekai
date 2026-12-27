@@ -1,0 +1,49 @@
+name: Historical ACME timer exact package verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-debian-acme-packages
+          run-id: 52145225381
+          github-token: ${{ github.token }}
+          path: packages
+      - name: Reuse exact built .deb archives, validate changed test only
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/apt-acme-timer.py
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y apt-utils dpkg-dev gnupg
+          mkdir -p dist
+          for file in $(find packages -name '*.deb' -type f); do cp "$file" dist/; done
+          test -f dist/tensekai_0.3.0~rc3.1_amd64.deb
+          test -f dist/tensekai_0.3.0~rc3.2_amd64.deb
+          for file in dist/*.deb; do dpkg-deb -I "$file"; done
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="/tmp/tensekai-test-apt-$GITHUB_RUN_ID"
+          bash scripts/package-apt-repository.sh "$snapshot" noble "$fp" dist/tensekai_0.3.0~rc3.1_amd64.deb dist/tensekai_0.3.0~rc3.2_amd64.deb
+          sudo install -m 0644 "$snapshot/archive-keyring.gpg" /usr/share/keyrings/tensekai-ci-apt.gpg
+          printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-ci-apt.gpg] file:$snapshot noble main" | sudo tee /etc/apt/sources.list.d/tensekai-ci-apt.list
+          sudo apt-get update
+      - name: Real isolated APT and systemd first install, port conflict, static, PHP, upgrades
+        run: sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 python3 -u tests/apt-acme-timer.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-debian-acme-packages
+          path: dist/*.deb
+          if-no-files-found: warn
