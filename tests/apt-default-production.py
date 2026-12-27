@@ -3,7 +3,7 @@
 import hashlib,http.client,http.server,json,os,pathlib,pwd,shutil,socket,subprocess as sp,threading
 assert os.geteuid()==0 and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('TENSEKAI_DISPOSABLE_CI')=='1'
 V1='0.3.0~rc3.1';V2='0.3.0~rc3.2';expected_php='8.5.14'
-paths=[pathlib.Path(x) for x in ('/etc/tensekai','/var/lib/tensekai','/var/lib/tensekai-runtime','/var/www/tensekai','/var/log/tensekai','/opt/tensekai','/usr/bin/tensekai','/usr/local/bin/tensekai','/usr/lib/tensekai','/usr/lib/systemd/system/tensekai.service','/etc/systemd/system/tensekai.service')]
+paths=[pathlib.Path(x) for x in ('/etc/tensekai','/var/lib/tensekai','/var/lib/tensekai-runtime','/var/www/tensekai','/opt/tensekai','/usr/bin/tensekai','/usr/local/bin/tensekai','/usr/lib/tensekai','/usr/lib/systemd/system/tensekai.service','/etc/systemd/system/tensekai.service')]
 assert not any(os.path.lexists(p) for p in paths),'preflight: unexpected existing installation'
 assert sp.run(['getent','passwd','tensekai-default']).returncode!=0
 def run(*a,check=True,timeout=400):
@@ -85,9 +85,9 @@ except Exception:
 finally:
     if thread.is_alive():server.shutdown();server.server_close();thread.join(timeout=5)
     ctl('stop',check=False)
-    if installed:run('apt-get','purge','-y','tensekai',check=False)
+    if installed or pathlib.Path('/usr/lib/tensekai').exists():run('apt-get','purge','-y','tensekai',check=False)
     # All paths verified absent on this disposable VM; retention tested above.
-    for p in (pathlib.Path('/etc/tensekai'),pathlib.Path('/var/lib/tensekai'),pathlib.Path('/var/lib/tensekai-runtime'),doc.parent,pathlib.Path('/var/log/tensekai')):
+    for p in (pathlib.Path('/etc/tensekai'),pathlib.Path('/var/lib/tensekai'),pathlib.Path('/var/lib/tensekai-runtime'),doc.parent):
         if p.is_dir() and not p.is_symlink():shutil.rmtree(p)
     run('userdel','tensekai-default',check=False)
     run('systemctl','daemon-reload',check=False)

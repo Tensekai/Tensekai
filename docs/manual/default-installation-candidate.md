@@ -12,7 +12,7 @@ sites with separate identities, roots and exact hosts.
 
 The default site has two PHP owner slots if PHP is present; static-only does
 not start PHP threads. Review resource and generation limits before deploying
-heavy applications. The standard service uses the systemd journal.
+heavy applications. The standard service uses the systemd journal; its protected administrator log-state directory is /var/lib/tensekai/logs. It does not change the host's /var/log.
 A trusted administrator upgrades with the standard package manager. Preserve
 existing config, document root, tenant identities, runtime pins and active or
 stopped state; remove/purge retain data. The CI exercises two package versions

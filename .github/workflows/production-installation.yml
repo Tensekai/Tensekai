@@ -46,7 +46,7 @@ jobs:
           trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
           gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
           fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
-          snapshot="$RUNNER_TEMP/tensekai-test-apt"
+          snapshot="/tmp/tensekai-test-apt-$GITHUB_RUN_ID"
           bash scripts/package-apt-repository.sh "$snapshot" noble "$fp" dist/tensekai_0.3.0~rc3.1_amd64.deb dist/tensekai_0.3.0~rc3.2_amd64.deb
           sudo install -m 0644 "$snapshot/archive-keyring.gpg" /usr/share/keyrings/tensekai-ci-apt.gpg
           printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-ci-apt.gpg] file:$snapshot noble main" | sudo tee /etc/apt/sources.list.d/tensekai-ci-apt.list

@@ -16,7 +16,7 @@ if ! exists "$owner"; then
     done
 
     # A default site is provisioned only for a new, unowned installation.
-    for p in /var/www/tensekai /var/log/tensekai; do
+    for p in /var/www/tensekai; do
         if exists "$p"; then fail "existing unowned path: $p"; fi
     done
     if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
@@ -60,7 +60,7 @@ fi
 # Public HTTP is configured, not bound here. No certificate order, firewall
 # change, automatic start or enable. Existing installations remain untouched.
 if [ "$fresh" = 1 ]; then
-    for p in /var/www /var/log; do
+    for p in /var/www; do
         if exists "$p"; then
             [ -d "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %u "$p")" = 0 ] || fail "unsafe parent: $p"
             mode="$(stat -c %a "$p")"
@@ -69,7 +69,7 @@ if [ "$fresh" = 1 ]; then
             install -d -m 0755 "$p"
         fi
     done
-    for p in /var/www/tensekai /var/log/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/master.toml; do
+    for p in /var/www/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/master.toml; do
         if exists "$p"; then fail "default-site path already exists: $p"; fi
     done
     if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
@@ -82,7 +82,9 @@ if [ "$fresh" = 1 ]; then
     [ "$site_uid" -ge 1000 ] && [ "$site_gid" -ge 1000 ] &&
         [ "$site_uid" -ne 65534 ] && [ "$site_gid" -ne 65534 ] || fail "invalid default site identity"
     install -d -m 0755 /var/www/tensekai /var/www/tensekai/htdocs /etc/tensekai/sites /etc/tensekai/sites/default
-    install -d -m 0750 -o 0 -g "$site_gid" /var/log/tensekai
+    # Standard Ubuntu /var/log may be writable by its trusted logging group.
+    # Do not loosen ownership checks or adopt a path there: log to the journal.
+    install -d -m 0700 /var/lib/tensekai/logs
     install -d -m 0700 /etc/tensekai/tls
     # Exact host allowlist, not a wildcard. Include local machine hostname
     # and current valid IPv4 addresses; never interpolate arbitrary text.
