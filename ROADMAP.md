@@ -46,8 +46,7 @@ Historical configurations are evidence, not instructions for a current installat
 
 ## Compatibility and public launch — next
 
-1. Verify supported PHP/Zend minor versions separately. An unsupported ABI
-   must fail closed, not run a foreign restoration implementation.
+1. Target downloadable satellite runtimes for PHP 8.1 through 8.6 (and future PHP 8.x minors after qualification); no PHP 7 or PHP 8.0. Each minor has its own native ZTS/CLI ABI and qualification. PHP 8.1.34 is legacy (upstream security support ended 2025-12-31); PHP 8.2.37 is legacy after 2026-12-31. Label EOL builds clearly, never select them by default, and do not promise security fixes that upstream no longer supplies. An unsupported ABI must fail closed, not run a foreign restoration implementation.
 2. Establish Laravel and Symfony package version compatibility matrices and
    publish versioned Composer releases. The framework-free Maseki must have
    documented lifecycle integration, not automatic unsafe PHP persistence.
@@ -61,9 +60,9 @@ Historical configurations are evidence, not instructions for a current installat
    differing isolation contracts separately, not as universal safety claims.
    Include realistic DB delays, CPU, RSS/PSS and p95/p99, and disclose the
    minimum-delay control. See [benchmark methodology](docs/manual/benchmarks.md).
-5. Automated upstream PHP runtime releases: detect official stable patch releases, verify the upstream source and checksum/signature, build an exact versioned native package, run all runtime/security/compatibility/performance gates and publish automatically only after every required check passes. Initial priority PHP 8.5.14; enable each additional supported minor when its baseline is qualified. Kami remains independent of the PHP patch; installation and satellite activation/rollback stay explicit.
-6. Final documentation, installation examples, official site and launch.
-   Kantei is the separately managed hosting control panel.
+5. Automated upstream PHP runtime releases: detect official stable patches, verify source checksum/signature, build exact versioned native packages, run all runtime/security/compatibility/performance gates and publish only when every check passes. [PHP 8.5.14 is published](https://github.com/Tensekai/Tensekai/releases/tag/runtime-php-8.5.14); the 8.5 automatic pipeline is active. Bootstrap a separate qualified baseline for 8.1–8.4 and 8.6, using PHP-compatible pinned Maseki/framework dependencies, without pretending the same framework version supports every minor. Enable polling and automatic publication of subsequent official releases for each qualified upstream-supported minor, preserve historical legacy archives. Kami remains independent of the PHP patch; satellite installation, activation and rollback remain explicit.
+6. Qualify Ariel's actual application in Isekai, including per-request identity and data isolation, SQL and NoSQL, before its final performance comparison. Complete the final security gates and export an independent, reproducible benchmark dataset (raw results, normalized comparison table, provenance, runner specifications, exact versions, charts and public-safe methodology) for the official website. Never expose private application code or data.
+7. Final documentation, installation examples, official site and launch. Kantei is the separately managed hosting control panel.
 
 ## Later work — experimental until qualified
 
