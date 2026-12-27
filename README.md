@@ -47,7 +47,92 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-Download the matching Linux release candidate and its checksum from [GitHub Releases](https://github.com/Tensekai/Tensekai/releases). Verify before extracting. Start the included loopback demo with the package's `tensekai` launcher. See the [step-by-step installation guide](docs/manual/quick-start.md) for exact archive names and commands.
+### Install without changing the existing web server
+
+The standalone archive already includes the PHP/Zend runtime and its matching PHP CLI; no system PHP, PHP-FPM or source compilation is required. Start with the qualified Linux x86_64 package on Ubuntu 24.04. Installing it into a private directory does **not** change Apache, Nginx, ports 80/443, the firewall, or any systemd service. No root privileges are needed for this trial.
+
+For example, download the verified PHP 8.5.14 standalone package and checksum:
+
+```sh
+mkdir "$HOME/tensekai-8.5.14" && cd "$HOME/tensekai-8.5.14"
+BASE=https://github.com/Tensekai/Tensekai/releases/download/runtime-php-8.5.14
+curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz"
+curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz.sha256"
+sha256sum -c tensekai-linux-x86_64.tar.gz.sha256 && tar -xzf tensekai-linux-x86_64.tar.gz
+cd tensekai-linux-x86_64
+./tensekai version
+```
+
+Use a fresh directory and check the checksum before extraction. If a required shared library is missing, inspect `system-libraries.txt` and `ldd ./tensekai-runtime` on the verified package; use a supported host with matching libraries. Keep the launcher and its native siblings together.
+
+### First configuration
+
+Create a separate `first-run.toml` in the extracted package directory. Give the server an unused, unprivileged loopback port rather than taking over the existing HTTP(S) listeners. This example uses 6100:
+
+```toml
+[server]
+listen = "127.0.0.1:6100"
+php_threads = 4
+max_inflight = 128
+
+[application]
+root = "applications/demo"
+public = "public"
+
+[php]
+ini = "php.ini"
+```
+
+Check that port 6100 is available (no listeners should be listed), validate the configuration and start as an unprivileged user:
+
+```sh
+ss -ltn 'sport = :6100'
+./tensekai config check first-run.toml
+./tensekai run --config first-run.toml
+```
+
+In another terminal: `curl -f http://127.0.0.1:6100/ping`. The example runs in the foreground; stop it with Ctrl-C. A deliberate service installation is a separate administrative step.
+
+### Run an existing application behind Nginx
+
+For an application in `/srv/sites/myapp` with a `public/index.php` entrypoint, an example private configuration is:
+
+```toml
+[server]
+listen = "127.0.0.1:6100"
+php_threads = 4
+max_inflight = 128
+hosts = ["app.example.com"]
+
+[application]
+root = "/srv/sites/myapp"
+public = "public"
+
+[php]
+ini = "/etc/tensekai/myapp.ini"
+entrypoints = ["/index.php"]
+```
+
+The referenced application and INI must exist, be readable by the service account, and the INI must be outside the application root. Copy the package INI to a separate administrator-controlled location and configure it for the site. The four-owner configuration supplies 128 prewarmed worlds for an admitted Isekai application. Start it with `./tensekai run --config /etc/tensekai/myapp.toml` after a successful config check.
+
+Inside the **existing** Nginx virtual host for `app.example.com`, use a reverse proxy instead of the site's old PHP-FPM handler for the routes you wish to serve through Tensekai:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:6100;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+Nginx continues to terminate TLS and own ports 80/443. Do not expose the private backend port externally. Configure your application to trust forwarded headers only from its controlled reverse proxy, and validate the target virtual host with `nginx -t` before explicitly reloading Nginx. Existing domains and their handlers need not change. This example assumes Nginx is the public edge directly receiving clients; configure trusted intermediary proxies separately if present. Streaming paths may need route-specific proxy buffering configuration.
+
+A reverse proxy adds a hop; benchmark that deployment separately from direct Tensekai. It does not remove the warm-start or per-request isolation model.
+
+See the [step-by-step installation guide](docs/manual/quick-start.md), [configuration reference](docs/manual/configuration.md) and [service installation guide](docs/manual/installer.md). Official Docker images and public APT distribution are separate roadmap milestones.
 
 For a supported framework, install the official Composer package and follow its integration guide. Put this file in the private application root, not the web document root:
 
