@@ -19,3 +19,7 @@ stopped state; remove/purge retain data. The CI exercises two package versions
 of the same qualified payload, not a cross-core or PHP migration. Native
 distribution packages and public signatures remain unpublished until the
 complete release gate (including Kage+ decisions) passes.
+
+## Native HTTPS qualification
+
+The actual Debian candidate passed [native HTTP:80 / HTTPS:443 with two TLS virtual hosts](https://github.com/Tensekai/Tensekai/actions/runs/52143458575), distinct locally trusted test certificates, isolated PHP users, and refusal to start while a foreign listener owned port 443. This is not public Let's Encrypt issuance. For explicitly enrolled real domains use the native ACME procedure in [TLS](tls.md); no CA contact or automatic renewal is enabled by package installation.
