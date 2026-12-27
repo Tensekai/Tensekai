@@ -1,0 +1,78 @@
+name: Satellite runtime schema 3 legacy OPcache live installation
+on:
+  push:
+    branches: [integration/satellite-opcache-package]
+    paths: ['master/src/supervisor.rs','scripts/package-runtime.sh','tests/runtime-opcache-package.py','.github/workflows/runtime-opcache-package.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9f8f0d01f364b331cdb41e4504c412b40f5c648a
+          path: frozen-legacy
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e1310221cb9bfd84c724231c9086a1419feb43e8
+          path: frozen-default
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: php-minor-pgo-package-8.4.29
+          run-id: 52123778701
+          github-token: ${{ github.token }}
+          path: legacy-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 52128318792
+          github-token: ${{ github.token }}
+          path: default-archive
+      - name: Build only changed supervisor and package tools on disposable runner
+        run: |
+          set -euo pipefail
+          bash -n scripts/package-runtime.sh
+          python3 -m py_compile tests/runtime-opcache-package.py
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          cargo build --locked --release --manifest-path master/Cargo.toml --target-dir "$RUNNER_TEMP/kami"
+      - name: Package exact previously qualified PGO binaries without rebuilding them
+        run: |
+          set -euo pipefail
+          for arm in legacy default; do
+            archive=$(find "$arm-archive" -name tensekai-linux-x86_64.tar.gz -type f)
+            test -f "$archive"
+            (cd "$(dirname "$archive")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+            mkdir "$arm-release" "$arm-core"
+            tar -xzf "$archive" -C "$arm-release" --strip-components=1
+            (cd "$arm-release"; sha256sum -c release-manifest.sha256)
+            sha=$(git -C "frozen-$arm" rev-parse HEAD)
+            jq -e --arg sha "$sha" '.release==$sha' "$arm-release/release-manifest.json"
+            for f in tensekai-runtime php-cli; do
+              test "$(sha256sum "$arm-release/$f" | cut -d' ' -f1)" = "$(jq -r --arg name "$f" '.files[$name].sha256' "$arm-release/release-manifest.json")"
+            done
+            cp "$arm-release/tensekai-runtime" "$arm-core/tensekai-runtime"
+            cp "$arm-release/php-cli" "$arm-core/php"
+            if [[ "$arm" == legacy ]]; then
+              test "$(sha256sum "$arm-release/opcache.so" | cut -d' ' -f1)" = "$(jq -r '.files["opcache.so"].sha256' "$arm-release/release-manifest.json")"
+              cp "$arm-release/opcache.so" "$arm-core/opcache.so"
+            fi
+            printf '%s\n' "$sha" > "$arm-core/core-sha.txt"
+            version=$("$arm-release/tensekai-runtime" --php-version)
+            printf '%s\n' "$version" > "$arm-core/php-version.txt"
+            (cd "$arm-core"; sha256sum * > SHA256SUMS)
+            cp scripts/package-runtime.sh "frozen-$arm/scripts/package-runtime.sh"
+            TENSEKAI_CORE_ARTIFACT="$PWD/$arm-core" bash "frozen-$arm/scripts/package-runtime.sh" "$version"
+          done
+      - name: Actual live satellite catalog install, PHP migration and rollback
+        run: |
+          sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 python3 -u tests/runtime-opcache-package.py "$RUNNER_TEMP/kami/release/tensekai-kami" "$PWD/frozen-default/dist/runtime-php-8.5.14-linux-x86_64" "$PWD/frozen-legacy/dist/runtime-php-8.4.29-linux-x86_64"
