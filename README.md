@@ -47,7 +47,9 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-### Install without changing the existing web server
+The target standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. That managed package-manager installation is on the [roadmap](ROADMAP.md#compatibility-and-public-launch--next); it will not start the service automatically. The currently published release candidate can be evaluated with the standalone archive below, including the separate optional Nginx reverse-proxy configuration.
+
+### Standalone evaluation (current release candidate)
 
 The standalone archive already includes the PHP/Zend runtime and its matching PHP CLI; no system PHP, PHP-FPM or source compilation is required. Start with the qualified Linux x86_64 package on Ubuntu 24.04. Installing it into a private directory does **not** change Apache, Nginx, ports 80/443, the firewall, or any systemd service. No root privileges are needed for this trial.
 
@@ -93,7 +95,7 @@ ss -ltn 'sport = :6100'
 
 In another terminal: `curl -f http://127.0.0.1:6100/ping`. The example runs in the foreground; stop it with Ctrl-C. A deliberate service installation is a separate administrative step.
 
-### Run an existing application behind Nginx
+### Optional deployment behind an existing Nginx reverse proxy
 
 For an application in `/srv/sites/myapp` with a `public/index.php` entrypoint, an example private configuration is:
 

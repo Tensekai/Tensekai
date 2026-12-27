@@ -78,6 +78,19 @@ Historical configurations are evidence, not instructions for a current installat
      PHP entrypoints and private application content separated; use
      Tensekai-owned paths and never adopt, overwrite or chmod another server's
      directories/configuration. Upgrades must preserve administrator edits.
+   - The standard installed server is **Tensekai as the primary web server**:
+     Kami manages native public ingress, TLS, a default virtual host and one or
+     more isolated application satellites. Generate a working default virtual
+     host serving the welcome document root, with an administrator-editable
+     virtual-host structure under /etc/tensekai (review a conventional
+     sites-available/sites-enabled layout and explicit enable/disable operations).
+     Users can add domains/subdomains, separate document roots, independent
+     Unix identities, per-site configuration/INI and qualified PHP runtime
+     versions, and create or remove satellites without disrupting unrelated
+     sites. A single site works without further setup; multiple virtual hosts
+     are managed through the same standard installation. Test the exact default
+     generated configuration and new-site workflows in addition to custom
+     manual configurations.
    - Installation must **not start, enable or bind** the service, stop other
      services, acquire certificates, open firewalls, or change Apache/Nginx
      configurations. The standard native server profile plans HTTP on TCP 80
@@ -85,7 +98,9 @@ Historical configurations are evidence, not instructions for a current installat
      configuration slot (do not claim HTTPS readiness or bind cleartext to 443
      without an approved certificate/key). The standalone/portable example
      remains separately configurable on an unprivileged loopback port, e.g.
-     6100 behind an existing reverse proxy.
+     6100 behind an existing reverse proxy. Nginx/Apache-fronted deployment is
+     an optional coexistence profile documented in its own README section,
+     not a requirement or the default architecture.
    - On explicit start of the standard profile, check availability of the
      planned HTTP/HTTPS listeners, and check certificate/configuration readiness
      before activating TLS. If Apache, Nginx or any other process owns a
