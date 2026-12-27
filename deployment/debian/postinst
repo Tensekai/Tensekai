@@ -195,5 +195,15 @@ if [ -d /run/systemd/system ]; then
         rm "$marker"
         sync -f /var/lib/tensekai
     fi
+    renewal_marker=/var/lib/tensekai/.apt-acme-timer-resume
+    if exists "$renewal_marker"; then
+        [ ! -L "$renewal_marker" ] && [ -f "$renewal_marker" ] && [ "$(stat -c '%u:%a:%h' "$renewal_marker")" = 0:600:1 ] || fail "invalid ACME restart marker"
+        [ "$(systemctl show -p FragmentPath --value tensekai-acme-renew.timer)" = /usr/lib/systemd/system/tensekai-acme-renew.timer ] || fail "unexpected ACME timer"
+        [ "$(systemctl show -p DropInPaths --value tensekai-acme-renew.timer)" = "" ] || fail "unreviewed ACME timer override"
+        systemctl start tensekai-acme-renew.timer
+        systemctl is-active --quiet tensekai-acme-renew.timer || fail "ACME timer not active; retain marker"
+        rm "$renewal_marker"
+        sync -f /var/lib/tensekai
+    fi
 fi
 printf '%s\n' "Tensekai native runtime: $release"

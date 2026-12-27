@@ -1,0 +1,61 @@
+name: Production installation candidate - opt-in ACME timer lifecycle
+on:
+  push:
+    branches: [integration/apt-acme-timer]
+    paths: ['deployment/debian/**','scripts/package-deb.sh','tests/apt-acme-timer.py','.github/workflows/apt-acme-timer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: 52128318792
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify source artifact and prepare package tools
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/apt-acme-timer.py
+          bash -n scripts/package-deb.sh
+          for f in deployment/debian/*; do sh -n "$f"; done
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev dpkg-dev apt-utils gnupg
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="e1310221cb9bfd84c724231c9086a1419feb43e8"' dist/tensekai-linux-x86_64/release-manifest.json
+          test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = 8.5.14
+      - name: Two package versions and ephemeral signed local APT snapshot
+        run: |
+          set -euo pipefail
+          manifest=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+          bash scripts/package-deb.sh 0.3.0~rc3.1 "$manifest"
+          bash scripts/package-deb.sh 0.3.0~rc3.2 "$manifest"
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="/tmp/tensekai-test-apt-$GITHUB_RUN_ID"
+          bash scripts/package-apt-repository.sh "$snapshot" noble "$fp" dist/tensekai_0.3.0~rc3.1_amd64.deb dist/tensekai_0.3.0~rc3.2_amd64.deb
+          sudo install -m 0644 "$snapshot/archive-keyring.gpg" /usr/share/keyrings/tensekai-ci-apt.gpg
+          printf '%s\n' "deb [signed-by=/usr/share/keyrings/tensekai-ci-apt.gpg] file:$snapshot noble main" | sudo tee /etc/apt/sources.list.d/tensekai-ci-apt.list
+          sudo apt-get update
+      - name: Real isolated APT and systemd first install, port conflict, static, PHP, upgrades
+        run: sudo env GITHUB_ACTIONS=true TENSEKAI_DISPOSABLE_CI=1 python3 -u tests/apt-acme-timer.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-debian-acme-packages
+          path: dist/*.deb
+          if-no-files-found: warn

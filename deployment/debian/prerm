@@ -4,6 +4,20 @@ set -eu
 # persisted restart intent. Do not delete configuration, data or runtime pins.
 case "$1" in remove|deconfigure)
     if [ -d /run/systemd/system ]; then
+        for unit in tensekai-acme-renew.timer tensekai-acme-renew.service; do
+            fragment="$(systemctl show -p FragmentPath --value "$unit")"
+            [ -z "$fragment" ] || [ "$fragment" = "/usr/lib/systemd/system/$unit" ] || exit 1
+            if [ -n "$fragment" ]; then
+                [ "$(systemctl show -p DropInPaths --value "$unit")" = "" ] || exit 1
+                systemctl stop "$unit"
+                if [ "$unit" = tensekai-acme-renew.timer ]; then systemctl disable "$unit"; fi
+            fi
+        done
+        marker=/var/lib/tensekai/.apt-acme-timer-resume
+        if [ -e "$marker" ] || [ -L "$marker" ]; then
+            [ ! -L "$marker" ] && [ -f "$marker" ] && [ "$(stat -c '%u:%a:%h' "$marker")" = 0:600:1 ] || exit 1
+            rm "$marker"
+        fi
         fragment="$(systemctl show -p FragmentPath --value tensekai.service)"
         [ -z "$fragment" ] || [ "$fragment" = /usr/lib/systemd/system/tensekai.service ] || exit 1
         if [ -n "$fragment" ]; then
