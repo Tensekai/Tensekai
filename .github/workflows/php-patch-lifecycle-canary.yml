@@ -1,0 +1,47 @@
+name: Dynamic PHP minor lifecycle engineering canary
+on:
+  push:
+    branches: [integration/php-upstream-dynamic-qualification]
+    paths:
+      - '.github/workflows/php-patch-native.yml'
+      - '.github/workflows/php-patch-framework-lifecycle.yml'
+      - '.github/workflows/php-patch-pure-lifecycle.yml'
+      - '.github/workflows/php-patch-lifecycle-canary.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.1.34'
+            run: '52123778701'
+            sha: '9f8f0d01f364b331cdb41e4504c412b40f5c648a'
+          - php: '8.6.1'
+            run: '52121105892'
+            sha: '82719e89f5800bd7af1429c21a457ad21792a9e0'
+    uses: ./.github/workflows/php-patch-pure-lifecycle.yml
+    with:
+      php_version: ${{ matrix.php }}
+      candidate_sha: ${{ matrix.sha }}
+      engineering_run: ${{ matrix.run }}
+      artifact_name: php-minor-pgo-package-${{ matrix.php }}
+  frameworks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.1.34'
+            run: '52123778701'
+            sha: '9f8f0d01f364b331cdb41e4504c412b40f5c648a'
+          - php: '8.6.1'
+            run: '52121105892'
+            sha: '82719e89f5800bd7af1429c21a457ad21792a9e0'
+    uses: ./.github/workflows/php-patch-framework-lifecycle.yml
+    with:
+      php_version: ${{ matrix.php }}
+      candidate_sha: ${{ matrix.sha }}
+      engineering_run: ${{ matrix.run }}
+      artifact_name: php-minor-pgo-package-${{ matrix.php }}
