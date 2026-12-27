@@ -13,7 +13,9 @@ def run(*a,check=True,timeout=400):
     return r
 def ctl(*a,check=True):return run('systemctl',*a,'tensekai.service',check=check,timeout=110)
 def timer(*a,check=True):return run('systemctl',*a,'tensekai-acme-renew.timer',check=check,timeout=110)
-def get(path='/',host='127.0.0.1'):
+current_host='127.0.0.1'
+def get(path='/',host=None):
+    host=host or current_host
     c=http.client.HTTPConnection('127.0.0.1',80,timeout=5)
     try:
         c.request('GET',path,headers={'Host':host});r=c.getresponse();return r.status,r.read()
@@ -38,7 +40,8 @@ try:
     assert ctl('is-active',check=False).returncode!=0 and ctl('is-enabled',check=False).returncode!=0
     assert timer('is-active',check=False).returncode!=0 and timer('is-enabled',check=False).returncode!=0
     assert run('systemctl','show','-p','FragmentPath','--value','tensekai-acme-renew.timer').stdout.strip()=='/usr/lib/systemd/system/tensekai-acme-renew.timer'
-    assert run('tensekai','tls','renew-all',str(config),'--plan').returncode==0
+    denied_plan=run('tensekai','tls','renew-all',str(config),'--plan',check=False)
+    assert denied_plan.returncode!=0 and 'scheduled ACME requires isolated public HTTP:80 and HTTPS:443' in denied_plan.stderr
     assert config.is_file() and config.stat().st_mode&0o777==0o600
     assert site.is_file() and (doc/'index.html').is_file()
     account=pwd.getpwnam('tensekai-default');assert account.pw_uid>=1000 and account.pw_gid>=1000 and account.pw_shell.endswith('nologin')
@@ -74,6 +77,22 @@ try:
     php=json.loads(payload);assert php['version']==expected_php
     status=pathlib.Path(f"/proc/{php['pid']}/status").read_text()
     assert next(l for l in status.splitlines() if l.startswith('Uid:')).split()[1]==str(account.pw_uid)
+    # Explicitly configure a pending native TLS virtual host (no enrolled
+    # ACME account/email or external order). HTTP remains available.
+    ctl('stop')
+    current_host='timer.tensekai.test'
+    import re
+    acme=site.parent/'acme'
+    (acme/'.well-known/acme-challenge').mkdir(parents=True,mode=0o755)
+    master=config.read_text().replace('listen = "0.0.0.0:80"','listen = "0.0.0.0:443"\nhttp_listen = "0.0.0.0:80"\ntls = true\npublic_tls = true').replace('public_http = true\n','')
+    master=re.sub(r'(?m)^hosts = .*$',f'hosts = ["{current_host}"]\ntransport = "both"\ninitial_tls = true\nacme_webroot = "{acme}"',master)
+    config.write_text(master)
+    worker=site.read_text().replace('listen = "0.0.0.0:80"','listen = "0.0.0.0:443"')
+    worker=re.sub(r'(?m)^hosts = .*$',f'hosts = ["{current_host}"]',worker)
+    site.write_text(worker)
+    ctl('start');assert json.loads(get('/hello.php')[1])['version']==expected_php
+    assert run('tensekai','tls','renew-all',str(config),'--plan').returncode==0
+    run('systemctl','start','tensekai-acme-renew.service')
     before={p:p.read_bytes() for p in (config,site,catalog_marker,pathlib.Path('/etc/tensekai/runtimes/initial.toml'),doc/'index.html',doc/'hello.php')}
     sha=hashlib.sha256(pathlib.Path('/usr/lib/tensekai/release-manifest.json').read_bytes()).hexdigest()
     inode=(pathlib.Path('/var/lib/tensekai-runtime/releases')/sha/'php-cli').stat().st_ino

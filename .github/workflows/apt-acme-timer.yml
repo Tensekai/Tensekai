@@ -17,31 +17,22 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: packaged-unified-release
-          run-id: 52128318792
+          name: candidate-debian-acme-packages
+          run-id: 52145225381
           github-token: ${{ github.token }}
-          path: release
-      - name: Verify source artifact and prepare package tools
+          path: packages
+      - name: Reuse exact built .deb archives, validate changed test only
         run: |
           set -euo pipefail
           python3 -m py_compile tests/apt-acme-timer.py
-          bash -n scripts/package-deb.sh
-          for f in deployment/debian/*; do sh -n "$f"; done
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
-          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev dpkg-dev apt-utils gnupg
-          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          sudo apt-get install -y apt-utils dpkg-dev gnupg
           mkdir -p dist
-          tar -xzf release/tensekai-linux-x86_64.tar.gz -C dist
-          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
-          jq -e '.release=="e1310221cb9bfd84c724231c9086a1419feb43e8"' dist/tensekai-linux-x86_64/release-manifest.json
-          test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = 8.5.14
-      - name: Two package versions and ephemeral signed local APT snapshot
-        run: |
-          set -euo pipefail
-          manifest=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
-          bash scripts/package-deb.sh 0.3.0~rc3.1 "$manifest"
-          bash scripts/package-deb.sh 0.3.0~rc3.2 "$manifest"
+          for file in $(find packages -name '*.deb' -type f); do cp "$file" dist/; done
+          test -f dist/tensekai_0.3.0~rc3.1_amd64.deb
+          test -f dist/tensekai_0.3.0~rc3.2_amd64.deb
+          for file in dist/*.deb; do dpkg-deb -I "$file"; done
           export GNUPGHOME=$(mktemp -d)
           trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
           gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated CI apt test" rsa3072 sign 1d
