@@ -1,0 +1,65 @@
+name: Fresh published Laravel v0.3.1 admission
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/fresh-published-laravel-v031.yml]
+permissions:
+  contents: read
+jobs:
+  fresh-project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            series: '12'
+            variant: published-v031
+          - framework: laravel
+            series: '13'
+            variant: published-v031
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the signed public PHP 8.5.14 distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir release runtime
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern tensekai-linux-x86_64.tar.gz --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          cd release
+          test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
+          gpg --import archive-keyring.gpg
+          gpg --verify SHA256SUMS.asc SHA256SUMS
+          grep -E '  tensekai-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
+          tar -xzf tensekai-linux-x86_64.tar.gz -C ../runtime --strip-components=1
+          cd ..
+          sudo apt-get update -qq
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y -qq libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
+          composer --version
+      - name: Verify v0.3.1 is indexed on public Packagist
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            if curl -fsSL https://repo.packagist.org/p2/tensekai/adapter-laravel.json | jq -e '.packages["tensekai/adapter-laravel"] | any(.version_normalized=="0.3.1.0" and .source.reference=="bda84f42166b4e8ebc7691b230b673f68933c9b7")'; then exit 0; fi
+            sleep 10
+          done
+          echo "Packagist has not indexed the release yet" >&2
+          exit 1
+      - name: Test actual public Composer package with a new standard project
+        env:
+          MASEKI_VERSION: "0.3.1"
+        run: python3 -u tests/fresh-published-maseki.py runtime fresh-project results ${{ matrix.framework }} ${{ matrix.series }} ${{ matrix.variant }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-project-${{ matrix.framework }}-${{ matrix.series }}-${{ matrix.variant }}
+          path: results/
