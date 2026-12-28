@@ -1,38 +1,173 @@
-# Docker local development image candidate
+# Docker and Docker Compose
 
-Unpublished engineering builds of the exact qualified native runtime and matching
-PHP CLI for each PHP 8.1–8.6 minor. The default image will track qualified PHP
-8.5; explicit exact-version tags and immutable digests will be released only
-after the final core and image gates. PHP 8.1 is upstream end-of-life; support
-labels must distinguish historical compatibility from maintained releases.
+[Manual index](README.md) · [Runnable Compose example](../../examples/docker-compose/README.md)
 
-This single trusted local application profile runs as a non-root container user.
-The native HTTP/PHP server listens on loopback in the container; a byte-only TCP
-relay maps its qualified loopback listener to container port 8080. There is no
-Nginx, HTTP reverse proxy, PHP-FPM or host PHP. It is a development convenience
-and not a production benchmark topology. Bind published ports to the host's
-loopback address. Classic is supported with Docker's default security profile. Isekai requires an
-explicit, engine-version-matched profile and a qualified Linux kernel. The
-optional local-development profile has passed the six native PHP versions in
-CI; it retains seccomp and uses no elevated capabilities. Do not use privileged
-containers or disable seccomp. Do not expose an unreviewed local development image to the Internet.
+Tensekai v0.3.0 images include the exact qualified native PHP runtime, matching
+PHP CLI and OPcache. They are built on Ubuntu 24.04 for Linux amd64. They run
+as uid/gid 10001 with Docker's standard security profile for Classic. A
+byte-only TCP relay maps container port 8080 to the internal native
+loopback listener on 6100. PHP requests are executed by Tensekai, not Nginx
+or PHP-FPM. This is a single-application local-development image, not the
+managed multi-satellite hosting package or production benchmark topology.
 
-After an image has passed and been published, the intended usage is:
+## Registry tags and prerequisites
 
-    docker run --rm -p 127.0.0.1:8080:8080 <qualified-image>
-    docker run --rm -p 127.0.0.1:8080:8080 --mount type=bind,source="$PWD",target=/var/www/tensekai,readonly <qualified-image>
+Use Docker Engine with the Compose v2 plugin on a qualified Linux amd64 host.
+The [GHCR package](https://github.com/Tensekai/Tensekai/pkgs/container/tensekai)
+contains the six exact images from the [publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52264082146).
+Public visibility is a separate registry setting. The commands below require
+read access to the package; unauthenticated pulls work after public visibility
+is enabled. Pin the exact version tag for reproducible local development.
 
-Mount an application root with an htdocs public directory, or supply a custom
-protected server configuration and mount. For PHP 8.1–8.4 the bundled exact
-ABI OPcache module is loaded through the generated read-only INI; no arbitrary
-host module is selected. The default-profile test checks static and Classic requests, state reset,
-native PHP identity and non-root setup. The separate optional Isekai gate
-checks registered Isekai requests and isolated state. Both must pass before
-publishing the corresponding image. Candidate evidence:
+| PHP | Exact image tag |
+| --- | --- |
+| 8.1.34 | `0.3.0-php8.1.34` |
+| 8.2.37 | `0.3.0-php8.2.37` |
+| 8.3.38 | `0.3.0-php8.3.38` |
+| 8.4.29 | `0.3.0-php8.4.29` |
+| 8.5.14 (default) | `0.3.0-php8.5.14` |
+| 8.6.1 | `0.3.0-php8.6.1` |
 
-- [Default-profile static and Classic on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52141395898) (Isekai denied by the default container policy).
-- [Optional Isekai profile on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52142032213) (six green jobs, 256 state-reset requests per version).
+Image repository: `ghcr.io/tensekai/tensekai`.
+`latest` and `0.3.0` reference the PHP 8.5.14 image at publication;
+`php8.1` through `php8.6` are moving minor aliases. PHP 8.1 is upstream
+end-of-life; technical compatibility is not security maintenance.
+Do not use unsupported legacy PHP for public workloads. Native arm64 and
+untested Docker Desktop configurations are not claimed qualified.
 
-The profile is specific to the qualified Docker Engine and Linux kernel; no
-support claim is made for untested Docker Desktop or remote-host versions.
-No publication is performed by these workflows.
+## 1. Try the bundled static page
+
+```sh
+docker pull ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+```
+
+Open http://127.0.0.1:8080/ or use `curl -f http://127.0.0.1:8080/` in another
+terminal. Expect "Tensekai is ready". Stop with Ctrl-C.
+
+## 2. Docker Compose with a PHP application
+
+Create a directory with the following structure. The application root is not
+the web root; only `htdocs/` is public with the bundled configuration.
+
+```text
+my-app/
+  compose.yaml
+  Madosho
+  htdocs/
+    index.php
+```
+
+File `compose.yaml`:
+
+```yaml
+services:
+  web:
+    image: ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: .
+        target: /var/www/tensekai
+        read_only: true
+```
+
+File `Madosho`:
+
+```toml
+isekai = false
+```
+
+File `htdocs/index.php`:
+
+```php
+<?php
+header('Content-Type: text/plain; charset=utf-8');
+echo 'Tensekai with PHP ', PHP_VERSION, "\n";
+```
+
+From `my-app/`:
+
+```sh
+docker compose config
+docker compose pull
+docker compose up -d
+curl -f http://127.0.0.1:8080/
+docker compose exec web /opt/tensekai/php-cli -v
+docker compose logs web
+```
+
+Expect the selected PHP version in the response. Edit the source on the host;
+the app mount is read-only inside the container. If the application needs
+writable cache/storage, configure a separate narrow writable volume outside
+its public directory and grant uid/gid 10001 only the access it requires. Do
+not make the whole application world-writable. If 8080 is occupied, map
+`127.0.0.1:8081:8080` and access 8081 instead. Stop with
+`docker compose down`.
+
+## 3. Existing applications and custom configuration
+
+The default site serves `/var/www/tensekai/htdocs`. For Laravel or Symfony
+whose document root is `public/`, use a matching custom protected TOML:
+
+```toml
+[server]
+listen = "127.0.0.1:6100"
+php_threads = 2
+max_inflight = 128
+
+[application]
+root = "/var/www/tensekai"
+public = "public"
+
+[php]
+ini = "/etc/tensekai/php.ini"
+entrypoints = ["/index.php"]
+```
+
+Keep the internal listener at 6100 for the relay. Mount that file read-only
+at `/etc/tensekai/server.toml` in addition to the application root. Install
+Composer dependencies using the matching PHP CLI in the deployment/build
+process; no host PHP is required for serving the app. For writable app
+directories, use a separate protected mount. Database connections and
+credentials belong in application configuration, not the public web root
+or image layer. Services such as a database can be added to the private
+Compose network as separate services; do not publish their database port
+unless required.
+
+Classic works with the default Docker seccomp profile. Isekai is not enabled
+by the Compose example or a Madosho file alone. Use only an eligible Maseki,
+an explicit engine-version-matched qualified local-development profile and
+verified Linux kernel. See [Madosho](madosho.md), [configuration](configuration.md)
+and the [Isekai Docker qualification](https://github.com/Tensekai/Tensekai/actions/runs/52142032213).
+Do not use privileged containers, disable seccomp or expose an unreviewed
+development container to the internet. Use the native signed APT package and
+qualified hosting configuration for managed public ingress.
+
+## 4. Update, troubleshoot and verify
+
+To change version, edit the exact image tag, pull and recreate:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail=100 web
+```
+
+Retain the prior image tag and app data backup if rolling back. A version tag
+does not automatically change a running container. If the container cannot
+start, inspect the logs, mount paths, readable application files, platform
+and port ownership rather than relaxing isolation. The exact image has no
+host PHP or PHP-FPM dependency. Qualification measured default-profile
+static and Classic behavior and separate registered Isekai state-reset
+tests for all six PHP versions. The Compose example is the corresponding
+documented local bind-mount topology, not a claim of new production
+qualification.
+
+- [Exact stable image qualification](https://github.com/Tensekai/Tensekai/actions/runs/52245784470)
+- [Default-profile static and Classic on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52141395898)
+- [Optional Isekai profile on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52142032213)
+- [Release image publication](https://github.com/Tensekai/Tensekai/actions/runs/52264082146)

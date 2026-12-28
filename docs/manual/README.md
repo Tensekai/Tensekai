@@ -29,5 +29,6 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 | [HTTP/3 and QUIC](http3.md) | Opt-in QUIC and operational restrictions |
 | [Process Manager](process-manager.md) | Managed foreground services, PHP CLI, health and logs |
 | [Installer and updates](installer.md) | Packaging, installation, upgrade and rollback |
+| [Docker and Compose](docker-candidate.md) | Registry tags, local development, framework setup and troubleshooting |
 
 Historical macroarea evidence is retained in the Git history and individual feature chapters. A capability verified in a separate fixture is not automatically qualified with every other capability in a registered Isekai application. See [roadmap](../../ROADMAP.md), [documentation audit](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/PRODUCTION-NOMENCLATURE-CLEANUP.md) and [release candidates](https://github.com/Tensekai/Tensekai/releases).

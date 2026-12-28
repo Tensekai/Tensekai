@@ -1,0 +1,11 @@
+services:
+  web:
+    image: ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: .
+        target: /var/www/tensekai
+        read_only: true

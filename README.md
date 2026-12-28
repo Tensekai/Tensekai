@@ -103,15 +103,15 @@ Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two shorter-la
 | Symfony | postgres Read | 5 ms | 🟢 3,031 | 113 | — |
 | Symfony | postgres Search | 5 ms | 🟢 2,887 | 113 | — |
 | Symfony | postgres CRUD | 5 ms | 🟢 1,606 | 64 | — |
-| Laravel (supplemental) | No SQL | — | 🟢 16,481 | 5,079 | 2,605 |
-| Laravel (supplemental) | mysql Read | 5 ms | 🟢 1,590 | 365 | 356 |
-| Laravel (supplemental) | mysql Search | 5 ms | 🟢 1,888 | 362 | 354 |
-| Laravel (supplemental) | mysql CRUD | 5 ms | 🟢 874 | 76 | 75 |
-| Laravel (supplemental) | postgres Read | 5 ms | 🟢 1,255 | 238 | 230 |
-| Laravel (supplemental) | postgres Search | 5 ms | 🟢 1,430 | 235 | 228 |
-| Laravel (supplemental) | postgres CRUD | 5 ms | 🟢 641 | 54 | 53 |
+| Laravel (RoadRunner comparison) | No SQL | — | 🟢 16,481 | 5,079 | 2,605 |
+| Laravel (RoadRunner comparison) | mysql Read | 5 ms | 🟢 1,590 | 365 | 356 |
+| Laravel (RoadRunner comparison) | mysql Search | 5 ms | 🟢 1,888 | 362 | 354 |
+| Laravel (RoadRunner comparison) | mysql CRUD | 5 ms | 🟢 874 | 76 | 75 |
+| Laravel (RoadRunner comparison) | postgres Read | 5 ms | 🟢 1,255 | 238 | 230 |
+| Laravel (RoadRunner comparison) | postgres Search | 5 ms | 🟢 1,430 | 235 | 228 |
+| Laravel (RoadRunner comparison) | postgres CRUD | 5 ms | 🟢 641 | 54 | 53 |
 
-Supplemental rows use separate matched jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. Other runtime configurations are outside this leaderboard.
+RoadRunner comparison rows use five additional matched Laravel Isekai jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. Other runtime configurations are outside this leaderboard.
 
 ### Benchmark methodology
 
@@ -162,6 +162,10 @@ tensekai version
 ```
 
 Review port availability and the generated configuration before explicitly starting the service. For native HTTPS and additional virtual hosts, see the [TLS manual](docs/manual/tls.md) and [configuration reference](docs/manual/configuration.md). The APT channel is hosted by Tensekai, not the official Ubuntu archive.
+
+### Docker and Docker Compose
+
+For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). Image qualification and registry visibility are distinct; check package access before pulling.
 
 ### Standalone evaluation (current release candidate)
 
