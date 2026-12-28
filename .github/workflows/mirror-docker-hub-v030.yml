@@ -10,17 +10,18 @@ jobs:
   mirror:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - name: Install registry-copy tooling
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends skopeo
       - name: Copy exact qualified manifests and verify public access
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
           test -n "$DOCKERHUB_TOKEN" || { echo "Docker Hub credential is not configured" >&2; exit 1; }
           authfile=$(mktemp "$RUNNER_TEMP/docker-hub-auth.XXXXXX")
           chmod 600 "$authfile"
