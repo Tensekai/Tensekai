@@ -270,7 +270,24 @@ Historical configurations are evidence, not instructions for a current installat
    independent, reproducible benchmark dataset (raw results, normalized
    comparison table, provenance, runner specifications, exact versions, charts
    and public-safe methodology) for the official website.
-9. Final documentation, installation examples, official site and launch.
+9. **Final README, documentation, official website and launch.** Publish the
+   verified installation commands (APT first, then RPM/pacman, AppImage and
+   Docker), first configuration, explicit start/stop/upgrade/rollback,
+   native primary-server virtual hosts, TLS and optional reverse proxy.
+   Organize the README as Classic first (architecture/optimizations and
+   Classic benchmark table), then Isekai Mode (persistent bootstrap and
+   isolated request lifecycle, Kage/Kage+ and terminology, Isekai benchmark
+   table). Each public term has Japanese spelling/kanji where applicable,
+   romanization, English gloss and a precise technical definition.
+   Tables show absolute measured RPS for Tensekai and every eligible
+   comparator on the same workload, never approximate comparison labels.
+   Mark each Tensekai-versus-comparator outcome visibly green for a win,
+   red for a loss, neutral for parity/unavailable; include latency, CPU/PSS,
+   hardware, versions, reproducibility and differing isolation contracts.
+   Separate Classic and Isekai tables; native Laravel Rust/Go appears only
+   in the Isekai section, separately labelled cross-language comparison.
+   The website uses the same data, sections, colors and glossary. Do not
+   declare wins or all-green results before actual qualified measurements.
    Kantei is the separately managed hosting control panel.
 
 ## Later work — experimental until qualified
