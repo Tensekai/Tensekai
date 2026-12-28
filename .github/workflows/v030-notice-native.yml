@@ -39,6 +39,12 @@ jobs:
           run-id: 52314845008
           github-token: ${{ github.token }}
           path: rust-inventory
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: php-source-notices-*
+          run-id: 52325642498
+          github-token: ${{ github.token }}
+          path: php-inventory
       - name: Verify the signed original and add notices to the frozen native PGO payload
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,7 +59,7 @@ jobs:
           source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
           test -f "$source"
           (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
-          python3 scripts/repack-notice-candidate.py "$(dirname "$source")" rust-inventory candidate
+          PHP_SOURCE_NOTICE_ROOT="$PWD/php-inventory" python3 scripts/repack-notice-candidate.py "$(dirname "$source")" rust-inventory candidate
           tar -xzf candidate/tensekai-linux-x86_64-notice-candidate.tar.gz -C dist
           (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
       - name: Build revision two in the matching Linux ABI

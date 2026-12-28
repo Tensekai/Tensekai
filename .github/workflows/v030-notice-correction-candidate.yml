@@ -21,6 +21,12 @@ jobs:
           run-id: 52314845008
           github-token: ${{ github.token }}
           path: rust-inventory
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: php-source-notices-*
+          run-id: 52325642498
+          github-token: ${{ github.token }}
+          path: php-inventory
       - name: Verify exact originals
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,7 +44,7 @@ jobs:
             awk -v f="$f" '$2==f {print; n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -
           done
       - name: Repack separate notice candidates and prove original payload retained
-        run: python3 scripts/repack-notice-candidate.py release rust-inventory candidate
+        run: PHP_SOURCE_NOTICE_ROOT="$PWD/php-inventory" python3 scripts/repack-notice-candidate.py release rust-inventory candidate
       - uses: actions/upload-artifact@v4
         with:
           name: notice-correction-candidate

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare notice-only candidate copies of signed v0.3.0 archives and debs.
 Never publish or replace original assets. No PHP/Rust compilation."""
-import hashlib,json,pathlib,shutil,subprocess as sp,sys,tempfile
+import hashlib,json,pathlib,shutil,subprocess as sp,sys,tempfile,os
 root=pathlib.Path(sys.argv[1]).resolve()
 rust=pathlib.Path(sys.argv[2]).resolve()
 out=pathlib.Path(sys.argv[3]).resolve()
@@ -19,6 +19,13 @@ def copy_notices(target,version):
     shutil.copy2(src/"LICENSE",php)
     if (src/"ZEND-LICENSE").is_file():shutil.copy2(src/"ZEND-LICENSE",target/"ZEND-LICENSE")
     shutil.copy2(repo/"licenses/THIRD-PARTY-NOTICES.txt",target/"THIRD-PARTY-NOTICES.txt")
+    source_root=pathlib.Path(os.environ["PHP_SOURCE_NOTICE_ROOT"])/("php-source-notices-"+version)
+    source_inventory=json.loads((source_root/"php-source-notice-inventory.json").read_text())
+    assert source_inventory["version"]==version
+    for row in source_inventory["files"]:
+        path=source_root/"notices"/row["path"]
+        assert path.is_file() and digest(path)==row["sha256"]
+    shutil.copytree(source_root,target/"php-source-components",dirs_exist_ok=True)
     rusttarget=target/"rust-dependencies"
     shutil.copytree(rust/"notices",rusttarget,dirs_exist_ok=True)
     shutil.copytree(repo/"licenses/rust-upstream",rusttarget,dirs_exist_ok=True)
