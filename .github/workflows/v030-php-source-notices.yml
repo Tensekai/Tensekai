@@ -1,0 +1,56 @@
+name: Exact PHP source and extension notice inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-php-source-notices.yml','scripts/php-source-notices.py']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.1.34'
+            source: 94abff74457effe4432f0bd49f5230aa11155dff
+          - php: '8.2.37'
+            source: 5a405c12f71d02f22f0a0fc1817e8ca0aa9d6eab
+          - php: '8.3.38'
+            source: f6fe56c38cca57485263e248f4d9b346869b14c0
+          - php: '8.4.29'
+            source: 7d70f887545452179c543abf44c97d643498f62d
+          - php: '8.5.14'
+            source: 190cfe4561e2cb241c255bb77e81eb51312faf2b
+          - php: '8.6.1'
+            source: 0d720c4cbf659b2b50c996c7d0557752ff376815
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: php/php-src
+          ref: ${{ matrix.source }}
+          path: upstream
+          persist-credentials: false
+      - name: Verify exact source commit and published PHP license; inventory notices
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          SOURCE: ${{ matrix.source }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream rev-parse HEAD)" = "$SOURCE"
+          tag=$(gh api "repos/php/php-src/git/ref/tags/php-$PHP_VERSION" --jq '.object.sha')
+          gh api "repos/php/php-src/git/tags/$tag" | jq -e --arg source "$SOURCE" '.object.sha==$source and .verification.verified==true'
+          cmp upstream/LICENSE "licenses/upstream/php-$PHP_VERSION/LICENSE"
+          python3 scripts/php-source-notices.py upstream source-notices "$PHP_VERSION" "$SOURCE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: php-source-notices-${{ matrix.php }}
+          path: source-notices/
+          retention-days: 30
+          if-no-files-found: error
