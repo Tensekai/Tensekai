@@ -86,29 +86,30 @@ final class ProbeController {
     route.parent.mkdir(parents=True,exist_ok=True)
     route.write_text("tensekai_probe:\n  path: /tensekai-probe\n  controller: App\\Controller\\ProbeController::probe\n  methods: [GET]\n")
     run(php,"-n","bin/console","cache:clear","--no-warmup","--env=prod","--no-debug",cwd=app)
+    run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","debug:router","--env=prod","--no-debug",cwd=app)
     # Generate and validate the compiled matcher through Symfony's console,
     # without serving a synthetic request from this application.
     run(php,"-n","bin/console","router:match","/tensekai-probe","--method=GET","--env=prod","--no-debug",cwd=app)
-    # router:match uses a tracing matcher on some Symfony versions. Warm
-    # the actual container's router; matching does not execute a controller.
-    warm=app/"fixture-warm-router.php"
-    warm.write_text(r"""<?php
-require __DIR__.'/vendor/autoload.php';
-(new \Symfony\Component\Dotenv\Dotenv())->bootEnv(__DIR__.'/.env');
-$kernel=new \App\Kernel('prod',false);
-$kernel->boot();
-$router=$kernel->getContainer()->get('router');
-$request=\Symfony\Component\HttpFoundation\Request::create('http://127.0.0.1/tensekai-probe','GET');
-$router->getContext()->fromRequest($request);
-$match=$router->matchRequest($request);
-if(($match['_route']??null)!=='tensekai_probe') exit(1);
-printf("FRESH_COMPILED_ROUTER_OK %s\n",$kernel->getCacheDir());
-$kernel->shutdown();
-""")
-    run(php,"-n",str(warm),cwd=app)
-    warm.unlink()
-    run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
+    if variant=="real-router":
+        # router:match uses a tracing matcher on some Symfony versions. Warm
+        # the actual container's router; matching does not execute a controller.
+        warm=app/"fixture-warm-router.php"
+        warm.write_text(r"""<?php
+    require __DIR__.'/vendor/autoload.php';
+    (new \Symfony\Component\Dotenv\Dotenv())->bootEnv(__DIR__.'/.env');
+    $kernel=new \App\Kernel('prod',false);
+    $kernel->boot();
+    $router=$kernel->getContainer()->get('router');
+    $request=\Symfony\Component\HttpFoundation\Request::create('http://127.0.0.1/tensekai-probe','GET');
+    $router->getContext()->fromRequest($request);
+    $match=$router->matchRequest($request);
+    if(($match['_route']??null)!=='tensekai_probe') exit(1);
+    printf("FRESH_COMPILED_ROUTER_OK %s\n",$kernel->getCacheDir());
+    $kernel->shutdown();
+    """)
+        run(php,"-n",str(warm),cwd=app)
+        warm.unlink()
     compiled=app/"var/cache/prod/url_matching_routes.php"
     assert compiled.is_file() and "tensekai-probe" in compiled.read_text(), "compiled Symfony matcher is missing the probe route"
 shutil.copy2(front,out/"candidate-index.php")
