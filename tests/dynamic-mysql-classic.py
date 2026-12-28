@@ -40,6 +40,7 @@ try{
     echo json_encode(['id'=>(int)$row[0],'database'=>$row[1],'user'=>$row[2],'clean'=>$row[3]===null]);
 }catch(PDOException $e){
     if(in_array($_GET['op']??'', ['bad','other'],true)){echo '{"denied":true}';return;}
+    error_log("DB_FIXTURE_FAILURE SQLSTATE=".(string)$e->getCode());
     http_response_code(500);echo '{"database_error":true}';
 }
 '''
@@ -90,11 +91,18 @@ def run(mode,label,fn):
             try:
                 wait(lambda:get(p,'/index.php?op=ping')=={'ok':42})
                 return fn(p,proc,app,log)
+            except Exception:
+                print(log.read_text(errors='replace')[-4000:],flush=True)
+                raise
             finally:
                 if proc.poll() is None:proc.send_signal(signal.SIGTERM)
                 try:proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:proc.kill();proc.wait()
                 assert proc.returncode==0,(label,proc.returncode,log.read_text(errors='replace')[-4000:])
+                if label!='functional' and mode!='direct':
+                    marker='MYSQL_DYNAMIC_CLASSIC_STATS' if mode=='dynamic' else 'MYSQL_NATIVE_STATS'
+                    evidence=[l for l in log.read_text(errors='replace').splitlines() if marker in l]
+                    assert evidence and any(int(re.search(r'reused=(\d+)',l)[1])>0 for l in evidence),evidence
 def check_identity(row,name):
     assert row['user']==row['database']==name and row['clean'] is True,row
 def functional(p,proc,app,log):
