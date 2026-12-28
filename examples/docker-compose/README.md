@@ -2,6 +2,7 @@
 
 The example uses the public Docker Hub image `tensekai/tensekai:0.3.0-r2` (PHP 8.5.14).
 The identical image is also available as `ghcr.io/tensekai/tensekai:0.3.0-r2`.
+The [revision-2 smoke workflow](https://github.com/Tensekai/Tensekai/actions/runs/52344965165) verified this example on all six exact supported PHP images.
 It is for one trusted application on a local Linux amd64 Docker engine;
 published HTTP is bound to host loopback, not the public network.
 The application root is mounted read-only, including the separate `htdocs` public directory.
