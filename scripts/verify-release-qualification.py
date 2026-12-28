@@ -96,6 +96,17 @@ def verify_native(jobs,has_repair,direct_retry=False):
     expected+=keyed(transaction_jobs,"native-packages / transaction (",[(d,t) for d in ("arch","fedora44") for t in (("signed-repository",) if direct_retry else ("direct","signed-repository"))])
     return expected
 
+def verify_original_completion(info,jobs,verified,repaired):
+    good={j["name"] for j in verified}
+    require(not (good & repaired),"repaired job also classified as green")
+    require(len(jobs)==len({j["name"] for j in jobs}),"ambiguous original final jobs")
+    require({j["name"] for j in jobs}==good|repaired,"unexpected or missing original final jobs")
+    require(all(j["status"]=="completed" for j in jobs),"original final jobs incomplete")
+    failures={j["name"] for j in jobs if j["conclusion"]!="success"}
+    require(failures==repaired,"uncovered original final failure")
+    require(all(j["conclusion"]=="failure" for j in jobs if j["name"] in repaired),"replacement requires a failed original job")
+    require(info["conclusion"]==("failure" if repaired else "success"),"original final run conclusion inconsistent with verified gates")
+
 def artifact_list(arts,names):
     result=[]
     for name in names:
@@ -168,11 +179,12 @@ def main():
     native_direct_evidence=None
     if args.native_run is None:
         require(args.native_direct_run is None,"native direct retry requires native build run")
-        require(core_info["conclusion"]=="success","original final run not green and no repair supplied")
         native_info,native_jobs,native_arts=core_info,core_jobs,core_arts
         good_native=verify_native(native_jobs,False)
-        allowed={j["name"] for j in good_core+good_native}
-        require(set(j["name"] for j in core_jobs)==allowed,"unexpected original final jobs")
+        # Original native jobs are already green. Only independently verified
+        # named AppImage/Kage replacements can account for a red overall run.
+        repaired={e["original"]["name"] for e in (appimage_evidence,kage_evidence) if e is not None}
+        verify_original_completion(core_info,core_jobs,good_core+good_native,repaired)
         native_sha=args.core_sha
         original_native=[]
     else:

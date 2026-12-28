@@ -20,6 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile benchmarks/final-matched.py benchmarks/final-report.py
+          python3 tests/verify-release-qualification.py
           python3 - <<'PY'
           import json, pathlib, tempfile, subprocess
           root=pathlib.Path(tempfile.mkdtemp())
