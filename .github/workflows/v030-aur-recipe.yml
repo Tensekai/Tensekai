@@ -1,0 +1,66 @@
+name: Qualify staged binary AUR recipe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-aur-recipe.yml','packaging/aur/generate.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-notice-correction-arch
+          run-id: 52326187051
+          github-token: ${{ github.token }}
+          path: corrected
+      - name: Verify original release and exact candidate digest, generate both recipes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern tensekai-0.3.0-1-x86_64.pkg.tar.zst --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          (cd release; test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD; gpg --import archive-keyring.gpg; gpg --verify SHA256SUMS.asc SHA256SUMS; awk '$2=="tensekai-0.3.0-1-x86_64.pkg.tar.zst" {print; n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -)
+          test "$(sha256sum corrected/tensekai-0.3.0-2-x86_64.pkg.tar.zst|cut -d' ' -f1)" = "$(cut -d' ' -f1 corrected/native-candidate.sha256)"
+          python3 packaging/aur/generate.py release/tensekai-0.3.0-1-x86_64.pkg.tar.zst aur-v1 1
+          python3 packaging/aur/generate.py corrected/tensekai-0.3.0-2-x86_64.pkg.tar.zst aur-v2 2
+      - name: Build binary package recipes with makepkg in disposable native Arch
+        run: |
+          set -euo pipefail
+          docker build --pull -f packaging/native-distro/Arch.Dockerfile -t aur-notice:arch packaging/native-distro
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work" --workdir /work -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" aur-notice:arch bash -c '
+            set -euo pipefail
+            groupadd -g "$BUILD_GID" tensekai-builder
+            useradd -u "$BUILD_UID" -g "$BUILD_GID" -m tensekai-builder
+            exec setpriv --reuid="$BUILD_UID" --regid="$BUILD_GID" --clear-groups --no-new-privs env HOME=/home/tensekai-builder bash -c '"'"'
+              for d in aur-v1 aur-v2; do
+                (cd "$d"; makepkg --nodeps --noconfirm --force; makepkg --printsrcinfo > .SRCINFO)
+              done
+            '"'"''
+      - name: Real first install, conflicting sentinel rejection, upgrade and reinstall
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          s=pathlib.Path("tests/native-distro-package.py").read_text().replace("['pacman','-Q','tensekai']","['pacman','-Q','tensekai-bin']").replace("['pacman','-R','--noconfirm','tensekai']","['pacman','-R','--noconfirm','tensekai-bin']")
+          pathlib.Path("aur-v2/native-distro-aur-test.py").write_text(s)
+          PY
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_NOTICE_REQUIRED=1 aur-notice:arch python3 -u aur-v2/native-distro-aur-test.py pacman /work/aur-v1/tensekai-bin-0.3.0-1-x86_64.pkg.tar.zst /work/aur-v2/tensekai-bin-0.3.0-2-x86_64.pkg.tar.zst
+          mkdir aur-submission
+          cp aur-v2/PKGBUILD aur-v2/.SRCINFO aur-v2/tensekai-bin.install aur-submission/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur-submission-recipe-staged
+          path: aur-submission/
+          include-hidden-files: true
+          if-no-files-found: error
