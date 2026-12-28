@@ -44,3 +44,23 @@ Paired benchmark on same runner: ordinary direct host vs embedded alias vs optio
 2. **Qualify Classic first**, separately for MySQL and PostgreSQL. Compare the automatic embedded pool with the current configured native pool and stock direct connections on the same runner, with identical queries, verified responses, capacity and concurrency. Keep the current configured-profile mode intact. Reject promotion if there is a material regression (target no more than 1%, confirmed by repeated paired measurements) or any loss of isolation/reset correctness. Only after Classic passes, qualify Isekai with the same methodology and multiple applications.
 3. Evaluate the private wire endpoint separately with non-PHP clients and appropriate authentication; choose the default only after matched measurements.
 4. Document only actually supported connection modes, deploy configuration, scope and recovery. Kantei provisioner remains separate.
+
+
+## Standalone Classic qualification — 29 December 2026
+
+The combined experimental runtime has passed the stated one-percent approximate throughput gate against a separately built pristine pre-feature binary, using the same PHP SDK and release build settings within each run. This is not a published release or a multi-satellite qualification.
+
+| Scenario | Pristine RPS | Automatic RPS | Change | Evidence |
+|---|---:|---:|---:|---|
+| MySQL, no added delay | 5090.07 | 5095.96 | +0.116% | [52376234996](https://github.com/Tensekai/Tensekai/actions/runs/52376234996) |
+| MySQL, 5 ms added delay | 383.80 | 383.75 | -0.013% | same run |
+| PostgreSQL, no added delay | 7277.85 | 7221.40 | -0.776% | [52386462544](https://github.com/Tensekai/Tensekai/actions/runs/52386462544) |
+| PostgreSQL, 5 ms added delay | 193.04 | 192.92 | -0.063% | same run |
+| No database, both enabled | 24096.87 | 24337.80 | +1.000% | [52386462526](https://github.com/Tensekai/Tensekai/actions/runs/52386462526) |
+| No database, both disabled | 24096.87 | 24361.57 | +1.098% | same run |
+
+Each database run has 64 trials (eight repeats of each of four modes at each latency), with actual response checking, two capped database identities, per-entrypoint scopes, confirmed session cleanup, and observed deployment generation changes. The dual-engine run includes actual simultaneous PDO connections, two local entrypoints, and 18 balanced ping trials. Runner performance varies: compare only within each row's paired run. PostgreSQL and mixed results use the latest ownership correction; the MySQL numbers above precede that PostgreSQL-only correction and will be repeated on the final integrated source. No customer workload or real satellite hosting test is represented by these synthetic numbers.
+
+### Managed-hosting qualification still required
+
+Keep the standalone guard until a separate supervisor integration is qualified. The ordinary managed worker environment currently excludes the experimental runtime settings. The managed configuration must supply a trusted operator policy, not accept the database endpoint or capacity from the PHP application. Reserve physical capacity at the supervisor across sites and overlapping deployment generations (including idle, active, pending and retiring sessions), with bounded per-engine assignments before starting children. Do not multiply each worker's current maximum by the number of satellites or grant unrestricted settings via application environment. Keep the site process/identity boundary and admit only scope-qualified requests. Tie application generation to the managed deployment contract. Verify the documented hot-deploy behavior with two actual distinct managed sites, a safe failed start and recovery, existing static-pool behavior, credential/config rotation, resource bounds and paired performance. If the old and automatic mechanisms cannot share a proven budget, keep them mutually exclusive. Separately qualify fiber-local scope and interruption behavior before enabling Isekai. A generic wire proxy, TLS policies and unsupported driver variants are not provided by the current PDO alias experiment.

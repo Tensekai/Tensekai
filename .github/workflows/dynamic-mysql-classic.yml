@@ -7,6 +7,10 @@ on:
       - 'src/mysql_wire.rs'
       - 'src/mysql_direct.rs'
       - 'src/main.rs'
+      - 'src/libpq_dynamic.rs'
+      - 'native/libpq_probe.c'
+      - 'src/deploy_control.rs'
+      - 'src/persistent_watch.rs'
       - 'tests/dynamic-mysql-classic.py'
       - '.github/workflows/dynamic-mysql-classic.yml'
   workflow_dispatch:
