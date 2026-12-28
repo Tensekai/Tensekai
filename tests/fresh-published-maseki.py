@@ -6,6 +6,7 @@ import http.client, json, os, pathlib, shutil, socket, subprocess as sp, sys, ti
 runtime, app, out = [pathlib.Path(p).resolve() for p in sys.argv[1:4]]
 framework, series = sys.argv[4:6]
 variant = sys.argv[6] if len(sys.argv)>6 else "original"
+package_version=os.environ.get("MASEKI_VERSION","0.3.0")
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 out.mkdir(parents=True, exist_ok=True)
 php = str(runtime / "php-cli")
@@ -26,10 +27,10 @@ composer_script_args=["--no-scripts"] if framework=="symfony" else []
 run(php, "-n", composer, "create-project", "--prefer-dist", "--no-interaction", "--no-dev", *composer_script_args,
     package, str(app), series + ".*")
 run(php, "-n", composer, "--working-dir="+str(app), "require",
-    "tensekai/adapter-"+framework+":0.3.0", "--no-interaction", "--prefer-dist", "--update-no-dev", *composer_script_args)
+    "tensekai/adapter-"+framework+":"+package_version, "--no-interaction", "--prefer-dist", "--update-no-dev", *composer_script_args)
 lock=json.loads((app/"composer.lock").read_text())
 adapter=next(x for x in lock["packages"] if x["name"]=="tensekai/adapter-"+framework)
-assert adapter["version"].lstrip("v")=="0.3.0"
+assert adapter["version"].lstrip("v")==package_version
 shutil.copy2(app/"composer.lock", out/"composer.lock")
 front=app/"public/index.php"
 shutil.copy2(front, out/"stock-index.php")
