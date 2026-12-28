@@ -3,6 +3,8 @@ on:
   push:
     branches: [experiment/native-database-endpoints-integrated]
     paths:
+      - 'src/libpq_dynamic.rs'
+      - 'native/libpq_probe.c'
       - 'tests/dynamic-db-integrated-classic.py'
       - '.github/workflows/dynamic-db-integrated-classic.yml'
   workflow_dispatch:

@@ -136,18 +136,20 @@ pub(crate) fn wait_lease(conn:usize)->Option<i32>{
     }
     0
 }
-// The C owner has completed the existing confirmed DISCARD ALL reset, or
-// already physically closed the handle on failure. Retired handles cannot
-// become reusable even if their reset raced a deployment.
+// The C owner has completed the existing confirmed DISCARD ALL reset,
+// or marked the handle for disposal. This function owns the live handle:
+// remove its releasing record before closing it so allocator address reuse
+// cannot collide with an outstanding release. Retired handles cannot become
+// reusable even if their reset raced a deployment.
 #[no_mangle] pub extern "C" fn pr_pg_dynamic_return(id:usize,original:usize,clean:i32){
-    let Some(r)=REGISTRY.get()else{if clean!=0{close(original)}return};
-    let Ok(mut s)=r.state.lock()else{if clean!=0{close(original)}return};
-    let Some(e)=s.entries.get_mut(&id)else{if clean!=0{close(original)}std::process::abort()};
+    let Some(r)=REGISTRY.get()else{close(original);return};
+    let Ok(mut s)=r.state.lock()else{close(original);return};
+    let Some(e)=s.entries.get_mut(&id)else{close(original);std::process::abort()};
     let birth=e.releasing.remove(&original).unwrap_or_else(||std::process::abort());
     if clean!=0&&!e.retired&&e.generation==db_scope::observer_generation()&&birth.elapsed()<Duration::from_secs(300){
         e.idle.push(Idle{conn:original,birth,since:Instant::now()});s.resets+=1;
     }else{
-        if clean!=0{close(original)}dec(&mut s,1);s.discarded+=1;
+        close(original);dec(&mut s,1);s.discarded+=1;
         remove_empty(&mut s);
     }
 }

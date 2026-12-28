@@ -426,7 +426,7 @@ static PGconn *dynamic_connect(const char *info,int *selected){
         }
         int owned=pr_pg_dynamic_begin_release(ptr);
         if(!owned)abort();
-        __real_PQfinish(conn);pr_pg_dynamic_return(id,ptr,0);
+        pr_pg_dynamic_return(id,ptr,0);
     }
     PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_unavailable=1");
 }
@@ -499,7 +499,7 @@ PGconn *__wrap_PQconnectStartParams(const char *const *keys,const char *const *v
 // Called exclusively by the releasing owner or a native reset worker.
 // On error close before releasing capacity. Successful return proves the
 // same ACK, baseline and socket-health checks as the synchronous path.
-int pr_pg_reset_physical(uintptr_t ptr){
+static int reset_physical(uintptr_t ptr,int close_on_error){
     PGconn *conn=(PGconn *)ptr;
     uint64_t wall=phase_enabled?phase_clock(CLOCK_MONOTONIC):0;
     uint64_t cpu=phase_enabled?phase_clock(CLOCK_THREAD_CPUTIME_ID):0;
@@ -510,9 +510,10 @@ int pr_pg_reset_physical(uintptr_t ptr){
         if(cpu&&cpu_end>=cpu)atomic_fetch_add_explicit(&pg_reset_cpu,cpu_end-cpu,memory_order_relaxed);
         atomic_fetch_add_explicit(&pg_reset_count,1,memory_order_relaxed);
     }
-    if(!clean)__real_PQfinish(conn);
+    if(!clean&&close_on_error)__real_PQfinish(conn);
     return clean;
 }
+int pr_pg_reset_physical(uintptr_t ptr){return reset_physical(ptr,1);}
 void __real_PQfinish(PGconn *);
 void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
@@ -521,8 +522,8 @@ void __wrap_PQfinish(PGconn *conn) {
         if(dynamic_owned){
             size_t id=(size_t)(dynamic_owned<0?-dynamic_owned:dynamic_owned);
             uintptr_t original=(uintptr_t)conn;
-            if(dynamic_owned<0){__real_PQfinish(conn);pr_pg_dynamic_return(id,original,0);}
-            else{int clean=pr_pg_reset_physical(original);pr_pg_dynamic_return(id,original,clean);}
+            if(dynamic_owned<0){pr_pg_dynamic_return(id,original,0);}
+            else{int clean=reset_physical(original,0);pr_pg_dynamic_return(id,original,clean);}
             return;
         }
     }
