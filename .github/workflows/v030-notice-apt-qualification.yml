@@ -26,7 +26,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: notice-correction-candidate
-          run-id: 52316596004
+          run-id: 52326187075
           github-token: ${{ github.token }}
           path: candidate
       - name: Verify original signature, candidate proof and build isolated signed APT snapshot
@@ -56,6 +56,7 @@ jobs:
           for f in tensekai-runtime tensekai-kami php-cli tensekai php.ini release-manifest.json; do cmp "before/usr/lib/tensekai/$f" "after/usr/lib/tensekai/$f"; done
           test -s after/usr/share/doc/tensekai/ZEND-LICENSE
           test -s after/usr/share/doc/tensekai/rust-dependencies/source-dependencies.cdx.json
+          test -s after/usr/share/doc/tensekai/php-source-components/php-source-notice-inventory.json
           cmp after/usr/share/doc/tensekai/ZEND-LICENSE licenses/upstream/php-8.5.14/ZEND-LICENSE
           gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated notice qualification" rsa3072 sign 1d
           fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
@@ -89,6 +90,7 @@ jobs:
             test "$(/usr/lib/tensekai/tensekai-runtime --php-version)" = 8.5.14
             test -s /usr/share/doc/tensekai/ZEND-LICENSE
             test -s /usr/share/doc/tensekai/rust-dependencies/source-dependencies.cdx.json
+            test -s /usr/share/doc/tensekai/php-source-components/php-source-notice-inventory.json
             apt-get install -y --reinstall tensekai
             sha256sum -c /tmp/config.sha
             test -f /var/www/tensekai/htdocs/index.html

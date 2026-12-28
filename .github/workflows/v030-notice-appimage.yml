@@ -24,7 +24,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: notice-correction-candidate
-          run-id: 52316596004
+          run-id: 52326187075
           github-token: ${{ github.token }}
           path: corrected
       - name: Verify signed AppImage and pinned upstream packaging tools
@@ -71,6 +71,7 @@ jobs:
           extra=set(new)-set(old)
           assert extra and all(k.startswith("usr/share/licenses/Tensekai/") for k in extra),extra
           assert any(k.endswith("source-dependencies.cdx.json") for k in extra)
+          assert any(k.endswith("php-source-notice-inventory.json") for k in extra)
           print("APPIMAGE_NOTICE_ORIGINAL_PAYLOAD_UNCHANGED",len(old),len(extra))
           PY
           (cd candidate; sha256sum "$name" > "$name.sha256")

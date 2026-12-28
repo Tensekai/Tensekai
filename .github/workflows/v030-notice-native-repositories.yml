@@ -32,7 +32,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: native-notice-correction-${{ matrix.distro }}
-          run-id: 52324152194
+          run-id: 52326187051
           github-token: ${{ github.token }}
           path: corrected
       - name: Verify the original signature and exact qualified correction digest
@@ -62,4 +62,4 @@ jobs:
           if [[ "$DISTRO" == fedora44 ]]; then
             printf '%s\n' 'FROM notice-repo:fedora44' 'RUN dnf -y install createrepo_c gnupg2 && dnf clean all' | docker build -t notice-repo:fedora44 -
           fi
-          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION=8.5.14 "notice-repo:$DISTRO" bash -c 'set -euo pipefail; bash "tests/$1" "/work/release/$2" "/work/corrected/$3" 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44; test -f /usr/share/licenses/tensekai/rust-dependencies/source-dependencies.cdx.json; echo SIGNED_NATIVE_NOTICE_PRESENT' bash "$TEST" "$ORIGINAL" "$CORRECTED"
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION=8.5.14 "notice-repo:$DISTRO" bash -c 'set -euo pipefail; bash "tests/$1" "/work/release/$2" "/work/corrected/$3" 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44; test -f /usr/share/licenses/tensekai/rust-dependencies/source-dependencies.cdx.json; test -f /usr/share/licenses/tensekai/php-source-components/php-source-notice-inventory.json; echo SIGNED_NATIVE_NOTICE_PRESENT' bash "$TEST" "$ORIGINAL" "$CORRECTED"

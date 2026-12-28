@@ -28,7 +28,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: notice-correction-candidate
-          run-id: 52316596004
+          run-id: 52326187075
           github-token: ${{ github.token }}
           path: release
       - name: Verify exact PGO package and create minimal image context
@@ -102,6 +102,7 @@ jobs:
           extra=set(new)-set(old)
           assert extra and all(k.startswith("licenses/") for k in extra),extra
           assert any(k.endswith("source-dependencies.cdx.json") for k in extra)
+          assert any(k.endswith("php-source-notice-inventory.json") for k in extra)
           print("DOCKER_NOTICE_ORIGINAL_PAYLOAD_UNCHANGED",len(old),len(extra))
           PY
       - name: Actual registered adapter fixture on the exact native CLI
