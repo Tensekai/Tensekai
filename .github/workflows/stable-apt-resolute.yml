@@ -1,0 +1,77 @@
+name: Stable APT v0.3.0 (Resolute native)
+on:
+  push:
+    branches: [integration/stable-distribution-20261228]
+    paths: [.github/workflows/stable-apt-resolute.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resolute:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-ubuntu2604
+          run-id: 52255315395
+          github-token: ${{ github.token }}
+          path: native
+      - name: Package qualified native runtime without rebuilding
+        run: |
+          set -euo pipefail
+          archive=$(find native -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$archive"
+          (cd "$(dirname "$archive")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist
+          tar -xzf "$archive" -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44"' dist/tensekai-linux-x86_64/release-manifest.json
+          cat > "$RUNNER_TEMP/Dockerfile" <<'DOCKERFILE'
+          FROM ubuntu:26.04
+          ARG DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev libcurl4-openssl-dev zlib1g-dev libonig-dev libicu-dev libxml2-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev dpkg-dev apt-utils gnupg python3 systemd passwd hostname util-linux file ca-certificates && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker build --pull -f "$RUNNER_TEMP/Dockerfile" -t tensekai-resolute-packager "$RUNNER_TEMP"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD:/work" -w /work -e HOME=/tmp -e TENSEKAI_RELEASE_MAINTAINER_EMAIL=info@tensekai.dev -e TENSEKAI_REQUIRE_PUBLIC_MAINTAINER=1 tensekai-resolute-packager bash -c '
+            set -euo pipefail
+            manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+            for revision in 1 2; do
+              version=$(python3 scripts/core-release-version.py v0.3.0 --revision "$revision" | python3 -c "import json,sys;print(json.load(sys.stdin)[\"debian\"])")
+              bash scripts/package-deb.sh "$version" "$manifest"
+              test "$(dpkg-deb -f "dist/tensekai_${version}_amd64.deb" Maintainer)" = "Tensekai maintainers <info@tensekai.dev>"
+            done
+            export GNUPGHOME=$(mktemp -d)
+            trap "gpgconf --kill all; rm -rf -- \"$GNUPGHOME\"" EXIT
+            gpg --batch --passphrase "" --quick-generate-key "Tensekai local CI only" rsa3072 sign 1d
+            fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '\''$1=="fpr"{print $10;exit}'\'')
+            bash scripts/package-apt-repository.sh /work/apt-resolute-test resolute "$fp" dist/tensekai_0.3.0-1_amd64.deb dist/tensekai_0.3.0-2_amd64.deb'
+      - name: Install upgrade and reinstall from signed APT repository on clean Resolute
+        run: |
+          set -euo pipefail
+          docker run --rm --volume "$PWD/apt-resolute-test:/repo:ro" ubuntu:26.04 bash -c '
+            set -euo pipefail
+            . /etc/os-release; test "$VERSION_CODENAME" = resolute
+            cp /repo/archive-keyring.gpg /usr/share/keyrings/tensekai-ci.gpg
+            printf "%s\n" "deb [signed-by=/usr/share/keyrings/tensekai-ci.gpg] file:/repo resolute main" > /etc/apt/sources.list.d/tensekai-ci.list
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y tensekai=0.3.0-1
+            test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-1
+            test "$(/usr/lib/tensekai/tensekai-runtime --php-version)" = 8.5.14
+            sha256sum /etc/tensekai/master.toml > /tmp/config.sha
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade tensekai
+            test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-2
+            sha256sum -c /tmp/config.sha
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall tensekai
+            sha256sum -c /tmp/config.sha
+            test -f /var/www/tensekai/htdocs/index.html
+            ! ldd /usr/lib/tensekai/tensekai-runtime | grep "not found"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-resolute-deb
+          path: dist/tensekai_0.3.0-1_amd64.deb
+          if-no-files-found: error
