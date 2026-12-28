@@ -1,0 +1,52 @@
+name: Verify exact persistently signed Linux repository staging
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-staged-linux-repo-verify.yml','tests/staged-linux-repo.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  real-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: apt
+            image: ubuntu:24.04
+            suite: noble
+          - backend: apt
+            image: ubuntu:26.04
+            suite: resolute
+          - backend: rpm
+            image: fedora44
+            suite: ''
+          - backend: arch
+            image: arch
+            suite: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-linux-repository-pages-staging
+          run-id: 52330811050
+          github-token: ${{ github.token }}
+          path: staged
+      - name: Verify exact static stage and perform real package transactions
+        env:
+          BACKEND: ${{ matrix.backend }}
+          IMAGE: ${{ matrix.image }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          (cd staged; sha256sum -c REPOSITORY-SHA256SUMS)
+          case "$BACKEND" in
+            rpm) docker build --pull -f packaging/native-distro/Fedora.Dockerfile -t stage-test:fedora44 packaging/native-distro; IMAGE=stage-test:fedora44;;
+            arch) docker build --pull -f packaging/native-distro/Arch.Dockerfile -t stage-test:arch packaging/native-distro; IMAGE=stage-test:arch;;
+          esac
+          docker run --rm --security-opt no-new-privileges -v "$PWD/staged:/repo:ro" -v "$PWD/tests/staged-linux-repo.sh:/test.sh:ro" -e TENSEKAI_DISPOSABLE_CI=1 "$IMAGE" bash /test.sh "$BACKEND" "$SUITE"
