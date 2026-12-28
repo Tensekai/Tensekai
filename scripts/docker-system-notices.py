@@ -26,9 +26,15 @@ for path in paths:
         alternative=path.removeprefix("/usr") if path.startswith("/usr/lib/") else "/usr"+path
         owner=read(f'dpkg-query -S "{alternative}" 2>/dev/null || true').strip()
     assert owner,(path,"no distribution package owner")
-    name=owner.split(": ",1)[0].split(",")[0]
-    package=next((p for p in packages if p["package"]==name or p["package"].split(":")[0]==name.split(":")[0]),None)
-    assert package,(path,name)
+    # dpkg-query may print a usrmerge diversion line before the actual owner.
+    names=[]
+    for line in owner.splitlines():
+        if line.startswith("diversion by "):
+            match=re.match(r"diversion by ([a-z0-9+.-]+(?::[a-z0-9]+)?) (?:from|to):",line)
+            if match:names.append(match.group(1))
+        elif ": " in line:names.extend(line.split(": ",1)[0].split(", "))
+    package=next((p for name in names for p in packages if p["package"]==name or p["package"].split(":")[0]==name.split(":")[0]),None)
+    assert package,(path,owner)
     linked.append({"library":path,"package":package["package"],"version":package["version"]})
 cid=sp.check_output(["docker","create",image],text=True).strip()
 try:
