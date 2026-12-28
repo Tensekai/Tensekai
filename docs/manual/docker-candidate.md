@@ -15,9 +15,10 @@ managed multi-satellite hosting package or production benchmark topology.
 Use Docker Engine with the Compose v2 plugin on a qualified Linux amd64 host.
 The [GHCR package](https://github.com/Tensekai/Tensekai/pkgs/container/tensekai)
 contains the six exact images from the [publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52264082146).
-The package is public. Anonymous registry manifest access for all six exact
-version tags, `latest`, and `0.3.0` was verified on 28 December 2026.
-No GitHub login is required to pull. Pin the exact version tag for
+The same images are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai).
+All 14 tags and aliases were verified anonymously with identical manifest digests
+in the [mirror workflow](https://github.com/Tensekai/Tensekai/actions/runs/52299825562).
+No registry login is required to pull. Pin the exact version tag for
 reproducible local development.
 
 | PHP | Exact image tag |
@@ -29,7 +30,8 @@ reproducible local development.
 | 8.5.14 (default) | `0.3.0-php8.5.14` |
 | 8.6.1 | `0.3.0-php8.6.1` |
 
-Image repository: `ghcr.io/tensekai/tensekai`.
+Image repository: `tensekai/tensekai` (Docker Hub).
+Alternatively use `ghcr.io/tensekai/tensekai` with the same tag.
 `latest` and `0.3.0` reference the PHP 8.5.14 image at publication;
 `php8.1` through `php8.6` are moving minor aliases. PHP 8.1 is upstream
 end-of-life; technical compatibility is not security maintenance.
@@ -39,8 +41,8 @@ untested Docker Desktop configurations are not claimed qualified.
 ## 1. Try the bundled static page
 
 ```sh
-docker pull ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
-docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+docker pull tensekai/tensekai:0.3.0
+docker run --rm -p 127.0.0.1:8080:8080 tensekai/tensekai:0.3.0
 ```
 
 Open http://127.0.0.1:8080/ or use `curl -f http://127.0.0.1:8080/` in another
@@ -64,7 +66,7 @@ File `compose.yaml`:
 ```yaml
 services:
   web:
-    image: ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+    image: tensekai/tensekai:0.3.0
     platform: linux/amd64
     ports:
       - "127.0.0.1:8080:8080"

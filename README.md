@@ -165,14 +165,14 @@ Review port availability and the generated configuration before explicitly start
 
 ### Docker and Docker Compose
 
-For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images are public on [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai) and anonymous manifest access has been verified. Start with `docker pull ghcr.io/tensekai/tensekai:latest` (PHP 8.5.14).
+For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images and their aliases are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) and [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai), with [identical verified manifest digests](https://github.com/Tensekai/Tensekai/actions/runs/52299825562). Start with `docker pull tensekai/tensekai:0.3.0` (PHP 8.5.14).
 
 For a local PHP project with an `htdocs/index.php` and a `Madosho` containing `isekai = false`, place this `compose.yaml` in the project root:
 
 ```yaml
 services:
   web:
-    image: ghcr.io/tensekai/tensekai:0.3.0
+    image: tensekai/tensekai:0.3.0
     platform: linux/amd64
     ports:
       - "127.0.0.1:8080:8080"

@@ -1,6 +1,6 @@
 services:
   web:
-    image: ghcr.io/tensekai/tensekai:0.3.0-php8.5.14
+    image: tensekai/tensekai:0.3.0
     platform: linux/amd64
     ports:
       - "127.0.0.1:8080:8080"

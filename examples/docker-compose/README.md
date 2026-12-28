@@ -1,11 +1,12 @@
 # Tensekai Docker Compose — Classic local development
 
-The example is configured with the exact v0.3.0 PHP 8.5.14 registry tag.
+The example uses the public Docker Hub image `tensekai/tensekai:0.3.0` (PHP 8.5.14).
+The identical image is also available as `ghcr.io/tensekai/tensekai:0.3.0`.
 It is for one trusted application on a local Linux amd64 Docker engine;
 published HTTP is bound to host loopback, not the public network.
 The application root is mounted read-only, including the separate `htdocs` public directory.
 
-From this directory, after public registry availability has been confirmed:
+From this directory:
 
 ```sh
 docker compose pull

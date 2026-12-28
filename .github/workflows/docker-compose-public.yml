@@ -29,7 +29,9 @@ jobs:
           set -euo pipefail
           export DOCKER_CONFIG="$RUNNER_TEMP/tensekai-public-docker-config"
           mkdir -p "$DOCKER_CONFIG"
-          sed -i "s/:0.3.0-php8.5.14/:0.3.0-php${PHP_VERSION}/" compose.yaml
+          if [[ "$PHP_VERSION" != 8.5.14 ]]; then
+            sed -i "s|image: tensekai/tensekai:0.3.0$|image: tensekai/tensekai:0.3.0-php${PHP_VERSION}|" compose.yaml
+          fi
           docker compose config --quiet
           docker compose pull
           docker compose up -d
