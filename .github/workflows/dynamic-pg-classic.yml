@@ -38,6 +38,15 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
           mkdir -p results
           { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Build the pristine pre-feature reference against the same PHP SDK
+        run: |
+          set -euo pipefail
+          BASE=d88198f9b4c9e7e4c0044a0ce783ac5d5ed9a350
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/pristine-pg" "$BASE"
+          test "$(git -C "$RUNNER_TEMP/pristine-pg" rev-parse HEAD)" = "$BASE"
+          PHP_CONFIG="$PWD/.build/php/bin/php-config" CARGO_TARGET_DIR="$RUNNER_TEMP/pristine-target" cargo build --manifest-path "$RUNNER_TEMP/pristine-pg/Cargo.toml" --locked --release --bin tensekai-runtime
+          printf '%s\n' "$BASE" "$(git rev-parse HEAD)" > results/source-revisions.txt
       - name: Start disposable PostgreSQL backend with password authentication
         run: |
           set -euo pipefail
@@ -47,10 +56,10 @@ jobs:
             sleep 1
           done
           test "$(docker exec -e PGPASSWORD=fixture-root-only tensekai-dynamic-pg-classic psql -w -h127.0.0.1 -p15432 -Utensekai_admin -dpostgres -Atc 'SELECT 1')" = 1
-      - name: Classic authenticated lease isolation, hot deploy and five repeated paired comparisons
+      - name: Classic authenticated lease isolation, hot deploy and eight repeated paired comparisons against pristine reference
         run: |
           set -euo pipefail
-          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u tests/dynamic-pg-classic.py "$PWD/results"
+          PRISTINE_BIN="$RUNNER_TEMP/pristine-target/release/tensekai-runtime" DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u tests/dynamic-pg-classic.py "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
