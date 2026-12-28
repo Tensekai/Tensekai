@@ -259,12 +259,16 @@ Historical configurations are evidence, not instructions for a current installat
 8. **Final release qualification and benchmarks.** Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
-   FrankenPHP Worker, plus a separately labelled cross-language comparison of
-   Laravel (PHP on Isekai) against Laravel Rust and Laravel Go using equivalent
-   application behavior and data. Compare the same work, CPU allocation and
-   verified responses. Do not compare Cairo as an equivalent isolation contract
-   or present native-language frameworks as interchangeable PHP runtimes. Report differing isolation
-   contracts separately, not as universal safety claims. Include realistic DB
+   FrankenPHP Worker (Laravel Octane), RoadRunner (Laravel Octane) and Cairo
+   (official supported warm/isolated framework integration). Measure Cairo's
+   genuine Classic mode separately if available. Compare the same work, CPU
+   allocation and verified responses. Also measure a separately labelled
+   cross-language comparison of Laravel (PHP on Isekai) against Laravel Rust
+   and Laravel Go using equivalent behavior and data. Present all valid
+   measurements to the owner before deciding whether the optional comparisons
+   appear in the main README. Keep a complete reproducible technical report,
+   disclose differences in isolation contracts and never present native-language
+   frameworks as interchangeable PHP runtimes. Include realistic DB
    delays, CPU, RSS/PSS and p95/p99, and disclose the minimum-delay control.
    See [benchmark methodology](docs/manual/benchmarks.md). Export an
    independent, reproducible benchmark dataset (raw results, normalized
@@ -285,7 +289,8 @@ Historical configurations are evidence, not instructions for a current installat
    red for a loss, neutral for parity/unavailable; include latency, CPU/PSS,
    hardware, versions, reproducibility and differing isolation contracts.
    Separate Classic and Isekai tables; native Laravel Rust/Go appears only
-   in the Isekai section, separately labelled cross-language comparison.
+   in the Isekai section, separately labelled cross-language comparison if
+   approved after reviewing the actual numbers. See [additional runtime comparison](docs/BENCHMARK-ADDITIONAL-RUNTIMES.md).
    The website uses the same data, sections, colors and glossary. Do not
    declare wins or all-green results before actual qualified measurements.
    Kantei is the separately managed hosting control panel.
