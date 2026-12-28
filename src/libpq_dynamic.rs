@@ -52,6 +52,17 @@ fn expire(s:&mut State){
     }
     dec(s,n);remove_empty(s);
 }
+// Capacity transfer only: close the oldest reset idle connection from
+// another identity, then release its physical slot. No session is transferred.
+fn evict_other_idle(s:&mut State,requesting:Option<usize>)->bool{
+    let candidate=s.entries.iter().filter(|(id,_)|Some(**id)!=requesting)
+        .flat_map(|(id,e)|e.idle.iter().enumerate().map(move |(i,v)|(*id,i,v.since)))
+        .min_by_key(|(_,_,at)|*at);
+    let Some((id,index,_))=candidate else{return false};
+    let v=s.entries.get_mut(&id).expect("PG eviction entry").idle.swap_remove(index);
+    close(v.conn);dec(s,1);s.discarded+=1;
+    true
+}
 pub(crate) fn sweep(){
     if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){align(&mut s,db_scope::observer_generation());expire(&mut s);}}
 }
@@ -72,6 +83,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     align(&mut s,scope.generation);
     let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
         if s.entries.len()>=64{expire(&mut s);}
+        if s.used>=r.max{evict_other_idle(&mut s,None);remove_empty(&mut s);}
         if s.entries.len()>=64||s.next>=i32::MAX as usize||s.used>=r.max{return 0}
         let id=s.next;s.next+=1;
         s.keys.insert(lookup,id);
@@ -85,6 +97,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
         s.entries.get_mut(&id).expect("PG entry").active.insert(v.conn,Active{birth:v.birth,tainted:false});
         unsafe{*id_out=id;*conn_out=v.conn};return 2
     }
+    if s.used>=r.max{evict_other_idle(&mut s,Some(id));}
     if s.used>=r.max{remove_empty(&mut s);return 0}
     s.entries.get_mut(&id).expect("PG entry").pending+=1;s.used+=1;
     unsafe{*id_out=id;*conn_out=0};1

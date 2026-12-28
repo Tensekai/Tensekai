@@ -38,6 +38,7 @@ try{
     echo json_encode(['id'=>(int)$row[0],'database'=>$row[1],'user'=>$row[2],'clean'=>$row[3]!=='fixture-dirty']);
 }catch(PDOException $e){
     if(in_array($_GET['op']??'', ['bad','other'],true)){echo '{"denied":true}';return;}
+    error_log("DB_FIXTURE_FAILURE SQLSTATE=".(string)$e->getCode());
     http_response_code(500);echo '{"database_error":true}';
 }
 '''
@@ -85,6 +86,9 @@ def run(mode,label,fn):
             try:
                 wait(lambda:get(p,'/index.php?op=ping')=={'ok':42})
                 return fn(p,proc,app,log)
+            except Exception:
+                print(log.read_text(errors='replace')[-4000:],flush=True)
+                raise
             finally:
                 if proc.poll() is None:proc.send_signal(signal.SIGTERM)
                 try:proc.wait(timeout=30)
