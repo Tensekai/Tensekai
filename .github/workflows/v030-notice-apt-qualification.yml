@@ -1,0 +1,97 @@
+name: Notice-only Debian correction install and upgrade
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-notice-apt-qualification.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: noble
+            image: 'ubuntu:24.04'
+          - suite: resolute
+            image: 'ubuntu:26.04'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: notice-correction-candidate
+          run-id: 52316596004
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify original signature, candidate proof and build isolated signed APT snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils dpkg-dev gnupg
+          mkdir release
+          original="tensekai_0.3.0-1_${SUITE}_amd64.deb"
+          corrected="tensekai_0.3.0-2_${SUITE}_amd64-notice-candidate.deb"
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern "$original" --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          test "$(gpg --show-keys --with-colons release/archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
+          gpg --import release/archive-keyring.gpg
+          gpg --verify release/SHA256SUMS.asc release/SHA256SUMS
+          (cd release; awk -v f="$original" '$2==f {print;n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -)
+          test "$(sha256sum "candidate/$corrected" | cut -d' ' -f1)" = "$(jq -r --arg f "$corrected" '.records[]|select(.candidate==$f)|.sha256' candidate/notice-candidate-proof.json)"
+          test "$(dpkg-deb -f "candidate/$corrected" Version)" = 0.3.0-2
+          mkdir before after
+          dpkg-deb -x "release/$original" before
+          dpkg-deb -x "candidate/$corrected" after
+          for f in tensekai-runtime tensekai-kami php-cli tensekai php.ini release-manifest.json; do cmp "before/usr/lib/tensekai/$f" "after/usr/lib/tensekai/$f"; done
+          test -s after/usr/share/doc/tensekai/ZEND-LICENSE
+          test -s after/usr/share/doc/tensekai/rust-dependencies/source-dependencies.cdx.json
+          cmp after/usr/share/doc/tensekai/ZEND-LICENSE licenses/upstream/php-8.5.14/ZEND-LICENSE
+          gpg --batch --passphrase '' --quick-generate-key "Tensekai isolated notice qualification" rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          bash scripts/package-apt-repository.sh "$PWD/test-repo" "$SUITE" "$fp" "release/$original" "candidate/$corrected"
+          sha256sum "before/usr/lib/tensekai/tensekai-runtime" | cut -d' ' -f1 > expected-runtime.sha
+      - name: Exercise first install, upgrade, reinstall and config preservation
+        env:
+          SUITE: ${{ matrix.suite }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e SUITE -e EXPECTED_RUNTIME="$(cat expected-runtime.sha)" --volume "$PWD/test-repo:/repo:ro" "$IMAGE" bash -c '
+            set -euo pipefail
+            . /etc/os-release; test "$VERSION_CODENAME" = "$SUITE"
+            cp /repo/archive-keyring.gpg /usr/share/keyrings/tensekai-ci.gpg
+            printf "%s\n" "deb [signed-by=/usr/share/keyrings/tensekai-ci.gpg] file:/repo $SUITE main" > /etc/apt/sources.list.d/tensekai-ci.list
+            apt-get update
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get install -y tensekai=0.3.0-1
+            test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-1
+            sha256sum /etc/tensekai/master.toml > /tmp/config.sha
+            test "$(sha256sum /usr/lib/tensekai/tensekai-runtime | cut -d" " -f1)" = "$EXPECTED_RUNTIME"
+            apt-get install -y --only-upgrade tensekai
+            test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-2
+            sha256sum -c /tmp/config.sha
+            test "$(sha256sum /usr/lib/tensekai/tensekai-runtime | cut -d" " -f1)" = "$EXPECTED_RUNTIME"
+            test "$(tensekai version)" = 8.5.14
+            test -s /usr/share/doc/tensekai/ZEND-LICENSE
+            test -s /usr/share/doc/tensekai/rust-dependencies/source-dependencies.cdx.json
+            apt-get install -y --reinstall tensekai
+            sha256sum -c /tmp/config.sha
+            test -f /var/www/tensekai/htdocs/index.html
+            ! ldd /usr/lib/tensekai/tensekai-runtime | grep "not found"
+            apt-get remove -y tensekai
+            test -f /etc/tensekai/master.toml
+            apt-get install -y tensekai=0.3.0-2
+            sha256sum -c /tmp/config.sha
+            echo NOTICE_APT_UPGRADE_OK "$SUITE"
+          '
