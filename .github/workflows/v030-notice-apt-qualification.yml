@@ -74,6 +74,9 @@ jobs:
             printf "%s\n" "deb [signed-by=/usr/share/keyrings/tensekai-ci.gpg] file:/repo $SUITE main" > /etc/apt/sources.list.d/tensekai-ci.list
             apt-get update
             export DEBIAN_FRONTEND=noninteractive
+            # Minimal official Docker bases exclude /usr/share/doc by default; explicitly retain
+            # Tensekai notices to model a regular Ubuntu installation, not a stripped image.
+            printf "%s\n" "path-include=/usr/share/doc/tensekai/*" "path-include=/usr/share/doc/tensekai/rust-dependencies/*" > /etc/dpkg/dpkg.cfg.d/zz-tensekai-notice-test
             apt-get install -y tensekai=0.3.0-1
             test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-1
             sha256sum /etc/tensekai/master.toml > /tmp/config.sha
@@ -81,8 +84,9 @@ jobs:
             apt-get install -y --only-upgrade tensekai
             test "$(dpkg-query -W -f="\${Version}" tensekai)" = 0.3.0-2
             sha256sum -c /tmp/config.sha
+            set -x
             test "$(sha256sum /usr/lib/tensekai/tensekai-runtime | cut -d" " -f1)" = "$EXPECTED_RUNTIME"
-            test "$(tensekai version)" = 8.5.14
+            test "$(/usr/lib/tensekai/tensekai-runtime --php-version)" = 8.5.14
             test -s /usr/share/doc/tensekai/ZEND-LICENSE
             test -s /usr/share/doc/tensekai/rust-dependencies/source-dependencies.cdx.json
             apt-get install -y --reinstall tensekai
