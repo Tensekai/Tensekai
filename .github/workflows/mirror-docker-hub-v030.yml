@@ -1,0 +1,56 @@
+name: Mirror qualified v0.3.0 images to Docker Hub
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docker-hub-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - name: Install registry-copy tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+      - name: Copy exact qualified manifests and verify public access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_TOKEN" || { echo "Docker Hub credential is not configured" >&2; exit 1; }
+          authfile=$(mktemp "$RUNNER_TEMP/docker-hub-auth.XXXXXX")
+          chmod 600 "$authfile"
+          printf '%s\n' '{"auths":{}}' > "$authfile"
+          trap 'rm -f "$authfile"' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$authfile" --username tensekai --password-stdin docker.io
+          unset DOCKERHUB_TOKEN
+          while read -r tag digest; do
+            expected="sha256:$digest"
+            source="docker://ghcr.io/tensekai/tensekai@$expected"
+            dest="docker://docker.io/tensekai/tensekai:$tag"
+            source_digest=$(skopeo inspect --raw --no-creds "$source" | sha256sum | cut -d' ' -f1)
+            test "$source_digest" = "$digest"
+            skopeo copy --all --preserve-digests --retry-times 3 --src-no-creds --dest-authfile "$authfile" "$source" "$dest"
+            actual=$(skopeo inspect --raw --no-creds "$dest" | sha256sum | cut -d' ' -f1)
+            test "$actual" = "$digest"
+            echo "DOCKER_HUB_MIRROR_OK $tag $expected"
+          done <<'TAGS'
+          0.3.0-php8.1.34 3fb37fc1daa7a8f9875878af40d75efd3bd6938a25297ffe78e5b9107ac34d8e
+          0.3.0-php8.2.37 06e7c8e3b9295fafbe8efb807b6401b90f72a5161b2978fef1aa8ac0048ab696
+          0.3.0-php8.3.38 84cbea2e9c93b461d92a62d3eb93a9ec31f8d8387770b8186bff479d4546a470
+          0.3.0-php8.4.29 bd2fd9d3b0525d60c269989e2fbdbabe4f1108187425108e999542adb3513b91
+          0.3.0-php8.5.14 4021adefeaa204574db964d2373fa248c6c056ea0ae46491d87b0b0009319930
+          0.3.0-php8.6.1 b91c989fcf55906ed5284c80b74d30608932564446aa9418a6aff93101294d90
+          php8.1 3fb37fc1daa7a8f9875878af40d75efd3bd6938a25297ffe78e5b9107ac34d8e
+          php8.2 06e7c8e3b9295fafbe8efb807b6401b90f72a5161b2978fef1aa8ac0048ab696
+          php8.3 84cbea2e9c93b461d92a62d3eb93a9ec31f8d8387770b8186bff479d4546a470
+          php8.4 bd2fd9d3b0525d60c269989e2fbdbabe4f1108187425108e999542adb3513b91
+          php8.5 4021adefeaa204574db964d2373fa248c6c056ea0ae46491d87b0b0009319930
+          php8.6 b91c989fcf55906ed5284c80b74d30608932564446aa9418a6aff93101294d90
+          0.3.0 4021adefeaa204574db964d2373fa248c6c056ea0ae46491d87b0b0009319930
+          latest 4021adefeaa204574db964d2373fa248c6c056ea0ae46491d87b0b0009319930
+          TAGS
