@@ -52,14 +52,14 @@ The combined experimental runtime has passed the stated one-percent approximate 
 
 | Scenario | Pristine RPS | Automatic RPS | Change | Evidence |
 |---|---:|---:|---:|---|
-| MySQL, no added delay | 5090.07 | 5095.96 | +0.116% | [52376234996](https://github.com/Tensekai/Tensekai/actions/runs/52376234996) |
-| MySQL, 5 ms added delay | 383.80 | 383.75 | -0.013% | same run |
+| MySQL, no added delay | 11158.24 | 11185.28 | +0.242% | [52391483643](https://github.com/Tensekai/Tensekai/actions/runs/52391483643) |
+| MySQL, 5 ms added delay | 390.80 | 390.82 | +0.004% | same run |
 | PostgreSQL, no added delay | 7277.85 | 7221.40 | -0.776% | [52386462544](https://github.com/Tensekai/Tensekai/actions/runs/52386462544) |
 | PostgreSQL, 5 ms added delay | 193.04 | 192.92 | -0.063% | same run |
 | No database, both enabled | 24096.87 | 24337.80 | +1.000% | [52386462526](https://github.com/Tensekai/Tensekai/actions/runs/52386462526) |
 | No database, both disabled | 24096.87 | 24361.57 | +1.098% | same run |
 
-Each database run has 64 trials (eight repeats of each of four modes at each latency), with actual response checking, two capped database identities, per-entrypoint scopes, confirmed session cleanup, and observed deployment generation changes. The dual-engine run includes actual simultaneous PDO connections, two local entrypoints, and 18 balanced ping trials. Runner performance varies: compare only within each row's paired run. PostgreSQL and mixed results use the latest ownership correction; the MySQL numbers above precede that PostgreSQL-only correction and will be repeated on the final integrated source. No customer workload or real satellite hosting test is represented by these synthetic numbers.
+Each database run has 64 trials (eight repeats of each of four modes at each latency), with actual response checking, two capped database identities, per-entrypoint scopes, confirmed session cleanup, and observed deployment generation changes. The dual-engine run includes actual simultaneous PDO connections, two local entrypoints, and 18 balanced ping trials. Runner performance varies: compare only within each row's paired run. All three runs use the same integrated runtime source after the PostgreSQL ownership correction (runtime checkpoint `ad171e945193138498ebbb2d22193ee0667d6806`; later commits change documentation and workflow triggers only). The final three benchmark runs verified 7,571,232 responses with zero bad responses, in addition to the functional checks. The worst measured throughput regression against pristine was 0.776%, and against the current configured pool was 0.696%. These are paired medians, not a statistical guarantee for all workloads. No customer workload or real satellite hosting test is represented by these synthetic numbers.
 
 ### Managed-hosting qualification still required
 
