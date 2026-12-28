@@ -1,0 +1,113 @@
+name: Stage signed Linux repository indexes
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tensekai-native-repository-staging
+  cancel-in-progress: false
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-v030-distribution-revision-2
+          run-id: 52329813044
+          github-token: ${{ github.token }}
+          path: signed
+      - run: sudo apt-get update -qq && sudo apt-get install -y apt-utils gnupg
+      - name: Stage signed APT repositories with original and corrected package
+        env:
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: bash scripts/stage-linux-repo.sh apt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-signed-linux-apt
+          path: pages/
+          if-no-files-found: error
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 20
+    steps:
+      - run: dnf -y install git curl coreutils findutils gnupg2 rpm-sign createrepo_c
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-v030-distribution-revision-2
+          run-id: 52329813044
+          github-token: ${{ github.token }}
+          path: signed
+      - name: Stage signed Fedora RPM packages and repository metadata
+        env:
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: bash scripts/stage-linux-repo.sh rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-signed-linux-rpm
+          path: pages/
+          if-no-files-found: error
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 20
+    steps:
+      - run: pacman -Syu --noconfirm --needed git curl gnupg
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-v030-distribution-revision-2
+          run-id: 52329813044
+          github-token: ${{ github.token }}
+          path: signed
+      - name: Stage signed Arch packages and database aliases
+        env:
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: bash scripts/stage-linux-repo.sh arch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-signed-linux-arch
+          path: pages/
+          if-no-files-found: error
+  assemble:
+    needs: [apt,rpm,arch]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: staged-signed-linux-*
+          path: pages
+          merge-multiple: true
+      - name: Assemble static repository staging only
+        run: |
+          set -euo pipefail
+          test -f pages/apt/noble/dists/noble/InRelease
+          test -f pages/apt/resolute/dists/resolute/InRelease
+          test -f pages/rpm/fedora/44/x86_64/repodata/repomd.xml.asc
+          test -f pages/arch/x86_64/tensekai.db.sig
+          test -z "$(find pages -type l -print -quit)"
+          printf '%s\n' '<!doctype html><html lang="en"><meta charset="utf-8"><title>Tensekai Linux repositories</title><h1>Tensekai signed Linux repositories</h1><p>Ubuntu APT, Fedora DNF and Arch pacman. See the <a href="https://github.com/Tensekai/Tensekai">official installation documentation</a>.</p></html>' > pages/index.html
+          (cd pages; find . -type f -print0 | sort -z | xargs -0 sha256sum > ../REPOSITORY-SHA256SUMS)
+          cp REPOSITORY-SHA256SUMS pages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-linux-repository-pages-staging
+          path: pages/
+          retention-days: 30
+          if-no-files-found: error
