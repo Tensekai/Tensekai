@@ -1,0 +1,28 @@
+name: v0.3.0 Rust source license inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-rust-license-inventory.yml','scripts/license-inventory.py']
+permissions:
+  contents: read
+jobs:
+  cargo-notices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+          path: release-source
+          persist-credentials: false
+      - name: Resolve exact source locks and inventory license files (no build)
+        run: python3 scripts/license-inventory.py release-source license-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-license-inventory
+          path: license-evidence/
