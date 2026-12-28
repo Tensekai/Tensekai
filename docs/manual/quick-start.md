@@ -66,7 +66,16 @@ Classic is the default if no eligible Isekai registration is found. For static-o
 
 ## 3. Isekai application
 
-Install the official Maseki for [Laravel](https://github.com/Tensekai/adapter-laravel) or [Symfony](https://github.com/Tensekai/adapter-symfony) from its own repository, using the exact compatible release/commit. Follow its README to register neutral bootstrap and per-request handler. In the private application root create case-sensitive `Madosho`, no extension:
+Install one official public Maseki from Packagist in your application's private root, depending on the application:
+
+```sh
+# Choose one, not all three.
+composer require tensekai/adapter-php:^0.3
+composer require tensekai/adapter-laravel:^0.3
+composer require tensekai/adapter-symfony:^0.3
+```
+
+Version v0.3.0 is published for all three packages. Follow the [PHP](https://github.com/Tensekai/adapter-php), [Laravel](https://github.com/Tensekai/adapter-laravel), or [Symfony](https://github.com/Tensekai/adapter-symfony) integration README to register neutral bootstrap and per-request handler. Use the qualified combinations, not arbitrary older framework versions. In the private application root create case-sensitive `Madosho`, no extension:
 
 ```toml
 isekai = true
