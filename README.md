@@ -111,7 +111,7 @@ Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two 0.5 ms add
 | Laravel (RoadRunner comparison) | postgres Search | 5 ms | 🟢 1,430 | 235 | 228 |
 | Laravel (RoadRunner comparison) | postgres CRUD | 5 ms | 🟢 641 | 54 | 53 |
 
-RoadRunner comparison rows use five additional matched Laravel Isekai jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. Other runtime configurations are outside this leaderboard.
+The seven RoadRunner rows use three of five supplemental Laravel Isekai jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. The other two jobs examine Cairo database reset; the source run includes all configurations, whose isolation contracts differ. This table is a selection, not a universal ranking.
 
 ### Benchmark methodology
 
@@ -308,6 +308,6 @@ The exact candidate passed all functional, isolation, dependency, PHP-minor, Doc
 - [Full manual](docs/manual/README.md) · [CLI](docs/manual/cli.md) · [Source tree guide](docs/SOURCE-LAYOUT.md)
 - [Roadmap](ROADMAP.md) · [Release candidates](https://github.com/Tensekai/Tensekai/releases)
 
-MIT licensed. Developed with AI assistance under project-owner supervision.
+Original Tensekai core: MIT. Distributed binaries also incorporate PHP, Zend Engine and other components under their respective licenses. The distribution notice inventory is under review; see [third-party notice status](docs/THIRD-PARTY-NOTICES.md). Developed with AI assistance under project-owner supervision.
 
 Historical experiments, one-off benchmarks and obsolete workflows are preserved in the [December 2026 archive](https://github.com/Tensekai/Tensekai/tree/archive/branch-prune-20261227), not in the active source tree. Current runtime implementation lives in `src/`, `native/`, `engine/` and `master/`; current qualification tooling remains in `tests/` and `benchmarks/`.
