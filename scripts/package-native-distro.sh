@@ -28,7 +28,7 @@ sed 's|/opt/tensekai/current/tensekai-kami|/usr/lib/tensekai/tensekai-kami|; /^#
 sed 's|/opt/tensekai/tensekai|/usr/bin/tensekai|' deployment/tensekai-acme-renew.service > "$payload/usr/lib/systemd/system/tensekai-acme-renew.service"
 install -m 0644 deployment/tensekai-acme-renew.timer "$payload/usr/lib/systemd/system/tensekai-acme-renew.timer"
 install -m 0644 LICENSE "$payload/usr/share/licenses/tensekai/"
-for notice in "$source"/licenses/*; do install -m 0644 "$notice" "$payload/usr/share/licenses/tensekai/"; done
+cp -a "$source/licenses/." "$payload/usr/share/licenses/tensekai/"
 if grep -q "The PHP License, version 3.01" "$source/licenses/PHP-LICENSE"; then
     test -s "$source/licenses/ZEND-LICENSE"
     php_license_id="PHP-3.01 AND LicenseRef-Zend-2.00"

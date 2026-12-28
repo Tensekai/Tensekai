@@ -41,7 +41,7 @@ for f in preinst postinst prerm postrm; do
     install -m 0755 "deployment/debian/$f" "$pkg/DEBIAN/$f"
 done
 install -m 0644 LICENSE "$pkg/usr/share/doc/tensekai/copyright"
-for notice in "$source"/licenses/*; do install -m 0644 "$notice" "$pkg/usr/share/doc/tensekai/"; done
+cp -a "$source/licenses/." "$pkg/usr/share/doc/tensekai/"
 cat > "$tmp/debian/control" <<EOF
 Source: tensekai
 Section: httpd
