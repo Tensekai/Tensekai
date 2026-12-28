@@ -41,6 +41,6 @@ Paired benchmark on same runner: ordinary direct host vs embedded alias vs optio
 ## Current engineering order
 
 1. Implement and validate the embedded dynamic alias per backend, initially explicit opt-in. Shared physical-capacity and bounded authenticated identity registry.
-2. Validate MySQL and PostgreSQL on ordinary native PHP with current full cleanup policies, including Classic/Isekai multiple applications and the 1% regression target. Retain configured-profile mode.
+2. **Qualify Classic first**, separately for MySQL and PostgreSQL. Compare the automatic embedded pool with the current configured native pool and stock direct connections on the same runner, with identical queries, verified responses, capacity and concurrency. Keep the current configured-profile mode intact. Reject promotion if there is a material regression (target no more than 1%, confirmed by repeated paired measurements) or any loss of isolation/reset correctness. Only after Classic passes, qualify Isekai with the same methodology and multiple applications.
 3. Evaluate the private wire endpoint separately with non-PHP clients and appropriate authentication; choose the default only after matched measurements.
 4. Document only actually supported connection modes, deploy configuration, scope and recovery. Kantei provisioner remains separate.
