@@ -73,7 +73,8 @@ error_log('FRESH_SYMFONY_CLASSIC_CONTEXT '.json_encode([
     'baseUrl'=>$request->getBaseUrl(), 'scriptName'=>$_SERVER['SCRIPT_NAME']??null,
     'scriptFilename'=>basename($_SERVER['SCRIPT_FILENAME']??''), 'appEnv'=>getenv('APP_ENV')
 ]));
-$response=$kernel->handle($request);
+// Diagnostic only: surface the actual exception without dispatching twice.
+$response=$kernel->handle($request, \Symfony\Component\HttpKernel\HttpKernelInterface::MAIN_REQUEST, false);
 $response->send();
 $kernel->terminate($request,$response);
 """)
