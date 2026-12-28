@@ -1,0 +1,37 @@
+[
+  {
+    "crate": "alloc-stdlib-0.2.4",
+    "source": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE",
+    "notice": "licenses/rust-upstream/alloc-stdlib-0.2.4/LICENSE"
+  },
+  {
+    "crate": "asn1-rs-impl-0.2.0",
+    "source": "https://github.com/rusticata/asn1-rs/blob/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE",
+    "notice": "licenses/rust-upstream/asn1-rs-impl-0.2.0/LICENSE-APACHE"
+  },
+  {
+    "crate": "asn1-rs-impl-0.2.0",
+    "source": "https://github.com/rusticata/asn1-rs/blob/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT",
+    "notice": "licenses/rust-upstream/asn1-rs-impl-0.2.0/LICENSE-MIT"
+  },
+  {
+    "crate": "keyed_priority_queue-0.4.2",
+    "source": "https://github.com/AngelicosPhosphoros/keyed_priority_queue/blob/2656a970a1ff174010bb8ebfb676f922d2d59599/LICENSE.md",
+    "notice": "licenses/rust-upstream/keyed_priority_queue-0.4.2/LICENSE.md"
+  },
+  {
+    "crate": "mysql-common-derive-0.32.2",
+    "source": "https://github.com/blackbeam/rust_mysql_common/blob/5d595826c93fd614b713cb7888a2055206ce40e4/LICENSE-APACHE",
+    "notice": "licenses/rust-upstream/mysql-common-derive-0.32.2/LICENSE-APACHE"
+  },
+  {
+    "crate": "mysql-common-derive-0.32.2",
+    "source": "https://github.com/blackbeam/rust_mysql_common/blob/5d595826c93fd614b713cb7888a2055206ce40e4/LICENSE-MIT",
+    "notice": "licenses/rust-upstream/mysql-common-derive-0.32.2/LICENSE-MIT"
+  },
+  {
+    "crate": "clienthello-0.2.2",
+    "source": "https://github.com/canmi21/vane/blob/43746a817c6ae49a8f1753c44000fae735009a94/LICENSE",
+    "notice": "licenses/rust-upstream/clienthello-0.2.2/LICENSE"
+  }
+]

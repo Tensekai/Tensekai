@@ -20,3 +20,7 @@ This product includes PHP software, freely available from <http://www.php.net/so
 This product includes the Zend Engine, freely available at http://www.zend.com.
 
 The Zend Engine is freely available at http://www.zend.com.
+
+## Rust dependency review
+
+[CI 52314845008](https://github.com/Tensekai/Tensekai/actions/runs/52314845008) inventories 286 resolved source packages from the frozen runtime and Kami locks. This is a conservative Cargo dependency resolution, not a binary linkage attestation. Five registry crates lacked notice files at the package root. Their downloaded crate checksums were checked against the frozen lock, and their exact VCS revision's upstream notice files are preserved in [the supplemental notices](../licenses/rust-upstream/sources.json). The collected full inventory must be incorporated into and verified in the corrected distributions; system libraries, embedded extensions and frontend dependencies also remain separate review scopes.
