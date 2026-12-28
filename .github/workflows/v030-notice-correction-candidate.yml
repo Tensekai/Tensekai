@@ -35,7 +35,7 @@ jobs:
           gpg --import archive-keyring.gpg
           gpg --verify SHA256SUMS.asc SHA256SUMS
           for f in *.tar.gz *.deb; do
-            grep -F "  $f" SHA256SUMS | sha256sum -c -
+            awk -v f="$f" '$2==f {print; n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -
           done
       - name: Repack separate notice candidates and prove original payload retained
         run: python3 scripts/repack-notice-candidate.py release rust-inventory candidate
