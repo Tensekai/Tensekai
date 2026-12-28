@@ -67,17 +67,7 @@ $factory = static function () {
 if (\Tensekai\Adapters\Symfony\Symfony::serve($factory)) return;
 $kernel=$factory();
 $request=\Symfony\Component\HttpFoundation\Request::createFromGlobals();
-error_log('FRESH_SYMFONY_CLASSIC_CONTEXT '.json_encode([
-    'environment'=>$kernel->getEnvironment(), 'debug'=>$kernel->isDebug(),
-    'requestUri'=>$request->getRequestUri(), 'pathInfo'=>$request->getPathInfo(),
-    'baseUrl'=>$request->getBaseUrl(), 'scriptName'=>$_SERVER['SCRIPT_NAME']??null,
-    'scriptFilename'=>basename($_SERVER['SCRIPT_FILENAME']??''), 'appEnv'=>getenv('APP_ENV'),
-    'method'=>$request->getMethod(), 'scheme'=>$request->getScheme(), 'host'=>$request->getHost(),
-    'projectDir'=>$kernel->getProjectDir(),'cacheDir'=>$kernel->getCacheDir(),'buildDir'=>$kernel->getBuildDir(),
-    'routeCache'=>array_map(static fn($p)=>[basename($p),hash_file('sha256',$p),str_contains(file_get_contents($p),'tensekai-probe')],glob($kernel->getCacheDir().'/*url_matching_routes.php')?:[])
-]));
-// Diagnostic only: surface the actual exception without dispatching twice.
-$response=$kernel->handle($request, \Symfony\Component\HttpKernel\HttpKernelInterface::MAIN_REQUEST, false);
+$response=$kernel->handle($request);
 $response->send();
 $kernel->terminate($request,$response);
 """)
@@ -98,24 +88,11 @@ final class ProbeController {
     run(php,"-n","bin/console","cache:clear","--no-warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","debug:router","--env=prod","--no-debug",cwd=app)
-    # Separate synthetic CLI reference: same warmed application and kernel, no HTTP replay.
-    check=app/"fixture-cli-reference.php"
-    check.write_text(r"""<?php
-require __DIR__.'/vendor/autoload.php';
-(new \Symfony\Component\Dotenv\Dotenv())->bootEnv(__DIR__.'/.env');
-$kernel=new \App\Kernel('prod',false);
-$request=\Symfony\Component\HttpFoundation\Request::create('http://127.0.0.1/tensekai-probe','GET',[],[],[],['HTTP_X_FIXTURE_IDENTITY'=>'cli-reference']);
-$response=$kernel->handle($request,\Symfony\Component\HttpKernel\HttpKernelInterface::MAIN_REQUEST,false);
-echo 'FRESH_SYMFONY_CLI_REFERENCE '.json_encode([
-  'status'=>$response->getStatusCode(),'payload'=>json_decode($response->getContent(),true),
-  'projectDir'=>$kernel->getProjectDir(),'cacheDir'=>$kernel->getCacheDir(),'buildDir'=>$kernel->getBuildDir(),
-  'routeCache'=>array_map(static fn($p)=>[basename($p),hash_file('sha256',$p),str_contains(file_get_contents($p),'tensekai-probe')],glob($kernel->getCacheDir().'/*url_matching_routes.php')?:[])
-]).PHP_EOL;
-if($response->getStatusCode()!==200 || json_decode($response->getContent(),true)['identity']!=='cli-reference') exit(1);
-$kernel->terminate($request,$response);
-""")
-    run(php,"-n",str(check),cwd=app)
-    check.unlink()
+    # Generate and validate the compiled matcher through Symfony's console,
+    # without serving a synthetic request from this application.
+    run(php,"-n","bin/console","router:match","/tensekai-probe","--method=GET","--env=prod","--no-debug",cwd=app)
+    compiled=app/"var/cache/prod/url_matching_routes.php"
+    assert compiled.is_file() and "tensekai-probe" in compiled.read_text(), "compiled Symfony matcher is missing the probe route"
 shutil.copy2(front,out/"candidate-index.php")
 ini=out/"php.ini";ini.write_text("max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nmemory_limit=128M\n")
 def exercise(mode, maintenance=False):

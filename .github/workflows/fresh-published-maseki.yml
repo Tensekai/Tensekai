@@ -15,8 +15,20 @@ jobs:
       matrix:
         include:
           - framework: symfony
+            series: '5.4'
+            variant: compiled-router
+          - framework: symfony
+            series: '6.4'
+            variant: compiled-router
+          - framework: symfony
+            series: '7.4'
+            variant: compiled-router
+          - framework: symfony
+            series: '8.1'
+            variant: compiled-router
+          - framework: symfony
             series: '8.2'
-            variant: dotenv
+            variant: compiled-router
     steps:
       - uses: actions/checkout@v4
         with:
