@@ -58,7 +58,12 @@ else:
     front.write_text(r"""<?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/vendor/autoload.php';
-$factory = static fn () => new \App\Kernel('prod', false);
+$factory = static function () {
+    (new \Symfony\Component\Dotenv\Dotenv())->bootEnv(dirname(__DIR__).'/.env');
+    $environment = $_SERVER['APP_ENV'] ?? $_ENV['APP_ENV'] ?? 'prod';
+    $debug = filter_var($_SERVER['APP_DEBUG'] ?? $_ENV['APP_DEBUG'] ?? false, FILTER_VALIDATE_BOOL);
+    return new \App\Kernel($environment, $debug);
+};
 if (\Tensekai\Adapters\Symfony\Symfony::serve($factory)) return;
 $kernel=$factory();
 $request=\Symfony\Component\HttpFoundation\Request::createFromGlobals();

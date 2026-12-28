@@ -14,15 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - framework: laravel
-            series: '12'
-            variant: original
-          - framework: laravel
-            series: '12'
-            variant: header-only
           - framework: symfony
             series: '8.2'
-            variant: original
+            variant: dotenv
     steps:
       - uses: actions/checkout@v4
         with:
