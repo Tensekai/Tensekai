@@ -261,9 +261,15 @@ For a supported framework, install the official Composer package and follow its 
 isekai = true
 ```
 
-- [Laravel Maseki](https://github.com/Tensekai/adapter-laravel) — `tensekai/adapter-laravel`
-- [Symfony Maseki](https://github.com/Tensekai/adapter-symfony) — `tensekai/adapter-symfony`
-- [Framework-free PHP Maseki](https://github.com/Tensekai/adapter-php) — official package qualified on the exact frozen candidate
+Choose the relevant public Composer package (v0.3.0):
+
+| Maseki | Install | Registry |
+|---|---|---|
+| [Laravel](https://github.com/Tensekai/adapter-laravel) | `composer require tensekai/adapter-laravel:^0.3` | [Packagist](https://packagist.org/packages/tensekai/adapter-laravel) |
+| [Symfony](https://github.com/Tensekai/adapter-symfony) | `composer require tensekai/adapter-symfony:^0.3` | [Packagist](https://packagist.org/packages/tensekai/adapter-symfony) |
+| [Framework-free PHP](https://github.com/Tensekai/adapter-php) | `composer require tensekai/adapter-php:^0.3` | [Packagist](https://packagist.org/packages/tensekai/adapter-php) |
+
+Each package has one public stable release and the main development branch. Use the actual tested framework/runtime combinations in its integration README.
 
 The actual eligible Composer package and entrypoint are required; the file alone does not make arbitrary PHP applications safe to run in Isekai.
 
