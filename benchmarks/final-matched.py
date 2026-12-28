@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """Same-run final comparison on disposable loopback fixtures only."""
-import http.client,json,os,pathlib,re,shutil,signal,statistics,subprocess as sp,sys,tempfile,time
+import ast,http.client,json,os,pathlib,re,shutil,signal,statistics,subprocess as sp,sys,tempfile,time
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 framework,driver,mode,delay=sys.argv[1:5]
 runtime,source,loader,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[5:9])
 assert framework in ('laravel','symfony') and driver in ('none','mysql','postgres') and mode in ('classic','isekai')
 assert (driver=='none' and delay=='0') or (driver!='none' and delay in ('500','1000','2000','5000'))
 out.mkdir(parents=True,exist_ok=True)
+smoke=os.environ.get('FINAL_BENCH_SMOKE')=='1'
+reps=1 if smoke else 4
+# Use the already-qualified literal Maseki front controller for the PHP candidate.
+tree=ast.parse(pathlib.Path('tests/stage14-native-session.py').read_text())
+adapter_class='Laravel' if framework=='laravel' else 'Symfony'
+needle=chr(92).join(('Adapters',adapter_class,adapter_class))+'::serve'
+front=next(ast.literal_eval(n.value) for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='FRONT' for t in n.targets) and needle in ast.literal_eval(n.value))
 cpus=sorted(os.sched_getaffinity(0));assert len(cpus)>=4
 service=','.join(map(str,cpus[:-2]));loadcpu=str(cpus[-2]);dbcpu=str(cpus[-1])
 if driver!='none':sp.run(['docker','update','--cpuset-cpus='+dbcpu,'tensekai-fixture-db'],check=True)
@@ -72,14 +79,16 @@ def docker_base(name,app,image,env):
         if k not in ('PATH','HOME','LC_ALL','PHP_INI_SCAN_DIR','USE_ZEND_ALLOC'):result+=['-e',f'{k}={v}']
     return result
 def candidate_env(env):
-    env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_DB_POOL_MAX_TOTAL='64')
+    env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_FIXTURE_LOCAL_APP='0')
+    if driver!='none':env['TENSEKAI_DB_POOL_MAX_TOTAL']='64'
     if driver=='postgres':
         env.update(TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only'+(' client_encoding=UTF8' if framework=='laravel' else ''))
     elif driver=='mysql':
-        key=cmd('docker','exec','tensekai-fixture-db','cat','/var/lib/mysql/public_key.pem')
+        key=cmd('docker','exec','tensekai-fixture-db','cat','/var/lib/mysql/public_key.pem').replace('\x00','').strip()
+        assert key.startswith('-----BEGIN PUBLIC KEY-----') and key.endswith('-----END PUBLIC KEY-----')
         env.update(TENSEKAI_MYSQL_POOL_COUNT='1',TENSEKAI_MYSQL_POOL_1_NAME='framework',TENSEKAI_MYSQL_POOL_1_MAX='64',TENSEKAI_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_MYSQL_POOL_1_USER='tensekai_ci',TENSEKAI_MYSQL_POOL_1_DB='tensekai_ci',TENSEKAI_MYSQL_POOL_1_PASSWORD='tensekai-runtime-ci-test-only',TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY=key)
 rows=[]
-for rep in range(4):
+for rep in range(reps):
     order=arms[rep%len(arms):]+arms[:rep%len(arms)]
     for arm in order:
         db_clean()
@@ -88,8 +97,9 @@ for rep in range(4):
         env=baseenv.copy();name=f'tensekai-final-{os.getpid()}-{rep}-{arm}'
         cg=None;p=None;log=None;started=False
         try:
-            (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\n')
+            (app/'Madosho').write_text('isekai='+('true' if mode=='isekai' else 'false')+'\nkage=true\n')
             if arm=='tensekai':
+                (app/'public/index.php').write_text(front)
                 candidate_env(env)
                 run([str(runtime/'php-cli'),'-c',str(ini),'-r',php_cache_code()],cwd=app,env=env)
                 cfg=root/'server.toml';cfg.write_text(f'[server]\nlisten="127.0.0.1:18080"\nphp_threads=4\nmax_inflight=512\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
@@ -136,8 +146,8 @@ for rep in range(4):
             for method,path,expected in routes:
                 raw,_=get(path,method);assert json.loads(raw)==expected,(arm,path,raw[:300])
                 expected_wire=raw.decode()
-                load(path,method,expected_wire,3)
-                before=cg_cpu(cg);values=load(path,method,expected_wire,10);after=cg_cpu(cg)
+                load(path,method,expected_wire,1 if smoke else 3)
+                before=cg_cpu(cg);values=load(path,method,expected_wire,2 if smoke else 10);after=cg_cpu(cg)
                 values.update(arm=arm,rep=rep,method=method,path=path,cpu_us_per_response=(after-before)/values['requests'],memory=cg_memory(cg))
                 rows.append(values);print('FINAL_BENCH_SAMPLE',json.dumps(values),flush=True)
                 (out/'samples.json').write_text(json.dumps(rows,indent=2))
@@ -171,9 +181,9 @@ for case in rows:
     case['paired_rps_ratio_to_tensekai']=case['rps']/baseline['rps']
 for arm in arms:
     for method,path,_ in routes:
-        values=[x for x in rows if x['arm']==arm and x['path']==path];assert len(values)==4
+        values=[x for x in rows if x['arm']==arm and x['path']==path];assert len(values)==reps
         med=lambda key:statistics.median(v[key] for v in values)
         summary.append(dict(arm=arm,path=path,rps=med('rps'),p50_us=med('p50_us'),p95_us=med('p95_us'),p99_us=med('p99_us'),cpu_us_per_response=med('cpu_us_per_response'),pss_kib=statistics.median(v['memory']['pss_kib'] for v in values),cgroup_peak_bytes=max(v['memory']['cgroup_peak_bytes'] for v in values),requests=sum(v['requests'] for v in values),errors=sum(v['bad'] for v in values),paired_rps_ratio_to_tensekai=med('paired_rps_ratio_to_tensekai')))
-result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',route_configuration='stock warm router; neutral package and service manifests' if framework=='laravel' and mode=='isekai' else 'conventional compiled route cache',added_db_delay_us=int(delay),concurrency=64,repetitions=4,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
+result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',route_configuration='stock warm router; neutral package and service manifests' if framework=='laravel' and mode=='isekai' else 'conventional compiled route cache',added_db_delay_us=int(delay),concurrency=64,repetitions=reps,smoke_only=smoke,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
 (out/'samples.json').write_text(json.dumps(rows,indent=2))
 (out/'summary.json').write_text(json.dumps(result,indent=2));print('TENSEKAI_FINAL_MATCHED_REPORT',json.dumps(result),flush=True)
