@@ -2,7 +2,40 @@
 
 [Manual index](README.md)
 
-Verified on Ubuntu 24.04 amd64, with the distro libpq 16 ABI: [candidate b4d34cd](https://github.com/Tensekai/Tensekai/commit/b4d34cddb8a8fd8cc39f554b72fba7d0ee245295), [full functional regression](https://github.com/Tensekai/Tensekai/actions/runs/48995938368), [CLI](https://github.com/Tensekai/Tensekai/actions/runs/48995938432). This is historical installer evidence. The updated signed APT engineering candidate on PHP 8.5.14 passed the [real default-site and coexistence gate](https://github.com/Tensekai/Tensekai/actions/runs/52141536312); distribution is not published yet. Debian and other Ubuntu versions require their own compatible builds and acceptance.
+The signed v0.3.0 APT repository is available for Ubuntu 24.04 LTS (noble) and Ubuntu 26.04 LTS (resolute), amd64. Both have their own qualified package builds: [24.04 verification](https://github.com/Tensekai/Tensekai/actions/runs/52257891248), [26.04 verification](https://github.com/Tensekai/Tensekai/actions/runs/52260206242), and [signed publication](https://github.com/Tensekai/Tensekai/actions/runs/52264076662). The package is also installed and running via APT on the project's Ubuntu 26.04.1 host. Debian and other versions require their own compatible builds and acceptance.
+
+## Install from the signed APT repository
+
+These commands apply to a new supported amd64 Ubuntu installation. They install the project archive key only for the Tensekai repository. Review the verified key fingerprint before proceeding; no other APT sources are changed. The setup deliberately does not use a remote install script or disable signature verification.
+
+```sh
+sudo apt update
+sudo apt install ca-certificates curl gpg
+. /etc/os-release
+suite="$VERSION_CODENAME"
+case "$suite" in noble|resolute) ;; *) echo "Unsupported Ubuntu release"; exit 1 ;; esac
+test "$(dpkg --print-architecture)" = amd64 || exit 1
+base=https://tensekai.github.io/Tensekai/apt
+key="$(mktemp)"
+curl -fsSL "$base/archive-keyring.gpg" -o "$key"
+fingerprint="$(gpg --show-keys --with-colons "$key" | awk -F: '$1=="fpr"{print $10;exit}')"
+test "$fingerprint" = E838057B812A0773D5804EA58302BE8D184F49AD || { rm -f "$key"; exit 1; }
+sudo install -m 0644 "$key" /usr/share/keyrings/tensekai-archive-keyring.gpg
+rm -f "$key"
+sudo tee /etc/apt/sources.list.d/tensekai.sources >/dev/null <<EOF
+Types: deb
+URIs: $base/$suite/
+Suites: $suite
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/tensekai-archive-keyring.gpg
+EOF
+sudo apt update
+sudo apt install tensekai
+tensekai version
+```
+
+The generated site is at `/var/www/tensekai/htdocs`; administrator configuration is under `/etc/tensekai`. Installation leaves the service stopped. Review the configuration and port ownership first, then explicitly activate using the commands below. Future updates use `sudo apt update` and `sudo apt upgrade tensekai` (review the proposed changes before approving them). The signing key is a project key, not a distribution key.
 
 ## Build and install
 
@@ -13,9 +46,9 @@ bash scripts/package-deb.sh 0.0.1 TRUSTED_MANIFEST_SHA256
 sudo apt install ./dist/tensekai_0.0.1_amd64.deb
 ```
 
-The package includes the embedded qualified default PHP runtime, PHP CLI, PHP-free master, launcher, default INI and systemd unit. ELF dependencies are derived from the actual binaries using dpkg-shlibdeps. No external PHP-FPM. Development maintainer metadata must be replaced before publication. Do not mix standalone engineering helpers with an APT installation.
+The package includes the embedded qualified default PHP runtime, PHP CLI, PHP-free master, launcher, default INI and systemd unit. ELF dependencies are derived from the actual binaries using dpkg-shlibdeps. No external PHP-FPM. Local development packages are not the signed public release. Do not mix standalone engineering helpers with an APT installation.
 
-The candidate installation generates a stopped default HTTP site at /var/www/tensekai/htdocs, with a dedicated non-login site identity and protected master/site configuration, immutable runtime path and live runtime catalog. It does not start, enable or bind the service, obtain a certificate, change a firewall, or change another server. Configuration and site files are preserved across upgrades and removal. See the [default installation candidate](default-installation-candidate.md) and [configuration reference](configuration.md).
+The installation generates a stopped default HTTP site at /var/www/tensekai/htdocs, with a dedicated non-login site identity and protected master/site configuration, immutable runtime path and live runtime catalog. It does not start, enable or bind the service, obtain a certificate, change a firewall, or change another server. Configuration and site files are preserved across upgrades and removal. See the [default installation candidate](default-installation-candidate.md) and [configuration reference](configuration.md).
 
 The default public profile uses TCP 80 with an exact allowlist of localhost, current machine hostname and IPv4 addresses. Review hosts and PHP/site resource limits before deployment. To run HTTPS, configure a valid certificate and the isolated dual 80/443 profile or explicitly enable ACME; installation does not bind TLS without a certificate. Configure additional sites with distinct UID/GID, protected revisions, document roots and exact hosts. Then explicitly activate:
 
@@ -55,7 +88,7 @@ On a trusted release build host with an externally provisioned signing key, use:
 bash scripts/package-apt-repository.sh /absolute/new/snapshot noble FULL_GPG_FINGERPRINT dist/tensekai_0.0.1_amd64.deb
 ```
 
-Requires apt-utils, GPG and Python 3. Creates Packages, Packages.gz, Release, InRelease, Release.gpg and public archive-keyring.gpg, verifies signatures and publishes a new local directory without replacement. No private key export or remote publication. Distribute the public key over a trusted channel, configure signed-by explicitly; do not use trusted=yes. Public hosting, key custody/rotation, metadata freshness, actual release signing and final name remain release-engineering work.
+Requires apt-utils, GPG and Python 3. Creates Packages, Packages.gz, Release, InRelease, Release.gpg and public archive-keyring.gpg, verifies signatures and publishes a new local directory without replacement. No private key export or remote publication. Distribute the public key over a trusted channel, configure signed-by explicitly; do not use trusted=yes. The public channel uses separate signed noble and resolute snapshots; maintainers must manage key custody, rotation and metadata freshness.
 
 Internal standalone inventory/check/plan/stage and transactional selection helpers exist for verification/development; they do not manage APT-owned files and are not an alternative supported public installation channel. Inventory/plan are read-only, stage requires independent trusted manifest digest and protected existing directory. Standalone rollback tested with simulated service control, not real automatic APT rollback.
 

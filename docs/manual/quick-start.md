@@ -1,8 +1,10 @@
-# Quick start — Tensekai release candidate
+# Quick start — Tensekai
 
 [Manual index](README.md) · [Configuration](configuration.md) · [Madosho](madosho.md) · [Tuning](tuning.md)
 
-## 1. Download and verify
+For Ubuntu 24.04 and 26.04 amd64, the recommended standard service installation is the [signed APT repository](installer.md#install-from-the-signed-apt-repository). The instructions below cover a separate standalone evaluation without occupying system ports or modifying services.
+
+## 1. Download and verify the standalone package
 
 Use Linux x86_64 (Ubuntu 24.04 in qualification). Download the archive and checksum from [Releases](https://github.com/Tensekai/Tensekai/releases). The canonical package candidate changes the archive/config/executable names; use these commands only for that qualified package. The immutable v0.3.0-rc.1 archive retains its own matching README/commands. Do not rename native siblings or create a substitute PHP executable.
 

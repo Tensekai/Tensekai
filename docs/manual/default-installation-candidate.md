@@ -1,6 +1,6 @@
-# Default installation candidate (unpublished)
+# Default installation (Ubuntu APT)
 
-The Debian candidate is built from the frozen qualified PHP 8.5.14 package.
+The Ubuntu APT release is built from the frozen qualified PHP 8.5.14 package. See the [signed installation guide](installer.md#install-from-the-signed-apt-repository).
 Fresh install provisions a root-owned, stopped primary HTTP site on port 80 with
 a non-login site identity, protected config and static document root
 /var/www/tensekai/htdocs. Known hostname/IPv4 addresses and localhost are
@@ -16,9 +16,7 @@ heavy applications. The standard service uses the systemd journal; its protected
 A trusted administrator upgrades with the standard package manager. Preserve
 existing config, document root, tenant identities, runtime pins and active or
 stopped state; remove/purge retain data. The CI exercises two package versions
-of the same qualified payload, not a cross-core or PHP migration. Native
-distribution packages and public signatures remain unpublished until the
-complete release gate (including Kage+ decisions) passes.
+of the same qualified payload, not a cross-core or PHP migration. Signed Ubuntu noble and resolute packages are published; other native formats have separate publication status.
 
 ## Native HTTPS qualification
 

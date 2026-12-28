@@ -149,7 +149,19 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-The target standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. Signed APT, Arch pacman, Fedora RPM/DNF and portable AppImage candidates passed the exact package qualification; the public repositories and Docker registry are not yet published. Installation does not start the service automatically. The currently published release candidate can be evaluated with the standalone archive below, including the separate optional Nginx reverse-proxy configuration.
+The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. Other qualified distribution packages and registry publication are separate release steps.
+
+### Ubuntu APT installation
+
+Follow the [signed APT installation guide](docs/manual/installer.md#install-from-the-signed-apt-repository) to add the release key and repository once, then:
+
+```sh
+sudo apt update
+sudo apt install tensekai
+tensekai version
+```
+
+Review port availability and the generated configuration before explicitly starting the service. For native HTTPS and additional virtual hosts, see the [TLS manual](docs/manual/tls.md) and [configuration reference](docs/manual/configuration.md). The APT channel is hosted by Tensekai, not the official Ubuntu archive.
 
 ### Standalone evaluation (current release candidate)
 
@@ -236,7 +248,7 @@ Nginx continues to terminate TLS and own ports 80/443. Do not expose the private
 
 A reverse proxy adds a hop; benchmark that deployment separately from direct Tensekai. It does not remove the warm-start or per-request isolation model.
 
-See the [step-by-step installation guide](docs/manual/quick-start.md), [configuration reference](docs/manual/configuration.md) and [service installation guide](docs/manual/installer.md). Official Docker images and public APT distribution are separate roadmap milestones.
+See the [step-by-step installation guide](docs/manual/quick-start.md), [configuration reference](docs/manual/configuration.md) and [service installation guide](docs/manual/installer.md). The signed APT channel is available; public Docker registry distribution is a separate release milestone.
 
 For a supported framework, install the official Composer package and follow its integration guide. Put this file in the private application root, not the web document root:
 
@@ -255,7 +267,7 @@ The actual eligible Composer package and entrypoint are required; the file alone
 
 For Laravel Isekai, the ordinary booted in-memory router is already warm. Optional route caching is supported but compiled closure routes may add work. [Matched router evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md).
 
-The exact candidate passed all functional, isolation, dependency, PHP-minor, Docker and native packaging gates in [qualification CI](https://github.com/Tensekai/Tensekai/actions/runs/52227878526); one Kage+ timing gate was not green. The [replication report](https://github.com/Tensekai/Tensekai/actions/runs/52233508078) and [final qualification decision](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md) document the approved performance-only exception. No security gate was waived. The final benchmark proof succeeded in [the 36-job CI](https://github.com/Tensekai/Tensekai/actions/runs/52237442682). A test suite is not proof of universal isolation or independent security certification; use qualified configurations and test your application. The public stable release and installation channels are still pending.
+The exact candidate passed all functional, isolation, dependency, PHP-minor, Docker and native packaging gates in [qualification CI](https://github.com/Tensekai/Tensekai/actions/runs/52227878526); one Kage+ timing gate was not green. The [replication report](https://github.com/Tensekai/Tensekai/actions/runs/52233508078) and [final qualification decision](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md) document the approved performance-only exception. No security gate was waived. The final benchmark proof succeeded in [the 36-job CI](https://github.com/Tensekai/Tensekai/actions/runs/52237442682). A test suite is not proof of universal isolation or independent security certification; use qualified configurations and test your application. The signed Ubuntu APT channel has been published; the GitHub release bundle and other distribution channels have separate publication status.
 
 ## Documentation
 
