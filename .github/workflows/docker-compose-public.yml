@@ -17,7 +17,6 @@ jobs:
         php: ['8.1.34', '8.2.37', '8.3.38', '8.4.29', '8.5.14', '8.6.1']
     timeout-minutes: 12
     env:
-      DOCKER_CONFIG: ${{ runner.temp }}/tensekai-public-docker-config
       PHP_VERSION: ${{ matrix.php }}
     defaults:
       run:
@@ -28,6 +27,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/tensekai-public-docker-config"
           mkdir -p "$DOCKER_CONFIG"
           sed -i "s/:0.3.0-php8.5.14/:0.3.0-php${PHP_VERSION}/" compose.yaml
           docker compose config --quiet
@@ -41,5 +41,6 @@ jobs:
       - name: Show logs and remove test containers
         if: always()
         run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/tensekai-public-docker-config"
           docker compose logs --no-color web || true
           docker compose down --remove-orphans
