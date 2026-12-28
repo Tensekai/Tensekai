@@ -7,7 +7,7 @@
   [![License: MIT](https://img.shields.io/badge/License-MIT-D4A017?style=flat-square)](LICENSE)
   [![Rust](https://img.shields.io/badge/Server-Rust-0F1113?style=flat-square)](https://www.rust-lang.org/)
   [![PHP](https://img.shields.io/badge/Runtime-PHP%20%2F%20Zend-2FB7A7?style=flat-square)](https://www.php.net/)
-  [![Status](https://img.shields.io/badge/Status-Release%20candidate-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
+  [![Status](https://img.shields.io/badge/Release-v0.3.0-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
 
   [Releases](https://github.com/Tensekai/Tensekai/releases) · [CI and tests](https://github.com/Tensekai/Tensekai/actions) · [Roadmap](ROADMAP.md) · [Brand assets](branding/TENSEKAI.md)
 </div>
@@ -149,7 +149,7 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. Other qualified distribution packages and registry publication are separate release steps.
+The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. The [v0.3.0 release](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) also contains signed-checksum standalone, AppImage, RPM and Arch artifacts. Inclusion in official distribution package repositories is separate.
 
 ### Ubuntu APT installation
 
@@ -167,7 +167,28 @@ Review port availability and the generated configuration before explicitly start
 
 For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images are public on [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai) and anonymous manifest access has been verified. Start with `docker pull ghcr.io/tensekai/tensekai:latest` (PHP 8.5.14).
 
-### Standalone evaluation (current release candidate)
+For a local PHP project with an `htdocs/index.php` and a `Madosho` containing `isekai = false`, place this `compose.yaml` in the project root:
+
+```yaml
+services:
+  web:
+    image: ghcr.io/tensekai/tensekai:0.3.0
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - .:/var/www/tensekai:ro
+```
+
+```sh
+docker compose up -d
+curl -f http://127.0.0.1:8080/
+docker compose down
+```
+
+The [complete example](examples/docker-compose/) contains all three files and was [tested with all six public PHP images](https://github.com/Tensekai/Tensekai/actions/runs/52289493864).
+
+### Standalone evaluation (v0.3.0)
 
 The standalone archive already includes the PHP/Zend runtime and its matching PHP CLI; no system PHP, PHP-FPM or source compilation is required. Start with the qualified Linux x86_64 package on Ubuntu 24.04. Installing it into a private directory does **not** change Apache, Nginx, ports 80/443, the firewall, or any systemd service. No root privileges are needed for this trial.
 
@@ -175,7 +196,7 @@ For example, download the verified PHP 8.5.14 standalone package and checksum:
 
 ```sh
 mkdir "$HOME/tensekai-8.5.14" && cd "$HOME/tensekai-8.5.14"
-BASE=https://github.com/Tensekai/Tensekai/releases/download/runtime-php-8.5.14
+BASE=https://github.com/Tensekai/Tensekai/releases/download/v0.3.0
 curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz"
 curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz.sha256"
 sha256sum -c tensekai-linux-x86_64.tar.gz.sha256 && tar -xzf tensekai-linux-x86_64.tar.gz
@@ -277,7 +298,7 @@ The actual eligible Composer package and entrypoint are required; the file alone
 
 For Laravel Isekai, the ordinary booted in-memory router is already warm. Optional route caching is supported but compiled closure routes may add work. [Matched router evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md).
 
-The exact candidate passed all functional, isolation, dependency, PHP-minor, Docker and native packaging gates in [qualification CI](https://github.com/Tensekai/Tensekai/actions/runs/52227878526); one Kage+ timing gate was not green. The [replication report](https://github.com/Tensekai/Tensekai/actions/runs/52233508078) and [final qualification decision](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md) document the approved performance-only exception. No security gate was waived. The final benchmark proof succeeded in [the 36-job CI](https://github.com/Tensekai/Tensekai/actions/runs/52237442682). A test suite is not proof of universal isolation or independent security certification; use qualified configurations and test your application. The signed Ubuntu APT channel and six public Docker images have been published; the GitHub release bundle and remaining distribution channels have separate publication status.
+The exact candidate passed all functional, isolation, dependency, PHP-minor, Docker and native packaging gates in [qualification CI](https://github.com/Tensekai/Tensekai/actions/runs/52227878526); one Kage+ timing gate was not green. The [replication report](https://github.com/Tensekai/Tensekai/actions/runs/52233508078) and [final qualification decision](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md) document the approved performance-only exception. No security gate was waived. The final benchmark proof succeeded in [the 36-job CI](https://github.com/Tensekai/Tensekai/actions/runs/52237442682). A test suite is not proof of universal isolation or independent security certification; use qualified configurations and test your application. The signed Ubuntu APT channel, six public Docker images, three Packagist adapters and [v0.3.0 release bundle](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) are published. Downloadable native packages do not imply registration in official distribution archives.
 
 ## Documentation
 
