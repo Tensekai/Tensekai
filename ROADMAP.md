@@ -266,7 +266,8 @@ Historical configurations are evidence, not instructions for a current installat
    exact final K128/Kage+ runtime with stock Laravel's warm in-memory router
    recorded 28,663 RPS versus 17,450 with compiled route cache, same runner,
    four repeats, zero errors ([evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md)).
-   Confirm this on the original paired probe CPU/load methodology; keep
+   Paired reproduction confirms +84% on a slower runner; continue optimization
+   of its remaining 11% difference from the restricted probe. Keep
    compiled routes supported, report both modes, and match the same route
    policy for every worker comparator. No publication until qualification
    and all affected gates pass. Then measure native Laravel Rust/Go with

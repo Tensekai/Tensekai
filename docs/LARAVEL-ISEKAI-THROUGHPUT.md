@@ -48,3 +48,22 @@ isolated deserialization timing.
   and hot deploy. Repeat actual comparison on original methodology and
   qualify before final claims. Retain raw RPS, errors, CPU/PSS, topology and
   both route configurations.
+
+
+### Matched reproduction and other runtimes
+
+[Same-run original probe and installed core, CI 52209103911](https://github.com/Tensekai/Tensekai/actions/runs/52209103911)
+on a slower runner: final restricted probe 18,933 RPS, actual installed
+compiled-router 9,110 RPS, actual ordinary warm router 16,785 RPS (+84.2%
+over compiled), actual warm router Go loader 12,090 RPS. The actual warm
+router remains 11.3% below the restricted probe in this specific paired
+test, although it exceeded the absolute 22,000 goal in CI 52208609841.
+The difference must not be obscured by switching hardware or methodology.
+
+[Four actual persistent Laravel frameworks, CI 52209291440](https://github.com/Tensekai/Tensekai/actions/runs/52209291440)
+same two service CPUs, dedicated load core, C64, four repetitions, all stock
+warm in-memory routers, zero errors: Tensekai 18,187 RPS, FrankenPHP Octane
+5,190, Cairo fibers 20,422, RoadRunner Octane 2,826. Cairo's different
+isolation model must be disclosed; Tensekai is not the fastest in that row.
+Database 5ms comparisons continue. Do not mix these results with shared-four
+CPU results.
