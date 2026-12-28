@@ -1,0 +1,103 @@
+name: Frozen runtime official Maseki matched Classic and Isekai
+on:
+  workflow_call:
+    inputs:
+      qualification_run:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - framework: laravel
+            mode: paired
+            driver: none
+            delay: 0
+          - framework: symfony
+            mode: paired
+            driver: none
+            delay: 0
+          - framework: laravel
+            mode: paired
+            driver: mysql
+            delay: 5000
+          - framework: symfony
+            mode: paired
+            driver: mysql
+            delay: 5000
+          - framework: laravel
+            mode: paired
+            driver: postgres
+            delay: 5000
+          - framework: symfony
+            mode: paired
+            driver: postgres
+            delay: 5000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-${{ matrix.framework }}
+          ref: ${{ matrix.framework == 'laravel' && 'bd54f444561ccb7707043dd598c3ba52ebffa2b8' || 'd5afea309e3e4d7c264597b12f523e22c8e990bc' }}
+          path: _adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: ${{ inputs.qualification_run }}
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify exact runtime
+        env:
+          CORE: 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$CORE" '.release==$sha' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y wrk libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev time iproute2
+          test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+      - name: Same framework dependencies and real database fixture
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          DRIVER: ${{ matrix.driver }}
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_adapter
+          SQL_PG_MAX_CONNECTIONS: '200'
+        run: bash scripts/final-benchmark-fixture.sh "$FRAMEWORK" "$DRIVER" "$PWD/runtime" "$PWD/results"
+      - name: Four counterbalanced response-validated measurement repetitions
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+          DRIVER: ${{ matrix.driver }}
+          MODE: ${{ matrix.mode }}
+          DELAY: ${{ matrix.delay }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRIVER" != none ]]; then
+            trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+            bash scripts/probe-db-delay.sh apply "$DRIVER" "$DELAY"
+          fi
+          python3 -u benchmarks/final-adapter-paired.py "$FRAMEWORK" "$DRIVER" "$MODE" "$DELAY" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-final-adapter-paired-${{ matrix.framework }}-${{ matrix.mode }}-${{ matrix.driver }}-${{ matrix.delay }}
+          path: results
+          if-no-files-found: warn
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true
