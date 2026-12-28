@@ -67,6 +67,12 @@ $factory = static function () {
 if (\Tensekai\Adapters\Symfony\Symfony::serve($factory)) return;
 $kernel=$factory();
 $request=\Symfony\Component\HttpFoundation\Request::createFromGlobals();
+error_log('FRESH_SYMFONY_CLASSIC_CONTEXT '.json_encode([
+    'environment'=>$kernel->getEnvironment(), 'debug'=>$kernel->isDebug(),
+    'requestUri'=>$request->getRequestUri(), 'pathInfo'=>$request->getPathInfo(),
+    'baseUrl'=>$request->getBaseUrl(), 'scriptName'=>$_SERVER['SCRIPT_NAME']??null,
+    'scriptFilename'=>basename($_SERVER['SCRIPT_FILENAME']??''), 'appEnv'=>getenv('APP_ENV')
+]));
 $response=$kernel->handle($request);
 $response->send();
 $kernel->terminate($request,$response);
