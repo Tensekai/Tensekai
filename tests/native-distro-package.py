@@ -41,6 +41,12 @@ assert blocked.returncode!=0 and 'Foreign sentinel' in external.read_text()
 assert sp.check_output(['rpm','-q','tensekai'] if backend=='rpm' else ['pacman','-Q','tensekai'],text=True)==old_version
 external.unlink()
 install(v2);assert installed().pw_uid==account.pw_uid
+if os.environ.get('TENSEKAI_NOTICE_REQUIRED')=='1':
+    notices=pathlib.Path('/usr/share/licenses/tensekai/rust-dependencies')
+    assert (notices/'source-dependencies.cdx.json').is_file()
+    assert (notices/'source-license-inventory.json').is_file()
+    assert len(list(notices.rglob('*'))) > 286
+    print('NATIVE_NOTICE_INSTALL_OK',flush=True)
 assert all(p.read_bytes()==b for p,b in before.items())
 with tempfile.TemporaryDirectory(prefix='tensekai-distro-test-',dir='/var/lib') as td:
     td=pathlib.Path(td);td.chmod(0o755)

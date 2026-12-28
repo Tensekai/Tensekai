@@ -1,0 +1,108 @@
+name: Notice-only RPM and Arch correction candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-notice-native.yml','scripts/repack-notice-candidate.py','scripts/package-native-distro.sh','tests/native-distro-package.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            dockerfile: Arch.Dockerfile
+            backend: pacman
+            asset: tensekai-0.3.0-1-x86_64.pkg.tar.zst
+          - distro: fedora44
+            dockerfile: Fedora.Dockerfile
+            backend: rpm
+            asset: tensekai-0.3.0-1.x86_64.rpm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-${{ matrix.distro }}
+          run-id: 52227878526
+          github-token: ${{ github.token }}
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-license-inventory
+          run-id: 52314845008
+          github-token: ${{ github.token }}
+          path: rust-inventory
+      - name: Verify the signed original and add notices to the frozen native PGO payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          mkdir release candidate dist
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern "$ASSET" --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          (cd release; test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD; gpg --import archive-keyring.gpg; gpg --verify SHA256SUMS.asc SHA256SUMS; awk -v f="$ASSET" '$2==f {print; n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -)
+          source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          python3 scripts/repack-notice-candidate.py "$(dirname "$source")" rust-inventory candidate
+          tar -xzf candidate/tensekai-linux-x86_64-notice-candidate.tar.gz -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+      - name: Build revision two in the matching Linux ABI
+        env:
+          DISTRO: ${{ matrix.distro }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          docker build --pull -f "packaging/native-distro/$DOCKERFILE" -t "notice-native:$DISTRO" packaging/native-distro
+          if [[ "$BACKEND" == rpm ]]; then printf '%s\n' 'FROM notice-native:fedora44' 'RUN dnf -y install cpio && dnf clean all' | docker build -t notice-native:fedora44 -; fi
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work" --workdir /work -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" -e BACKEND="$BACKEND" -e TENSEKAI_CORE_RELEASE_TAG=v0.3.0 "notice-native:$DISTRO" bash -c '
+            set -euo pipefail
+            groupadd -g "$BUILD_GID" tensekai-builder
+            useradd -u "$BUILD_UID" -g "$BUILD_GID" -m tensekai-builder
+            exec setpriv --reuid="$BUILD_UID" --regid="$BUILD_GID" --clear-groups --no-new-privs env HOME=/home/tensekai-builder bash -c '"'"'
+              manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+              bash scripts/package-native-distro.sh "$BACKEND" 2 "$manifest"
+            '"'"''
+      - name: Compare all original installed payload files, then install and upgrade in a disposable container
+        env:
+          DISTRO: ${{ matrix.distro }}
+          BACKEND: ${{ matrix.backend }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          if [[ "$BACKEND" == rpm ]]; then pattern='*.rpm'; else pattern='*.pkg.tar.zst'; fi
+          new=$(find dist -maxdepth 1 -name "$pattern" -type f)
+          test -f "$new"
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e BACKEND -e ASSET -e NEW="$new" -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_NOTICE_REQUIRED=1 "notice-native:$DISTRO" bash -c '
+            set -euo pipefail
+            mkdir /tmp/original /tmp/corrected
+            if [[ "$BACKEND" == rpm ]]; then
+              (cd /tmp/original; rpm2cpio "/work/release/$ASSET" | cpio -id --quiet)
+              (cd /tmp/corrected; rpm2cpio "/work/$NEW" | cpio -id --quiet)
+              diff <(rpm -qp --scripts "/work/release/$ASSET") <(rpm -qp --scripts "/work/$NEW")
+            else
+              tar --zstd -xf "/work/release/$ASSET" -C /tmp/original
+              tar --zstd -xf "/work/$NEW" -C /tmp/corrected
+              diff /tmp/original/.INSTALL /tmp/corrected/.INSTALL
+            fi
+            python3 scripts/prove-native-notice-payload.py /tmp/original /tmp/corrected
+            python3 -u tests/native-distro-package.py "$BACKEND" "/work/release/$ASSET" "/work/$NEW"
+          '
+          cp "$new" candidate/
+          sha256sum "$new" > candidate/native-candidate.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-notice-correction-${{ matrix.distro }}
+          path: candidate/
+          retention-days: 14
+          if-no-files-found: error
