@@ -385,6 +385,7 @@ impl Watcher{
     }
 
     pub(crate) fn refresh_ticket(&self)->u64{self.refresh.version()}
+    pub(crate) fn observer_generation(&self)->u64{self.refresh.generation.load(Ordering::Acquire)}
 
     // In-process only. Passing a directory and authenticating the caller
     // belongs to the supervisor, not to this tenant-local object.

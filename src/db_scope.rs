@@ -16,6 +16,12 @@ pub fn enter(app:[u8;32])->Option<Guard>{
     let scope=(generation!=0).then_some(Scope{app,generation});
     Some(Guard{previous:CURRENT.with(|slot|slot.replace(scope))})
 }
+// Bind a request to the same generation admitted by the opcode gate.
+pub fn enter_at(app:[u8;32],generation:u64)->Option<Guard>{
+    let scope=Scope{app,generation};
+    if generation==0||!still_current(scope){return None}
+    Some(Guard{previous:CURRENT.with(|slot|slot.replace(Some(scope)))})
+}
 pub fn current()->Option<Scope>{
     let scope=CURRENT.with(Cell::get)?;
     still_current(scope).then_some(scope)

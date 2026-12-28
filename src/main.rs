@@ -207,7 +207,22 @@ fn execute(job:&Job, stream:&mut streaming::State, profile:Option<&mut sapi_prof
         body:job.body.as_ptr(),body_len:job.body.len(),vars:scratch.vars.as_ptr(),vars_len:scratch.vars.len(),profile:i32::from(profile.is_some()),proto_num:job.proto_num,stream:(stream as *mut streaming::State).cast(),diagnostic_mode:job.telemetry.as_ref().map_or(0,|(log,_)|log.diagnostic_mode())};
     let mut out=NativeResponse::default();
     let entered=profile.as_ref().map(|_|Instant::now());
-    let db_scope=tensekai_runtime::db_scope::enter(job.script.db_scope_id);
+    let admitted_epoch=admission.as_ref().and_then(|a|{
+        let ticket=match a{
+            deploy_control::Admission::Current(ticket,_)|deploy_control::Admission::Refresh(ticket,_)=>*ticket,
+        };
+        deploy.and_then(|gate|gate.observer_epoch(ticket))
+    });
+    let db_scope=match admitted_epoch{
+        Some(epoch)=>match tensekai_runtime::db_scope::enter_at(job.script.db_scope_id,epoch){
+            Some(guard)=>Some(guard),
+            None=>{
+                scratch.bytes.fill(0);scratch.vars.clear();
+                return plain(StatusCode::SERVICE_UNAVAILABLE,"Deployment generation changed")
+            }
+        },
+        None=>tensekai_runtime::db_scope::enter(job.script.db_scope_id),
+    };
     let rc=if let Some(p)=persistent {
         let generation=match p.generation(){Ok(g)=>g,Err(_)=>{scratch.bytes.fill(0);if let Some((log,id))=&job.telemetry{log.runtime("persistent_generation_unavailable",Some(id));}return plain(StatusCode::SERVICE_UNAVAILABLE,"Persistent generation unavailable")}};
         if p.auto {
@@ -1740,7 +1755,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         (Some(Arc::new(CiSnapshotBridge{generation:p.generation.clone(),qualified_generation,permit,benchmark_lock_control})),false)
         }
     }else{(None,false)};
-    let deploy_gate=if deploy_control.is_some()||dynamic_pg{
+    let deploy_gate=if dynamic_pg{
+        persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::for_observer(w.clone())))
+    }else if deploy_control.is_some(){
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::new(w.clone())))
     }else{None};
     let rt=tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
