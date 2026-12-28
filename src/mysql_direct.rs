@@ -532,7 +532,7 @@ mod tests{
             else if !payload.is_empty(){peer.write_all(&payload).await.unwrap();}
             // Dropping the peer simulates EOF, including mid-frame.
         });
-        let back=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None};
+        let back=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None,birth:Instant::now(),physical_budget:None};
         (Lease::new(back,pool.clone(),slot,permit,false),pool,admission,actor)
     }
 
@@ -600,7 +600,7 @@ mod tests{
         let admission=Arc::new(Semaphore::new(1));
         let slot=pool.slots.clone().try_acquire_owned().unwrap();
         let permit=admission.clone().try_acquire_owned().unwrap();
-        let back=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None};
+        let back=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None,birth:Instant::now(),physical_budget:None};
         let mut lease=Lease::new(back,pool,slot,permit,false);
         let packet=[7u8,0,0,1,0,0,0,2,0,0,0];
         let mut peer=peer;
