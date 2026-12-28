@@ -259,8 +259,11 @@ Historical configurations are evidence, not instructions for a current installat
 8. **Final release qualification and benchmarks.** Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
-   FrankenPHP Worker and supported persistent modes of Cairo. Compare the same
-   work, CPU allocation and verified responses. Report differing isolation
+   FrankenPHP Worker, plus a separately labelled cross-language comparison of
+   Laravel (PHP on Isekai) against Laravel Rust and Laravel Go using equivalent
+   application behavior and data. Compare the same work, CPU allocation and
+   verified responses. Do not compare Cairo as an equivalent isolation contract
+   or present native-language frameworks as interchangeable PHP runtimes. Report differing isolation
    contracts separately, not as universal safety claims. Include realistic DB
    delays, CPU, RSS/PSS and p95/p99, and disclose the minimum-delay control.
    See [benchmark methodology](docs/manual/benchmarks.md). Export an
