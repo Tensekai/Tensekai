@@ -22,10 +22,11 @@ assert composer
 def run(*args, cwd=None):
     sp.run(args, cwd=cwd, env=env, check=True, timeout=240)
 package = {"laravel":"laravel/laravel","symfony":"symfony/skeleton"}[framework]
-run(php, "-n", composer, "create-project", "--prefer-dist", "--no-interaction", "--no-dev",
+composer_script_args=["--no-scripts"] if framework=="symfony" else []
+run(php, "-n", composer, "create-project", "--prefer-dist", "--no-interaction", "--no-dev", *composer_script_args,
     package, str(app), series + ".*")
 run(php, "-n", composer, "--working-dir="+str(app), "require",
-    "tensekai/adapter-"+framework+":0.3.0", "--no-interaction", "--prefer-dist", "--update-no-dev")
+    "tensekai/adapter-"+framework+":0.3.0", "--no-interaction", "--prefer-dist", "--update-no-dev", *composer_script_args)
 lock=json.loads((app/"composer.lock").read_text())
 adapter=next(x for x in lock["packages"] if x["name"]=="tensekai/adapter-"+framework)
 assert adapter["version"].lstrip("v")=="0.3.0"
@@ -85,6 +86,12 @@ final class ProbeController {
     route=app/"config/routes/tensekai_probe.yaml"
     route.parent.mkdir(parents=True,exist_ok=True)
     route.write_text("tensekai_probe:\n  path: /tensekai-probe\n  controller: App\\Controller\\ProbeController::probe\n  methods: [GET]\n")
+    # This is a new disposable staged release, not a live or shared cache.
+    # Composer auto-scripts must not warm a production matcher before routes exist.
+    cache_dir=app/"var/cache/prod"
+    assert cache_dir.is_relative_to(app) and not cache_dir.is_symlink()
+    if cache_dir.exists():shutil.rmtree(cache_dir)
+    assert not cache_dir.exists()
     run(php,"-n","bin/console","cache:clear","--no-warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","debug:router","--env=prod","--no-debug",cwd=app)
