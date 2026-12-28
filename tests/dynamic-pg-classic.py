@@ -100,6 +100,11 @@ def run(mode,label,fn):
                     assert evidence and any(int(re.search(r'reused=(\d+)',l)[1])>0 and 'drained=true' in l for l in evidence),evidence
 def check_identity(row,name):
     assert row['user']==row['database']==name and row['clean'] is True,row
+def observer_epoch(log):
+    # A new physical connection alone is not proof of a new generation:
+    # the global budget can evict a warm connection before a deploy is seen.
+    epochs=re.findall(r'TENSEKAI_PERSISTENT_GENERATION epoch=(\d+)',log.read_text(errors='replace'))
+    return max([1]+[int(x) for x in epochs])
 def functional(p,proc,app,log):
     assert sql("SELECT count(*) FROM pg_stat_activity WHERE usename IN ('dyn_a','dyn_b')")=='0'
     assert get(p,'/index.php?op=bad')=={'denied':True}
@@ -118,7 +123,9 @@ def functional(p,proc,app,log):
         check_identity(row,'dyn_a' if i%2==0 else 'dyn_b')
     assert int(sql("SELECT count(*) FROM pg_stat_activity WHERE usename IN ('dyn_a','dyn_b')"))<=8
     sql("ALTER ROLE dyn_a PASSWORD 'fixture-rotated-only'")
+    epoch_before=observer_epoch(log)
     write_credentials(app,True)
+    wait(lambda:observer_epoch(log)>epoch_before)
     def fresh():
         row=get(p)
         return row if row['id'] not in (a['id'],alternate['id']) else None
@@ -128,7 +135,9 @@ def functional(p,proc,app,log):
     # after the Observer saw the deployment change; avoid stale local cache.
     before=get(p,'/alternate.php?account=b&op=state')
     check_identity(before,'dyn_b')
+    epoch_before=observer_epoch(log)
     write_credentials(app,False)
+    wait(lambda:observer_epoch(log)>epoch_before)
     def stable_other():
         row=get(p,'/alternate.php?account=b&op=state')
         check_identity(row,'dyn_b')
