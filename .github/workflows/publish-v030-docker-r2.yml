@@ -1,0 +1,165 @@
+name: Publish exact notice-corrected Docker revision 2
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-v030-docker-r2.yml']
+permissions:
+  contents: read
+  actions: read
+  packages: write
+concurrency:
+  group: docker-hub-mirror
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Confirm qualification, notice inventory, and published Linux revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          gh api repos/Tensekai/Tensekai/actions/runs/52327016827 | jq -e '.conclusion=="success" and .name=="Notice-only Docker image candidates for PHP 8.1–8.6"'
+          gh api repos/Tensekai/Tensekai/actions/runs/52331302902 | jq -e '.conclusion=="success"'
+          gh api repos/Tensekai/Tensekai/releases/tags/dist-v0.3.0-r2 | jq -e '.draft==false and .tag_name=="dist-v0.3.0-r2"'
+  publish:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1.34','8.2.37','8.3.38','8.4.29','8.5.14','8.6.1']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: notice-docker-verified-image-${{ matrix.php }}
+          run-id: 52327016827
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Install registry copy tooling
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
+      - name: Publish exact verified image under a new immutable revision tag
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$DOCKERHUB_TOKEN"
+          (cd verified; sha256sum -c SHA256SUMS)
+          gunzip -c verified/image.tar.gz | docker load
+          image="tensekai-dev:$PHP_VERSION"
+          expected=$(cat verified/image-id.txt)
+          [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$expected"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          chmod 700 "$tmp"
+          auth="$tmp/auth.json"
+          printf '%s\n' '{"auths":{}}' > "$auth"
+          chmod 600 "$auth"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$auth" -u "$GITHUB_ACTOR" --password-stdin ghcr.io
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$auth" -u tensekai --password-stdin docker.io
+          unset GH_TOKEN DOCKERHUB_TOKEN
+          tag="0.3.0-r2-php$PHP_VERSION"
+          gh="docker://ghcr.io/tensekai/tensekai:$tag"
+          hub="docker://docker.io/tensekai/tensekai:$tag"
+          # Never replace a conflicting immutable tag; only a confirmed
+          # missing manifest may be created. All other failures stop.
+          if skopeo inspect --raw --no-creds "$gh" > "$tmp/gh.json" 2>"$tmp/gh.err"; then
+            jq -e --arg id "$expected" '.config.digest==$id' "$tmp/gh.json" >/dev/null
+          else
+            grep -Eqi 'manifest unknown|manifest.*not found' "$tmp/gh.err" || { cat "$tmp/gh.err"; exit 1; }
+            skopeo copy --dest-authfile "$auth" --retry-times 3 "docker-daemon:$image" "$gh"
+            skopeo inspect --raw --no-creds "$gh" > "$tmp/gh.json"
+            jq -e --arg id "$expected" '.config.digest==$id' "$tmp/gh.json" >/dev/null
+          fi
+          digest="sha256:$(sha256sum "$tmp/gh.json" | cut -d' ' -f1)"
+          source="docker://ghcr.io/tensekai/tensekai@$digest"
+          skopeo inspect --raw --no-creds "$source" | cmp "$tmp/gh.json" -
+          if skopeo inspect --raw --no-creds "$hub" > "$tmp/hub.json" 2>"$tmp/hub.err"; then
+            cmp "$tmp/gh.json" "$tmp/hub.json"
+          else
+            grep -Eqi 'manifest unknown|manifest.*not found' "$tmp/hub.err" || { cat "$tmp/hub.err"; exit 1; }
+            skopeo copy --all --preserve-digests --retry-times 3 --src-no-creds --dest-authfile "$auth" "$source" "$hub"
+            skopeo inspect --raw --no-creds "$hub" > "$tmp/hub.json"
+            cmp "$tmp/gh.json" "$tmp/hub.json"
+          fi
+          mkdir evidence
+          jq -n --arg php "$PHP_VERSION" --arg tag "$tag" --arg digest "$digest" --arg config "$expected" '{php:$php,tag:$tag,digest:$digest,config:$config}' > "evidence/$PHP_VERSION.json"
+          echo "VERIFIED_R2 $tag $digest $expected"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-r2-docker-${{ matrix.php }}
+          path: evidence/
+          if-no-files-found: error
+  aliases:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: public-r2-docker-*
+          merge-multiple: true
+          path: evidence
+      - name: Install registry copy tooling
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
+      - name: Verify every immutable tag before publishing default and moving aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$DOCKERHUB_TOKEN"
+          tmp=$(mktemp -d); chmod 700 "$tmp"
+          trap 'rm -rf "$tmp"' EXIT
+          auth="$tmp/auth.json"
+          printf '%s\n' '{"auths":{}}' > "$auth"; chmod 600 "$auth"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$auth" -u "$GITHUB_ACTOR" --password-stdin ghcr.io
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$auth" -u tensekai --password-stdin docker.io
+          unset GH_TOKEN DOCKERHUB_TOKEN
+          test "$(find evidence -maxdepth 1 -name '*.json' | wc -l)" = 6
+          verify() {
+            local remote="$1" expected="$2"
+            skopeo inspect --raw --no-creds "$remote" > "$tmp/manifest"
+            test "sha256:$(sha256sum "$tmp/manifest" | cut -d' ' -f1)" = "$expected"
+          }
+          for v in 8.1.34 8.2.37 8.3.38 8.4.29 8.5.14 8.6.1; do
+            d=$(jq -er --arg v "$v" 'select(.php==$v and .tag==("0.3.0-r2-php"+$v))|.digest' "evidence/$v.json")
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]
+            verify "docker://ghcr.io/tensekai/tensekai:0.3.0-r2-php$v" "$d"
+            verify "docker://docker.io/tensekai/tensekai:0.3.0-r2-php$v" "$d"
+          done
+          default=$(jq -er '.digest' evidence/8.5.14.json)
+          src="docker://ghcr.io/tensekai/tensekai@$default"
+          for registry in ghcr.io docker.io; do
+            remote="docker://$registry/tensekai/tensekai:0.3.0-r2"
+            if skopeo inspect --raw --no-creds "$remote" > "$tmp/default" 2>"$tmp/default.err"; then
+              test "sha256:$(sha256sum "$tmp/default" | cut -d' ' -f1)" = "$default"
+            else
+              grep -Eqi 'manifest unknown|manifest.*not found' "$tmp/default.err" || { cat "$tmp/default.err"; exit 1; }
+              skopeo copy --all --preserve-digests --retry-times 3 --src-no-creds --dest-authfile "$auth" "$src" "$remote"
+              verify "$remote" "$default"
+            fi
+          done
+          for v in 8.1.34 8.2.37 8.3.38 8.4.29 8.5.14 8.6.1; do
+            d=$(jq -er '.digest' "evidence/$v.json")
+            tag="php${v%.*}"
+            for registry in ghcr.io docker.io; do
+              remote="docker://$registry/tensekai/tensekai:$tag"
+              skopeo copy --all --preserve-digests --retry-times 3 --src-no-creds --dest-authfile "$auth" "docker://ghcr.io/tensekai/tensekai@$d" "$remote"
+              verify "$remote" "$d"
+            done
+          done
+          for registry in ghcr.io docker.io; do
+            remote="docker://$registry/tensekai/tensekai:latest"
+            skopeo copy --all --preserve-digests --retry-times 3 --src-no-creds --dest-authfile "$auth" "$src" "$remote"
+            verify "$remote" "$default"
+          done
+          echo "ALL_R2_DOCKER_TAGS_VERIFIED; original 0.3.0 tags untouched"
