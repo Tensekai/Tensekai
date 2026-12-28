@@ -8,8 +8,9 @@ expected={(f,m,'none',0) for f in ('laravel','symfony') for m in ('classic','ise
 expected|={(f,m,d,l) for f in ('laravel','symfony') for m in ('classic','isekai') for d in ('mysql','postgres') for l in ((5000,) if m=='classic' else (500,1000,2000,5000))}
 assert len(keys)==len(rows) and keys==expected,(len(keys),expected-keys)
 assert len({x['core_sha'] for x in rows})==1
+assert all(x.get('route_configuration')=='stock warm router; neutral package and service manifests' for x in rows if x['framework']=='laravel' and x['mode']=='isekai'), 'Laravel Isekai requires matched warm-router results; retain compiled-route rows separately'
 assert all(len({x['adapter_sha'] for x in rows if x['framework']==f})==1 for f in ('laravel','symfony'))
-lines=['# Final direct-loopback matched benchmark','', 'Exact release package and the same comparator images within every matched job. Absolute figures are not compared across runner allocations. This is not a public Kami IPC throughput claim.','',
+lines=['# Final direct-loopback matched benchmark','', 'Exact release package and the same comparator images within every matched job. Laravel Isekai uses the same stock warm-router policy for all workers. Classic and Symfony use conventional compiled routes. Absolute figures are not compared across runner allocations. This is not a public Kami IPC throughput claim.','',
 '| Framework | Mode | DB / added delay | Route | Server | RPS | p95 ms | p99 ms | CPU µs/resp | PSS MiB | cgroup peak MiB | vs Tensekai | paired ratio | Checked | Errors |',
 '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
 for case in sorted(rows,key=lambda x:(x['framework'],x['mode'],x['driver'],x['added_db_delay_us'])):

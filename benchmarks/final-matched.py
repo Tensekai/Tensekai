@@ -61,6 +61,8 @@ def load(path,method,expected,seconds):
     values['rps']=values['requests']*1_000_000/values['duration_us']
     return values
 def php_cache_code():
+    if framework=='laravel' and mode=='isekai':
+        return r"""require 'vendor/autoload.php';$app=require 'bootstrap/app.php';$app->instance('request',\Illuminate\Http\Request::create('/'));$app->make(\Illuminate\Contracts\Http\Kernel::class)->bootstrap();if($app->routesAreCached()||!is_file($app->getCachedPackagesPath())||!is_file($app->getCachedServicesPath()))throw new RuntimeException('Warm-router deployment metadata mismatch');"""
     if framework=='laravel':
         return r"""require 'vendor/autoload.php';$app=require 'bootstrap/app.php';$kernel=$app->make(\Illuminate\Contracts\Console\Kernel::class);if($kernel->call('route:cache')!==0)throw new RuntimeException($kernel->output());"""
     return r"""require 'vendor/autoload.php';require 'Kernel.php';$console=new \Symfony\Bundle\FrameworkBundle\Console\Application(new FixtureKernel('route-cache'));$console->setAutoExit(false);$input=new \Symfony\Component\Console\Input\ArrayInput(['command'=>'cache:warmup']);$input->setInteractive(false);exit($console->run($input));"""
@@ -72,7 +74,7 @@ def docker_base(name,app,image,env):
 def candidate_env(env):
     env.update(PHP_INI_SCAN_DIR='',USE_ZEND_ALLOC='1',TENSEKAI_DB_POOL_MAX_TOTAL='64')
     if driver=='postgres':
-        env.update(TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only')
+        env.update(TENSEKAI_PG_POOL_COUNT='1',TENSEKAI_PG_POOL_1_NAME='framework',TENSEKAI_PG_POOL_1_MAX='64',TENSEKAI_PG_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_PG_POOL_1_DSN='host=127.0.0.1 port=15432 dbname=tensekai_ci sslmode=disable connect_timeout=5 user=tensekai_ci password=tensekai-runtime-ci-test-only'+(' client_encoding=UTF8' if framework=='laravel' else ''))
     elif driver=='mysql':
         key=cmd('docker','exec','tensekai-fixture-db','cat','/var/lib/mysql/public_key.pem')
         env.update(TENSEKAI_MYSQL_POOL_COUNT='1',TENSEKAI_MYSQL_POOL_1_NAME='framework',TENSEKAI_MYSQL_POOL_1_MAX='64',TENSEKAI_MYSQL_POOL_1_UPSTREAM='127.0.0.1:13306',TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',TENSEKAI_MYSQL_POOL_1_USER='tensekai_ci',TENSEKAI_MYSQL_POOL_1_DB='tensekai_ci',TENSEKAI_MYSQL_POOL_1_PASSWORD='tensekai-runtime-ci-test-only',TENSEKAI_MYSQL_POOL_1_RSA_PUBLIC_KEY=key)
@@ -145,7 +147,14 @@ for rep in range(4):
                 if p and p.poll() is None:
                     for pid in (cg/'cgroup.procs').read_text().split():os.kill(int(pid),signal.SIGTERM)
                     p.wait(timeout=45)
-                if log:log.close()
+                if log:
+                    log.close()
+                    if driver=='postgres' and mode=='isekai':
+                        content=(out/f'{rep}-{arm}.log').read_text(errors='replace')
+                        print('\n'.join(l for l in content.splitlines() if 'POSTGRES_LIBPQ_POOL_STATS' in l or 'TENSEKAI_PROBE_SCHEDULER_DRAINED' in l),flush=True)
+                        assert re.search(r'POSTGRES_LIBPQ_POOL_STATS created=[1-9]\d* reused=[1-9]\d* reset=[1-9]\d* .*?drained=true',content),'expected native PostgreSQL profile unused'
+                        assert re.search(r'TENSEKAI_PROBE_SCHEDULER_DRAINED .*?waits=[1-9]\d*',content),'expected cooperative database wait unused'
+                    if p and p.returncode!=0:print((out/f'{rep}-{arm}.log').read_text(errors='replace')[-9000:],flush=True)
                 if cg:run(['sudo','-n','rmdir',str(cg)])
                 if p:assert p.returncode==0,(arm,p.returncode)
             elif started:
@@ -165,6 +174,6 @@ for arm in arms:
         values=[x for x in rows if x['arm']==arm and x['path']==path];assert len(values)==4
         med=lambda key:statistics.median(v[key] for v in values)
         summary.append(dict(arm=arm,path=path,rps=med('rps'),p50_us=med('p50_us'),p95_us=med('p95_us'),p99_us=med('p99_us'),cpu_us_per_response=med('cpu_us_per_response'),pss_kib=statistics.median(v['memory']['pss_kib'] for v in values),cgroup_peak_bytes=max(v['memory']['cgroup_peak_bytes'] for v in values),requests=sum(v['requests'] for v in values),errors=sum(v['bad'] for v in values),paired_rps_ratio_to_tensekai=med('paired_rps_ratio_to_tensekai')))
-result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',added_db_delay_us=int(delay),concurrency=64,repetitions=4,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
+result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',route_configuration='stock warm router; neutral package and service manifests' if framework=='laravel' and mode=='isekai' else 'conventional compiled route cache',added_db_delay_us=int(delay),concurrency=64,repetitions=4,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
 (out/'samples.json').write_text(json.dumps(rows,indent=2))
 (out/'summary.json').write_text(json.dumps(result,indent=2));print('TENSEKAI_FINAL_MATCHED_REPORT',json.dumps(result),flush=True)
