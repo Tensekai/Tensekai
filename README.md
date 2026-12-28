@@ -18,6 +18,107 @@ Tensekai is an open-source web server and reverse proxy written in Rust, with an
 
 **One runtime. Two modes.** Classic follows the normal PHP request lifecycle. Isekai reuses an initialized application baseline while restoring private request state before the world can be reused. Compatible database I/O can suspend a Fiber, allowing another world to make progress on the same owner thread. No automatic HTTP response caching is required.
 
+## Classic mode
+
+Classic is an ordinary PHP lifecycle with an embedded PHP/Zend runtime rather than a separate PHP-FPM process. Rust serves static files directly and handles HTTP; dynamic requests start and end their PHP request lifecycle normally. Existing PHP applications and WordPress do not normally need an adapter. Compatible native database pools and the HTTP implementation reduce overhead without requiring persistent application objects.
+
+### Classic benchmark — requests per second
+
+Tensekai leads all three listed implementations on **14/14 measured paths** in this matrix. See the methodology below.
+
+| Framework | Workload | DB delay | Tensekai | Nginx/FPM | Apache/FPM | FrankenPHP Classic |
+|---|---|---|---:|---:|---:|---:|
+| Laravel | No SQL | — | 🟢 362 | 355 | 342 | 307 |
+| Laravel | mysql Read | 5 ms | 🟢 159 | 98 | 95 | 99 |
+| Laravel | mysql Search | 5 ms | 🟢 160 | 96 | 98 | 97 |
+| Laravel | mysql CRUD | 5 ms | 🟢 59 | 48 | 48 ⚠ | 48 |
+| Laravel | postgres Read | 5 ms | 🟢 98 | 65 | 64 | 64 |
+| Laravel | postgres Search | 5 ms | 🟢 98 | 65 | 64 | 63 |
+| Laravel | postgres CRUD | 5 ms | 🟢 40 | 33 | 33 ⚠ | 33 |
+| Symfony | No SQL | — | 🟢 3,028 | 2,629 | 2,286 | 2,713 |
+| Symfony | mysql Read | 5 ms | 🟢 343 | 146 | 145 | 144 |
+| Symfony | mysql Search | 5 ms | 🟢 336 | 145 | 143 | 142 |
+| Symfony | mysql CRUD | 5 ms | 🟢 74 | 57 | 57 ⚠ | 57 |
+| Symfony | postgres Read | 5 ms | 🟢 339 | 113 | 114 | 112 |
+| Symfony | postgres Search | 5 ms | 🟢 333 | 112 | 113 | 112 |
+| Symfony | postgres CRUD | 5 ms | 🟢 104 | 65 | 64 | 63 |
+
+## Isekai mode (異世界 · another world)
+
+An Isekai is a separate prewarmed PHP execution world: a Fiber with its own request context. Eligible applications separate neutral bootstrap from request handling using a Maseki adapter. The application and normal router stay initialized; every request runs its own handler and mutable request state is restored before reuse. During eligible database waits the Fiber can yield so other worlds on its owner can make progress. Kage+ reduces restoration memory sharing immutable source pages, not mutable user state. The frozen Kage+ decision reduced proportional memory by approximately 41% in the 128-world Laravel replication while pooled NoSQL and SQL throughput remained within 1%; two individual timing blocks failed the strict gate and the owner accepted that exact performance tradeoff. [Decision and evidence](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md).
+
+### Isekai benchmark — requests per second
+
+Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two shorter-latency Laravel/MySQL read paths are slower. All Tensekai responses were valid. This comparison does not claim superiority over all persistent PHP runtimes.
+
+| Framework | Workload | DB delay | Tensekai | FrankenPHP Worker | RoadRunner |
+|---|---|---|---:|---:|---:|
+| Laravel | No SQL | — | 🟢 9,767 | 3,454 | — |
+| Laravel | mysql Read | 0.5 ms | 🔴 1,567 | 2,150 | — |
+| Laravel | mysql Search | 0.5 ms | 🔴 2,060 | 2,127 | — |
+| Laravel | mysql CRUD | 0.5 ms | 🟢 1,337 | 566 | — |
+| Laravel | mysql Read | 1 ms | 🟢 1,483 | 1,429 | — |
+| Laravel | mysql Search | 1 ms | 🟢 1,925 | 1,405 | — |
+| Laravel | mysql CRUD | 1 ms | 🟢 1,206 | 306 | — |
+| Laravel | mysql Read | 2 ms | 🟢 1,344 | 842 | — |
+| Laravel | mysql Search | 2 ms | 🟢 1,746 | 830 | — |
+| Laravel | mysql CRUD | 2 ms | 🟢 1,088 | 177 | — |
+| Laravel | mysql Read | 5 ms | 🟢 1,427 | 366 | — |
+| Laravel | mysql Search | 5 ms | 🟢 1,774 | 365 | — |
+| Laravel | mysql CRUD | 5 ms | 🟢 849 | 75 | — |
+| Laravel | postgres Read | 0.5 ms | 🟢 1,826 | 1,586 | — |
+| Laravel | postgres Search | 0.5 ms | 🟢 2,307 | 1,497 | — |
+| Laravel | postgres CRUD | 0.5 ms | 🟢 1,413 | 448 | — |
+| Laravel | postgres Read | 1 ms | 🟢 1,266 | 1,016 | — |
+| Laravel | postgres Search | 1 ms | 🟢 1,657 | 982 | — |
+| Laravel | postgres CRUD | 1 ms | 🟢 863 | 159 | — |
+| Laravel | postgres Read | 2 ms | 🟢 1,037 | 565 | — |
+| Laravel | postgres Search | 2 ms | 🟢 1,348 | 554 | — |
+| Laravel | postgres CRUD | 2 ms | 🟢 867 | 130 | — |
+| Laravel | postgres Read | 5 ms | 🟢 1,484 | 249 | — |
+| Laravel | postgres Search | 5 ms | 🟢 1,567 | 248 | — |
+| Laravel | postgres CRUD | 5 ms | 🟢 671 | 55 | — |
+| Symfony | No SQL | — | 🟢 26,966 | 10,601 | — |
+| Symfony | mysql Read | 0.5 ms | 🟢 4,142 | 1,240 | — |
+| Symfony | mysql Search | 0.5 ms | 🟢 3,711 | 1,177 | — |
+| Symfony | mysql CRUD | 0.5 ms | 🟢 1,880 | 488 | — |
+| Symfony | mysql Read | 1 ms | 🟢 2,703 | 695 | — |
+| Symfony | mysql Search | 1 ms | 🟢 2,536 | 680 | — |
+| Symfony | mysql CRUD | 1 ms | 🟢 1,139 | 199 | — |
+| Symfony | mysql Read | 2 ms | 🟢 4,211 | 374 | — |
+| Symfony | mysql Search | 2 ms | 🟢 3,694 | 370 | — |
+| Symfony | mysql CRUD | 2 ms | 🟢 1,773 | 145 | — |
+| Symfony | mysql Read | 5 ms | 🟢 3,166 | 154 | — |
+| Symfony | mysql Search | 5 ms | 🟢 2,899 | 151 | — |
+| Symfony | mysql CRUD | 5 ms | 🟢 1,069 | 59 | — |
+| Symfony | postgres Read | 0.5 ms | 🟢 2,524 | 175 | — |
+| Symfony | postgres Search | 0.5 ms | 🟢 2,364 | 157 | — |
+| Symfony | postgres CRUD | 0.5 ms | 🟢 1,477 | 145 | — |
+| Symfony | postgres Read | 1 ms | 🟢 2,588 | 194 | — |
+| Symfony | postgres Search | 1 ms | 🟢 2,475 | 175 | — |
+| Symfony | postgres CRUD | 1 ms | 🟢 1,682 | 153 | — |
+| Symfony | postgres Read | 2 ms | 🟢 4,591 | 210 | — |
+| Symfony | postgres Search | 2 ms | 🟢 4,311 | 197 | — |
+| Symfony | postgres CRUD | 2 ms | 🟢 2,980 | 129 | — |
+| Symfony | postgres Read | 5 ms | 🟢 3,031 | 113 | — |
+| Symfony | postgres Search | 5 ms | 🟢 2,887 | 113 | — |
+| Symfony | postgres CRUD | 5 ms | 🟢 1,606 | 64 | — |
+| Laravel (supplemental) | No SQL | — | 🟢 16,481 | 5,079 | 2,605 |
+| Laravel (supplemental) | mysql Read | 5 ms | 🟢 1,590 | 365 | 356 |
+| Laravel (supplemental) | mysql Search | 5 ms | 🟢 1,888 | 362 | 354 |
+| Laravel (supplemental) | mysql CRUD | 5 ms | 🟢 874 | 76 | 75 |
+| Laravel (supplemental) | postgres Read | 5 ms | 🟢 1,255 | 238 | 230 |
+| Laravel (supplemental) | postgres Search | 5 ms | 🟢 1,430 | 235 | 228 |
+| Laravel (supplemental) | postgres CRUD | 5 ms | 🟢 641 | 54 | 53 |
+
+Supplemental rows use separate matched jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. Other runtime configurations are outside this leaderboard.
+
+### Benchmark methodology
+
+The frozen candidate `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44` ran PHP 8.5.14, C64 and four counterbalanced repetitions with two server CPUs, a separate load CPU and a separate database CPU per job. The application paths, fixture and versions were matched within each job; **numbers from different jobs or runner CPU models are not directly comparable**. All RPS count validated successful responses; 🟢 highest RPS in the listed comparison, 🔴 lower RPS, ⚠ comparator errors (retained in raw evidence). The SQL latency is an additional imposed delay. NoSQL means no database access. The results cover these tested configurations, not every server or deployment.
+
+[Exact CI (36/36 jobs)](https://github.com/Tensekai/Tensekai/actions/runs/52237442682) · [Full results, PSS and latency, raw verified summaries](docs/benchmark-evidence/2026-12-28/FINAL-MATCHED.md) · [Methodology](docs/manual/benchmarks.md).
+
 ## Why Tensekai?
 
 Inspired by Japanese isekai anime, where a character is reincarnated into another world, Tensekai imagines each PHP request entering its own execution world. The request completes its journey; the world is renewed for the next request. The name combines the imagery of reincarnation and worlds in the creative kanji 転世界.
@@ -31,7 +132,7 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | **Madosho** (魔導書) | The private application configuration file |
 | **Maseki** (魔石) | Official PHP application adapters, the magic stones that connect frameworks to Isekai |
 | **Kage** (影) | Read-only shared shadow restoration pages, with writable state kept private |
-| **Kage+** | Startup-only sealed zero-source sharing and verified-zero reclamation; selected for final qualification with unchanged per-request isolation |
+| **Kage+** | Startup-only sealed zero-source sharing and verified-zero reclamation; default in the frozen candidate, with unchanged per-request isolation |
 
 [Runtime glossary](docs/manual/runtime-glossary.md) · [How Tensekai works](docs/manual/runtime-architecture.md).
 
@@ -48,7 +149,7 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-The target standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. That managed package-manager installation is on the [roadmap](ROADMAP.md#compatibility-and-public-launch--next); it will not start the service automatically. The currently published release candidate can be evaluated with the standalone archive below, including the separate optional Nginx reverse-proxy configuration.
+The target standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. Signed APT, Arch pacman, Fedora RPM/DNF and portable AppImage candidates passed the exact package qualification; the public repositories and Docker registry are not yet published. Installation does not start the service automatically. The currently published release candidate can be evaluated with the standalone archive below, including the separate optional Nginx reverse-proxy configuration.
 
 ### Standalone evaluation (current release candidate)
 
@@ -146,15 +247,15 @@ isekai = true
 
 - [Laravel Maseki](https://github.com/Tensekai/adapter-laravel) — `tensekai/adapter-laravel`
 - [Symfony Maseki](https://github.com/Tensekai/adapter-symfony) — `tensekai/adapter-symfony`
-- [Framework-free PHP Maseki](https://github.com/Tensekai/adapter-php) — official package qualified; matching unified core candidate still requires release qualification
+- [Framework-free PHP Maseki](https://github.com/Tensekai/adapter-php) — official package qualified on the exact frozen candidate
 
 The actual eligible Composer package and entrypoint are required; the file alone does not make arbitrary PHP applications safe to run in Isekai.
 
-## Performance and safety
+## Performance and verification boundary
 
-For Laravel Isekai, the ordinary booted in-memory router is already warm. The optional Laravel route cache is supported, but compiled closure routes can add per-request work. See the [matched configuration evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md). The release candidate was selected through matched Laravel and Symfony tests against established PHP servers, with identical workload and runner conditions in each comparison. The broad Isekai SQL matrix recorded 94/96 wins against FrankenPHP Worker for actual queries at 0.5–5 ms added delay. Some short-latency Laravel paths remain slower. Classic results vary by workload. See [benchmark evidence and methodology](docs/manual/benchmarks.md), including exact source/CI links and limitations.
+For Laravel Isekai, the ordinary booted in-memory router is already warm. Optional route caching is supported but compiled closure routes may add work. [Matched router evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md).
 
-Isolation, native database reset, cancellation, application reload and lifecycle checks are release gates. A test suite is not a proof of universal isolation or independent security certification. Use only the qualified configuration; the first stable release and operational/security acceptance are separate milestones.
+The exact candidate passed all functional, isolation, dependency, PHP-minor, Docker and native packaging gates in [qualification CI](https://github.com/Tensekai/Tensekai/actions/runs/52227878526); one Kage+ timing gate was not green. The [replication report](https://github.com/Tensekai/Tensekai/actions/runs/52233508078) and [final qualification decision](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md) document the approved performance-only exception. No security gate was waived. The final benchmark proof succeeded in [the 36-job CI](https://github.com/Tensekai/Tensekai/actions/runs/52237442682). A test suite is not proof of universal isolation or independent security certification; use qualified configurations and test your application. The public stable release and installation channels are still pending.
 
 ## Documentation
 

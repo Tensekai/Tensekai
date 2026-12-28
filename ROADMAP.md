@@ -6,6 +6,14 @@ history is preserved in the immutable [v0.3.0-rc.1 checkpoint](https://github.co
 and its [historical roadmap](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/ROADMAP.md).
 Historical configurations are evidence, not instructions for a current installation.
 
+## 2026-12-28 release candidate status
+
+- **Complete:** exact unified runtime frozen at `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44`; PHP 8.1–8.6, all official Maseki, isolation, native TLS ingress, signed candidate package installation/updates and all other functional/security gates verified in [qualification](https://github.com/Tensekai/Tensekai/actions/runs/52227878526). Kage+ default approved with a precisely scoped [performance-only exception](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md), not a safety exception.
+- **Complete:** [primary final benchmark](https://github.com/Tensekai/Tensekai/actions/runs/52237442682) 36/36 jobs and [supplemental comparison](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) 5/5 jobs; [exact primary evidence](docs/benchmark-evidence/2026-12-28/FINAL-MATCHED.md). No additional exploratory optimization is needed for this candidate.
+- **Remaining:** publication of signed official package repositories, Docker images and Composer releases; a stable core release from the qualified artifact with release-engineering verification; versioned installation documentation for the actual public channels; localized EN/IT/JA public site and launch communications. Public registries are not yet live. Keep private Ariel source and internal measurements private. Kantei follows the Tensekai launch.
+
+The longer checklist below records engineering requirements and historical checkpoint status; the summary above is the latest state.
+
 ## Release checkpoint — complete
 
 - [v0.3.0-rc.1](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0-rc.1):
