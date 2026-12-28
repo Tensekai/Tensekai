@@ -1,0 +1,46 @@
+name: Stable distribution candidate v0.3.0 (no publication)
+on:
+  push:
+    branches: [integration/stable-distribution-20261228]
+    paths:
+      - .github/workflows/stable-distribution-run.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify frozen source qualification and exact completed benchmark runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tests/verify-release-qualification.py
+          python3 scripts/verify-release-qualification.py --core-run 52227878526 --core-sha 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44 --kage-run 52233508078 --kage-sha 3ac7529ab127e1eed484e92091bca18e583e7cd6 --kage-approved-exception --output proof/qualification.json
+          gh api repos/Tensekai/Tensekai/actions/runs/52237442682 | jq -e '.head_sha=="2a119c74d52ee040c7e1ae5f687a0ab637c1c695" and .conclusion=="success"'
+          gh api repos/Tensekai/Tensekai/actions/runs/52241407212 | jq -e '.head_sha=="d5af36dac68a7f7923070057b7917d530e867f34" and .conclusion=="success"'
+          python3 scripts/core-release-version.py v0.3.0 > proof/version-map.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-distribution-proof
+          path: proof
+  appimage:
+    needs: proof
+    uses: ./.github/workflows/stable-distribution-appimage-qualification.yml
+    with:
+      core_tag: v0.3.0
+  native:
+    needs: proof
+    uses: ./.github/workflows/stable-distribution-packages.yml
+    with:
+      candidate_sha: '94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+      core_tag: v0.3.0
+  docker:
+    needs: proof
+    uses: ./.github/workflows/stable-distribution-docker-qualification.yml

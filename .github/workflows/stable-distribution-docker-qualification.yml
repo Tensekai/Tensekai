@@ -1,0 +1,132 @@
+name: Final exact Docker image qualification for PHP 8.1–8.6
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1.34','8.2.37','8.3.38','8.4.29','8.5.14','8.6.1']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.php == '8.5.14' && 'packaged-unified-release' || format('php-minor-pgo-package-{0}', matrix.php) }}
+          run-id: 52227878526
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify exact PGO package and create minimal image context
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          CORE: 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tests/docker-candidate.py
+          bash -n packaging/docker/entrypoint.sh
+          source=$(find release -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p package runtime results
+          tar -xzf "$source" -C package --strip-components=1
+          (cd package; sha256sum -c release-manifest.sha256)
+          jq -e --arg sha "$CORE" '.release==$sha' package/release-manifest.json
+          for f in tensekai-runtime tensekai-kami php-cli tensekai php.ini release-manifest.json release-manifest.sha256; do cp -a "package/$f" runtime/; done
+          if test -f package/opcache.so; then cp -a package/opcache.so runtime/; fi
+          cp -a package/licenses runtime/
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          manifest=$(cut -d' ' -f1 runtime/release-manifest.sha256)
+          runtime/tensekai-kami installer check "$PWD/runtime" "$manifest"
+          test "$(runtime/tensekai-runtime --php-version)" = "$PHP_VERSION"
+      - name: Build rootless image, no registry publication
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          CORE: 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+        run: |
+          set -euo pipefail
+          mkdir -p image-context/packaging
+          cp -a runtime image-context/runtime
+          cp -a packaging/docker image-context/packaging/
+          docker build --pull -f image-context/packaging/docker/Dockerfile --build-arg PHP_VERSION="$PHP_VERSION" --build-arg CORE_REVISION="$CORE" -t "tensekai-dev:$PHP_VERSION" image-context
+          docker image inspect "tensekai-dev:$PHP_VERSION" > results/image.json
+          docker history --no-trunc "tensekai-dev:$PHP_VERSION" > results/history.txt
+      - name: Actual registered adapter fixture on the exact native CLI
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/htdocs
+          cp tests/docker-candidate-fixture.php fixture/htdocs/index.php
+          python3 - <<'PY'
+          import json,pathlib
+          pathlib.Path('fixture/composer.json').write_text(json.dumps({'name':'tensekai/docker-smoke','require':{'tensekai/adapter-php':'dev-docker'},'repositories':[{'type':'path','url':str(pathlib.Path('_php_maseki').resolve()),'options':{'symlink':False,'versions':{'tensekai/adapter-php':'dev-docker'}}}]}))
+          PY
+          runtime/php-cli -n "$(command -v composer)" --working-dir=fixture install --no-dev --no-plugins --no-scripts --no-interaction
+          runtime/php-cli -n "$(command -v composer)" --working-dir=fixture check-platform-reqs
+          cp fixture/composer.lock results/composer.lock
+          chmod -R a+rX fixture
+      - name: Static and Classic with Docker's default security profile
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: python3 -u tests/docker-candidate.py "tensekai-dev:$PHP_VERSION" "$PHP_VERSION" "$PWD/fixture" "$PWD/results"
+      - name: Derive the default profile matching this exact Docker Engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(docker version --format '{{.Server.Version}}' | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*$/\1/')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for tag in "docker-v$version" "v$version"; do
+            if gh api "repos/moby/moby/git/ref/tags/$tag" > results/moby-ref.json 2>/dev/null; then break; fi
+          done
+          sha=$(jq -r .object.sha results/moby-ref.json)
+          type=$(jq -r .object.type results/moby-ref.json)
+          if [[ "$type" == tag ]]; then sha=$(gh api "repos/moby/moby/git/tags/$sha" --jq 'select(.object.type=="commit")|.object.sha'); else test "$type" = commit; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for path in vendor/github.com/moby/profiles/seccomp/default.json profiles/seccomp/default.json; do
+            if gh api "repos/moby/moby/contents/$path?ref=$sha" --jq '.content' | base64 -d > results/default-seccomp.json && test -s results/default-seccomp.json; then break; fi
+          done
+          printf '%s\n' "$version $sha $path" > results/seccomp-source.txt
+          printf '%s\n' '#include <fcntl.h>' '#include <stdio.h>' '#include <linux/userfaultfd.h>' 'int main(void){printf("%u\n",O_CLOEXEC|O_NONBLOCK|UFFD_USER_MODE_ONLY);}' > "$RUNNER_TEMP/flags.c"
+          cc "$RUNNER_TEMP/flags.c" -o "$RUNNER_TEMP/flags"
+          python3 packaging/docker/seccomp-profile.py results/default-seccomp.json results/isekai-seccomp.json "$("$RUNNER_TEMP/flags")"
+      - name: Genuine Isekai using least-privilege optional profile
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: python3 -u tests/docker-isekai-profile.py "tensekai-dev:$PHP_VERSION" "$PHP_VERSION" "$PWD/fixture" "$PWD/results" "$PWD/results/isekai-seccomp.json"
+      - name: Preserve the exact tested image, never rebuild during publication
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: |
+          set -euo pipefail
+          mkdir -p export
+          image="tensekai-dev:$PHP_VERSION"
+          docker image inspect --format '{{.Id}}' "$image" > export/image-id.txt
+          docker save "$image" | gzip -1 > export/image.tar.gz
+          (cd export; sha256sum image.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-docker-verified-image-${{ matrix.php }}
+          path: export
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-candidate-${{ matrix.php }}
+          path: results
+          if-no-files-found: warn
