@@ -270,8 +270,11 @@ Historical configurations are evidence, not instructions for a current installat
    of its remaining 11% difference from the restricted probe. Keep
    compiled routes supported, report both modes, and match the same route
    policy for every worker comparator. No publication until qualification
-   and all affected gates pass. Then measure native Laravel Rust/Go with
-   equivalent DB workloads.
+   and all affected gates pass. Native Laravel Rust/Go database measurements
+   are complete and private only at the owner's request. Repeat matched
+   archived production regression checks for Symfony, framework-free PHP,
+   and the representative private Ariel application. Investigate Cairo's
+   documented default and full-reset connection policies separately.
  Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs

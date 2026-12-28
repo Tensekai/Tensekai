@@ -24,9 +24,9 @@ The top-level README follows this sequence, in English:
    are conceptual labels, not invented Japanese dictionary definitions.
 5. **Isekai benchmark table:** numeric RPS for every eligible comparator. Add
    RoadRunner and Cairo qualified results as appropriate, with isolation and
-   runtime mode disclosed. Show the owner the Laravel Rust/Go numbers first;
-   publish that optional separate cross-language table within Isekai only
-   if approved. Distinguish workload equivalence from security/isolation
+   runtime mode and database reset policy disclosed. The native Rust/Go
+   database comparisons are private only; do not publish them. A separate
+   NoSQL cross-language table within Isekai requires explicit owner approval. Distinguish workload equivalence from security/isolation
    equivalence. Preserve technical results for all valid measurements.
 6. Detailed configuration/maintenance documentation, reproducible benchmark
    and safety evidence, license and contribution links.

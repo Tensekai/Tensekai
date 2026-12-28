@@ -67,3 +67,7 @@ warm in-memory routers, zero errors: Tensekai 18,187 RPS, FrankenPHP Octane
 isolation model must be disclosed; Tensekai is not the fastest in that row.
 Database 5ms comparisons continue. Do not mix these results with shared-four
 CPU results.
+
+### Warm-router cumulative package check
+
+[CI 52211440463](https://github.com/Tensekai/Tensekai/actions/runs/52211440463) compared exact Dec 26, Dec 27 and final production runtimes with identical stock warm routes and validated responses: shared four CPU RPS 19,071 / 19,070 / 19,157; dedicated two CPU RPS 20,327 / 19,972 / 19,975. All zero errors. The shared-four result shows no cumulative loss; the dedicated-two early-to-final difference is -1.7%, and the final/pre-Kage comparison is essentially flat. Keep the evidence and do not equate measurements across different machines.

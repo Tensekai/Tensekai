@@ -32,3 +32,8 @@ Do not include them in the Classic table or claim equivalent security.
 Official references: [Laravel Rust](https://laravel.com/rust/docs),
 [Laravel Go](https://laravel.com/go/docs), [Rust framework](https://github.com/laravel/rust-framework),
 [Go framework](https://github.com/laravel/go-framework).
+
+
+## Publication scope
+
+The owner has explicitly excluded the Rust/Go database comparison from public README and website tables. Keep the measurements as internal comparative evidence only. NoSQL cross-language results remain optional and require separate owner approval; PHP server comparisons do not claim equivalence to native framework isolation.
