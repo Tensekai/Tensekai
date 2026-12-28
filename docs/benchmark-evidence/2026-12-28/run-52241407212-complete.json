@@ -1,0 +1,1799 @@
+{
+  "run_id": 52241407212,
+  "reports": [
+    {
+      "job_id": 161551493607,
+      "core_sha": "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44",
+      "adapter_sha": "bd54f444561ccb7707043dd598c3ba52ebffa2b8",
+      "framework": "laravel",
+      "driver": "none",
+      "mode": "isekai",
+      "profile": "Direct loopback HTTP, official warm framework integrations, stock in-memory routes for all arms; distinct isolation contracts",
+      "added_db_delay_us": 0,
+      "concurrency": 64,
+      "repetitions": 4,
+      "smoke_only": false,
+      "service_cpus": "0,1",
+      "load_cpu": "2",
+      "database_cpu": "3",
+      "summary": [
+        {
+          "arm": "tensekai",
+          "path": "/probe?bench=1",
+          "rps": 16480.68091362693,
+          "p50_us": 3867.5,
+          "p95_us": 4194.5,
+          "p99_us": 4851.5,
+          "cpu_us_per_response": 121.30669548369082,
+          "pss_kib": 481061.5,
+          "cgroup_peak_bytes": 471269376,
+          "requests": 665446,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/probe?bench=1",
+          "rps": 5078.529865926735,
+          "p50_us": 12341,
+          "p95_us": 19871.5,
+          "p99_us": 23730,
+          "cpu_us_per_response": 389.0425754169747,
+          "pss_kib": 152714,
+          "cgroup_peak_bytes": 87166976,
+          "requests": 206053,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.3095311775647104
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/probe?bench=1",
+          "rps": 15703.015000667609,
+          "p50_us": 3531,
+          "p95_us": 7965,
+          "p99_us": 10203,
+          "cpu_us_per_response": 126.94981367349963,
+          "pss_kib": 215350,
+          "cgroup_peak_bytes": 183513088,
+          "requests": 628911,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.9516519021799634
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/probe?bench=1",
+          "rps": 2604.5845720619336,
+          "p50_us": 24264,
+          "p95_us": 27641.5,
+          "p99_us": 30187.5,
+          "cpu_us_per_response": 763.4205931096132,
+          "pss_kib": 381592.5,
+          "cgroup_peak_bytes": 317497344,
+          "requests": 105178,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.15558074603243716
+        }
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "core_sha": "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44",
+      "adapter_sha": "bd54f444561ccb7707043dd598c3ba52ebffa2b8",
+      "framework": "laravel",
+      "driver": "mysql",
+      "mode": "isekai",
+      "profile": "Direct loopback HTTP, official warm framework integrations, stock in-memory routes for all arms; distinct isolation contracts",
+      "added_db_delay_us": 5000,
+      "concurrency": 64,
+      "repetitions": 4,
+      "smoke_only": false,
+      "service_cpus": "0,1",
+      "load_cpu": "2",
+      "database_cpu": "3",
+      "summary": [
+        {
+          "arm": "tensekai",
+          "path": "/db/user",
+          "rps": 1589.6104230296542,
+          "p50_us": 39777,
+          "p95_us": 48853,
+          "p99_us": 53302.5,
+          "cpu_us_per_response": 1251.4428159098684,
+          "pss_kib": 519017,
+          "cgroup_peak_bytes": 512937984,
+          "requests": 64093,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/search",
+          "rps": 1888.2790244588746,
+          "p50_us": 33393,
+          "p95_us": 40614,
+          "p99_us": 44575,
+          "cpu_us_per_response": 998.6100971973037,
+          "pss_kib": 520897,
+          "cgroup_peak_bytes": 514985984,
+          "requests": 75517,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/crud",
+          "rps": 874.169825395782,
+          "p50_us": 72492,
+          "p95_us": 77705,
+          "p99_us": 81132.5,
+          "cpu_us_per_response": 1540.431808375959,
+          "pss_kib": 521745.5,
+          "cgroup_peak_bytes": 516079616,
+          "requests": 35208,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/user",
+          "rps": 365.4897492486344,
+          "p50_us": 174955,
+          "p95_us": 178667,
+          "p99_us": 180844.5,
+          "cpu_us_per_response": 887.0007316518265,
+          "pss_kib": 158230,
+          "cgroup_peak_bytes": 91635712,
+          "requests": 14872,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.22991779424087955
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/search",
+          "rps": 361.7841987455738,
+          "p50_us": 176580,
+          "p95_us": 180393.5,
+          "p99_us": 182625,
+          "cpu_us_per_response": 897.2517480372508,
+          "pss_kib": 158222,
+          "cgroup_peak_bytes": 91705344,
+          "requests": 14734,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.19184693194977043
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/crud",
+          "rps": 75.63345550354525,
+          "p50_us": 845781,
+          "p95_us": 849961,
+          "p99_us": 851147.5,
+          "cpu_us_per_response": 1545.8850968436154,
+          "pss_kib": 158308,
+          "cgroup_peak_bytes": 95612928,
+          "requests": 3279,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.08668535965961041
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/user",
+          "rps": 3998.104794088951,
+          "p50_us": 15545.5,
+          "p95_us": 21287,
+          "p99_us": 23914.5,
+          "cpu_us_per_response": 487.4524121966582,
+          "pss_kib": 228040,
+          "cgroup_peak_bytes": 199585792,
+          "requests": 158988,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.491887633250064
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/search",
+          "rps": 4624.636654612843,
+          "p50_us": 13618,
+          "p95_us": 16387.5,
+          "p99_us": 18153,
+          "cpu_us_per_response": 395.873607760863,
+          "pss_kib": 228252,
+          "cgroup_peak_bytes": 199958528,
+          "requests": 184931,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.449116970064491
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/crud",
+          "rps": 1185.6834617061154,
+          "p50_us": 53549,
+          "p95_us": 55653.5,
+          "p99_us": 58995.5,
+          "cpu_us_per_response": 854.879865510542,
+          "pss_kib": 228654,
+          "cgroup_peak_bytes": 200134656,
+          "requests": 47694,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1.3573225211156466
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/user",
+          "rps": 356.1174357702665,
+          "p50_us": 179590.5,
+          "p95_us": 182009.5,
+          "p99_us": 182908,
+          "cpu_us_per_response": 1078.125291082599,
+          "pss_kib": 395046,
+          "cgroup_peak_bytes": 335396864,
+          "requests": 14491,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.2232473581206464
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/search",
+          "rps": 353.71376371863516,
+          "p50_us": 180653.5,
+          "p95_us": 183613.5,
+          "p99_us": 185094,
+          "cpu_us_per_response": 1056.6846022512127,
+          "pss_kib": 396578,
+          "cgroup_peak_bytes": 337027072,
+          "requests": 14392,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.18718727463524365
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/crud",
+          "rps": 75.02151338713148,
+          "p50_us": 851854,
+          "p95_us": 856607,
+          "p99_us": 858756.5,
+          "cpu_us_per_response": 2215.1687192118225,
+          "pss_kib": 396690,
+          "cgroup_peak_bytes": 337027072,
+          "requests": 3252,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.08577437456312952
+        }
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "core_sha": "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44",
+      "adapter_sha": "bd54f444561ccb7707043dd598c3ba52ebffa2b8",
+      "framework": "laravel",
+      "driver": "postgres",
+      "mode": "isekai",
+      "profile": "Direct loopback HTTP, official warm framework integrations, stock in-memory routes for all arms; distinct isolation contracts",
+      "added_db_delay_us": 5000,
+      "concurrency": 64,
+      "repetitions": 4,
+      "smoke_only": false,
+      "service_cpus": "0,1",
+      "load_cpu": "2",
+      "database_cpu": "3",
+      "summary": [
+        {
+          "arm": "tensekai",
+          "path": "/db/user",
+          "rps": 1255.3690784822904,
+          "p50_us": 50093.5,
+          "p95_us": 61243.5,
+          "p99_us": 72390,
+          "cpu_us_per_response": 1554.3633696142792,
+          "pss_kib": 519686,
+          "cgroup_peak_bytes": 516399104,
+          "requests": 50586,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/search",
+          "rps": 1429.5614139900154,
+          "p50_us": 44148,
+          "p95_us": 51317,
+          "p99_us": 58945.5,
+          "cpu_us_per_response": 1246.2083666431395,
+          "pss_kib": 521186.5,
+          "cgroup_peak_bytes": 517423104,
+          "requests": 57220,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/crud",
+          "rps": 641.4671709705289,
+          "p50_us": 98514,
+          "p95_us": 106114.5,
+          "p99_us": 115508.5,
+          "cpu_us_per_response": 1831.9975968620233,
+          "pss_kib": 521480,
+          "cgroup_peak_bytes": 518160384,
+          "requests": 25787,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/user",
+          "rps": 238.2696427894864,
+          "p50_us": 268236,
+          "p95_us": 276725,
+          "p99_us": 281951,
+          "cpu_us_per_response": 1295.383283608873,
+          "pss_kib": 154155.5,
+          "cgroup_peak_bytes": 91238400,
+          "requests": 9793,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.18973922521177247
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/search",
+          "rps": 234.7474121043424,
+          "p50_us": 271969.5,
+          "p95_us": 277468.5,
+          "p99_us": 284347,
+          "cpu_us_per_response": 1315.1686825442757,
+          "pss_kib": 155028,
+          "cgroup_peak_bytes": 92168192,
+          "requests": 9662,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.16557351510550744
+        },
+        {
+          "arm": "franken-worker",
+          "path": "/db/crud",
+          "rps": 54.117653092931576,
+          "p50_us": 1181400,
+          "p95_us": 1187475,
+          "p99_us": 1189032,
+          "cpu_us_per_response": 1759.448830022075,
+          "pss_kib": 155054.5,
+          "cgroup_peak_bytes": 95744000,
+          "requests": 2412,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.0844668394768878
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/user",
+          "rps": 4222.3753862835165,
+          "p50_us": 14901,
+          "p95_us": 23975,
+          "p99_us": 28409.5,
+          "cpu_us_per_response": 472.8039338437827,
+          "pss_kib": 225304,
+          "cgroup_peak_bytes": 197242880,
+          "requests": 167920,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 3.2853711761678523
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/search",
+          "rps": 4424.767668807379,
+          "p50_us": 14655,
+          "p95_us": 19350,
+          "p99_us": 25053,
+          "cpu_us_per_response": 401.3074158082013,
+          "pss_kib": 225868,
+          "cgroup_peak_bytes": 197242880,
+          "requests": 177028,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 3.111434314518048
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/crud",
+          "rps": 1885.2495897447388,
+          "p50_us": 33440.5,
+          "p95_us": 36931.5,
+          "p99_us": 43299.5,
+          "cpu_us_per_response": 616.2882362953021,
+          "pss_kib": 226382,
+          "cgroup_peak_bytes": 197242880,
+          "requests": 75508,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.953057170200922
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/user",
+          "rps": 229.6886849426408,
+          "p50_us": 277628.5,
+          "p95_us": 285083.5,
+          "p99_us": 292438.5,
+          "cpu_us_per_response": 2229.8094330950426,
+          "pss_kib": 391243,
+          "cgroup_peak_bytes": 337686528,
+          "requests": 9454,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.18358958221102248
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/search",
+          "rps": 227.6386139938516,
+          "p50_us": 280110.5,
+          "p95_us": 288383.5,
+          "p99_us": 299493.5,
+          "cpu_us_per_response": 2148.036588953284,
+          "pss_kib": 392655,
+          "cgroup_peak_bytes": 338554880,
+          "requests": 9363,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.15954534369524104
+        },
+        {
+          "arm": "roadrunner",
+          "path": "/db/crud",
+          "rps": 53.42096885332444,
+          "p50_us": 1195480.5,
+          "p95_us": 1205073,
+          "p99_us": 1206905,
+          "cpu_us_per_response": 3113.464920561114,
+          "pss_kib": 392789,
+          "cgroup_peak_bytes": 338702336,
+          "requests": 2391,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.08354692912301746
+        }
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "core_sha": "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44",
+      "adapter_sha": "bd54f444561ccb7707043dd598c3ba52ebffa2b8",
+      "framework": "laravel",
+      "driver": "mysql",
+      "mode": "isekai",
+      "profile": "Direct loopback HTTP, stock warm routes; Cairo pool max 16 per owner with default reset off and explicit full reset on; DB statement evidence; distinct runtime isolation contracts",
+      "added_db_delay_us": 5000,
+      "concurrency": 64,
+      "repetitions": 4,
+      "smoke_only": false,
+      "service_cpus": "0,1",
+      "load_cpu": "2",
+      "database_cpu": "3",
+      "summary": [
+        {
+          "arm": "tensekai",
+          "path": "/db/user",
+          "rps": 1368.8125203840475,
+          "p50_us": 46394.5,
+          "p95_us": 53736,
+          "p99_us": 58062,
+          "cpu_us_per_response": 1459.052250625819,
+          "pss_kib": 511965,
+          "cgroup_peak_bytes": 506630144,
+          "requests": 55092,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/search",
+          "rps": 1728.011754513719,
+          "p50_us": 36656.5,
+          "p95_us": 44228.5,
+          "p99_us": 48530.5,
+          "cpu_us_per_response": 1153.8575573773824,
+          "pss_kib": 517100,
+          "cgroup_peak_bytes": 511406080,
+          "requests": 69245,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/crud",
+          "rps": 829.8453175055125,
+          "p50_us": 74879.5,
+          "p95_us": 86616.5,
+          "p99_us": 109243.5,
+          "cpu_us_per_response": 1802.426329351696,
+          "pss_kib": 518802.5,
+          "cgroup_peak_bytes": 512581632,
+          "requests": 33504,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/user",
+          "rps": 3785.5857268267628,
+          "p50_us": 16405,
+          "p95_us": 22519,
+          "p99_us": 25986.5,
+          "cpu_us_per_response": 525.2792688083858,
+          "pss_kib": 226588,
+          "cgroup_peak_bytes": 197947392,
+          "requests": 151325,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.741113656843263
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/search",
+          "rps": 4886.527832343036,
+          "p50_us": 12855.5,
+          "p95_us": 15313,
+          "p99_us": 17180,
+          "cpu_us_per_response": 388.1562415128508,
+          "pss_kib": 226876,
+          "cgroup_peak_bytes": 197947392,
+          "requests": 196218,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.83729038262652
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/crud",
+          "rps": 1155.771759699362,
+          "p50_us": 53954,
+          "p95_us": 60185,
+          "p99_us": 86307.5,
+          "cpu_us_per_response": 777.4400519947171,
+          "pss_kib": 227228,
+          "cgroup_peak_bytes": 197947392,
+          "requests": 46445,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1.3884920025215517
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/user",
+          "rps": 1527.3013588946583,
+          "p50_us": 41323.5,
+          "p95_us": 46360,
+          "p99_us": 51616.5,
+          "cpu_us_per_response": 1076.6054115016018,
+          "pss_kib": 251800,
+          "cgroup_peak_bytes": 227237888,
+          "requests": 61484,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1.116537167588657
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/search",
+          "rps": 1602.9236844146892,
+          "p50_us": 39410.5,
+          "p95_us": 43241,
+          "p99_us": 49775.5,
+          "cpu_us_per_response": 911.548420168131,
+          "pss_kib": 253020,
+          "cgroup_peak_bytes": 230313984,
+          "requests": 64257,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.9276117678529707
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/crud",
+          "rps": 766.4825091693322,
+          "p50_us": 81806.5,
+          "p95_us": 90940,
+          "p99_us": 109565.5,
+          "cpu_us_per_response": 1277.1519352485043,
+          "pss_kib": 254220,
+          "cgroup_peak_bytes": 230801408,
+          "requests": 30897,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 0.9223718304110893
+        }
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "core_sha": "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44",
+      "adapter_sha": "bd54f444561ccb7707043dd598c3ba52ebffa2b8",
+      "framework": "laravel",
+      "driver": "postgres",
+      "mode": "isekai",
+      "profile": "Direct loopback HTTP, stock warm routes; Cairo pool max 16 per owner with default reset off and explicit full reset on; DB statement evidence; distinct runtime isolation contracts",
+      "added_db_delay_us": 5000,
+      "concurrency": 64,
+      "repetitions": 4,
+      "smoke_only": false,
+      "service_cpus": "0,1",
+      "load_cpu": "2",
+      "database_cpu": "3",
+      "summary": [
+        {
+          "arm": "tensekai",
+          "path": "/db/user",
+          "rps": 1020.0326887522293,
+          "p50_us": 62389,
+          "p95_us": 73985,
+          "p99_us": 79971.5,
+          "cpu_us_per_response": 1947.1635752625557,
+          "pss_kib": 516911,
+          "cgroup_peak_bytes": 511700992,
+          "requests": 40951,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/search",
+          "rps": 1282.402042000017,
+          "p50_us": 49394,
+          "p95_us": 57956,
+          "p99_us": 62525,
+          "cpu_us_per_response": 1511.6461005257488,
+          "pss_kib": 518902,
+          "cgroup_peak_bytes": 514543616,
+          "requests": 51493,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "tensekai",
+          "path": "/db/crud",
+          "rps": 617.6513494389046,
+          "p50_us": 102535.5,
+          "p95_us": 109715.5,
+          "p99_us": 114759.5,
+          "cpu_us_per_response": 2270.164644397486,
+          "pss_kib": 519523.5,
+          "cgroup_peak_bytes": 515973120,
+          "requests": 24937,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/user",
+          "rps": 2739.648444865875,
+          "p50_us": 24011,
+          "p95_us": 36007.5,
+          "p99_us": 38757.5,
+          "cpu_us_per_response": 729.4173613348323,
+          "pss_kib": 224038,
+          "cgroup_peak_bytes": 194789376,
+          "requests": 109993,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.6908888639694934
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/search",
+          "rps": 3253.568853136003,
+          "p50_us": 19595,
+          "p95_us": 29584,
+          "p99_us": 38951,
+          "cpu_us_per_response": 581.877219459841,
+          "pss_kib": 224824,
+          "cgroup_peak_bytes": 194830336,
+          "requests": 130472,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.5389923470084277
+        },
+        {
+          "arm": "cairo-fibers",
+          "path": "/db/crud",
+          "rps": 1710.8623836926045,
+          "p50_us": 36903.5,
+          "p95_us": 40969,
+          "p99_us": 45339,
+          "cpu_us_per_response": 1020.8192395954427,
+          "pss_kib": 225156,
+          "cgroup_peak_bytes": 194994176,
+          "requests": 68727,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.7697015547917925
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/user",
+          "rps": 2397.918644977857,
+          "p50_us": 26503,
+          "p95_us": 33036,
+          "p99_us": 36772,
+          "cpu_us_per_response": 833.2527871809623,
+          "pss_kib": 225456,
+          "cgroup_peak_bytes": 198877184,
+          "requests": 96138,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.349530500853551
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/search",
+          "rps": 2546.024707279722,
+          "p50_us": 24869.5,
+          "p95_us": 30043.5,
+          "p99_us": 33455.5,
+          "cpu_us_per_response": 717.117915293587,
+          "pss_kib": 226664,
+          "cgroup_peak_bytes": 198877184,
+          "requests": 101963,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 1.9887392418531071
+        },
+        {
+          "arm": "cairo-reset",
+          "path": "/db/crud",
+          "rps": 1345.3566554256915,
+          "p50_us": 47041.5,
+          "p95_us": 51923,
+          "p99_us": 56257.5,
+          "cpu_us_per_response": 1031.472445202582,
+          "pss_kib": 227206,
+          "cgroup_peak_bytes": 198979584,
+          "requests": 54161,
+          "errors": 0,
+          "paired_rps_ratio_to_tensekai": 2.1781503627040193
+        }
+      ]
+    }
+  ],
+  "sample_rows": [
+    {
+      "job_id": 161551493607,
+      "arm": "tensekai",
+      "path": "/probe?bench=1",
+      "sample_rps": [
+        17294.597971048945,
+        16516.36956961372,
+        16266.359754092731,
+        16444.992257640144
+      ],
+      "sample_requests": [
+        173003,
+        165220,
+        162717,
+        164506
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493607,
+      "arm": "franken-worker",
+      "path": "/probe?bench=1",
+      "sample_rps": [
+        5387.357251319711,
+        5074.375582327712,
+        5042.417107232513,
+        5082.684149525757
+      ],
+      "sample_requests": [
+        53917,
+        50786,
+        50471,
+        50879
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493607,
+      "arm": "cairo-fibers",
+      "path": "/probe?bench=1",
+      "sample_rps": [
+        15899.085585856272,
+        15629.295307212868,
+        15567.111186110744,
+        15776.73469412235
+      ],
+      "sample_requests": [
+        159011,
+        156350,
+        155718,
+        157832
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493607,
+      "arm": "roadrunner",
+      "path": "/probe?bench=1",
+      "sample_rps": [
+        2626.8362112898585,
+        2517.2354650330362,
+        2582.332932834009,
+        2766.940400522855
+      ],
+      "sample_requests": [
+        26329,
+        25229,
+        25890,
+        27730
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "tensekai",
+      "path": "/db/user",
+      "sample_rps": [
+        1581.5250764902062,
+        1597.2065973630397,
+        1627.2867460454868,
+        1582.0142486962689
+      ],
+      "sample_requests": [
+        15870,
+        16029,
+        16326,
+        15868
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "tensekai",
+      "path": "/db/search",
+      "sample_rps": [
+        1871.1357223500213,
+        1906.2796048921928,
+        1905.4223265677279,
+        1847.394171987461
+      ],
+      "sample_requests": [
+        18766,
+        19118,
+        19108,
+        18525
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "tensekai",
+      "path": "/db/crud",
+      "sample_rps": [
+        869.3908374171593,
+        881.130612762268,
+        878.9488133744046,
+        867.6575867200715
+      ],
+      "sample_requests": [
+        8753,
+        8870,
+        8849,
+        8736
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "franken-worker",
+      "path": "/db/user",
+      "sample_rps": [
+        365.1127539929232,
+        365.7194271339434,
+        365.7800882138499,
+        365.2600713633254
+      ],
+      "sample_requests": [
+        3715,
+        3720,
+        3721,
+        3716
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "franken-worker",
+      "path": "/db/search",
+      "sample_rps": [
+        360.90005643486177,
+        363.74926520387896,
+        362.38523812033156,
+        361.183159370816
+      ],
+      "sample_requests": [
+        3672,
+        3701,
+        3686,
+        3675
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "franken-worker",
+      "path": "/db/crud",
+      "sample_rps": [
+        75.31046184140725,
+        76.43483528246784,
+        75.95644916568325,
+        75.29101221845798
+      ],
+      "sample_requests": [
+        816,
+        827,
+        820,
+        816
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "cairo-fibers",
+      "path": "/db/user",
+      "sample_rps": [
+        3784.2819583429628,
+        4094.0601380110247,
+        4018.7884977869453,
+        3977.4210903909575
+      ],
+      "sample_requests": [
+        37924,
+        41002,
+        40245,
+        39817
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "cairo-fibers",
+      "path": "/db/search",
+      "sample_rps": [
+        4580.3980258913,
+        4714.548096581114,
+        4668.875283334385,
+        4506.826459265222
+      ],
+      "sample_requests": [
+        45859,
+        47200,
+        46749,
+        45123
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "cairo-fibers",
+      "path": "/db/crud",
+      "sample_rps": [
+        1182.6518544368832,
+        1188.532733703893,
+        1190.3802551084873,
+        1182.8341897083376
+      ],
+      "sample_requests": [
+        11895,
+        11945,
+        11965,
+        11889
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "roadrunner",
+      "path": "/db/user",
+      "sample_rps": [
+        354.0343705174562,
+        355.59952852610576,
+        357.41938488300707,
+        356.63534301442735
+      ],
+      "sample_requests": [
+        3603,
+        3620,
+        3638,
+        3630
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "roadrunner",
+      "path": "/db/search",
+      "sample_rps": [
+        351.5008240326752,
+        354.0048444216522,
+        355.39991584444596,
+        353.4226830156181
+      ],
+      "sample_requests": [
+        3578,
+        3602,
+        3615,
+        3597
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493611,
+      "arm": "roadrunner",
+      "path": "/db/crud",
+      "sample_rps": [
+        74.91953300772862,
+        75.22564929138545,
+        75.02471565447976,
+        75.01831111978318
+      ],
+      "sample_requests": [
+        812,
+        816,
+        812,
+        812
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "tensekai",
+      "path": "/db/user",
+      "sample_rps": [
+        1355.7033687555006,
+        1289.9086982919594,
+        1172.9891529135557,
+        1220.8294586726215
+      ],
+      "sample_requests": [
+        13608,
+        12949,
+        11775,
+        12254
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "tensekai",
+      "path": "/db/search",
+      "sample_rps": [
+        1470.3400224820439,
+        1447.3919793939685,
+        1371.7740917513527,
+        1411.730848586062
+      ],
+      "sample_requests": [
+        14757,
+        14527,
+        13769,
+        14167
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "tensekai",
+      "path": "/db/crud",
+      "sample_rps": [
+        649.708839874862,
+        645.7332312235253,
+        622.5557847443507,
+        637.2011107175324
+      ],
+      "sample_requests": [
+        6557,
+        6517,
+        6282,
+        6431
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "franken-worker",
+      "path": "/db/user",
+      "sample_rps": [
+        241.50141311489224,
+        240.0294342663918,
+        236.50985131258096,
+        236.1034744905488
+      ],
+      "sample_requests": [
+        2476,
+        2466,
+        2427,
+        2424
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "franken-worker",
+      "path": "/db/search",
+      "sample_rps": [
+        235.13027385520766,
+        239.01482223321335,
+        232.80200729660496,
+        234.3645503534771
+      ],
+      "sample_requests": [
+        2415,
+        2452,
+        2391,
+        2404
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "franken-worker",
+      "path": "/db/crud",
+      "sample_rps": [
+        54.25166430902467,
+        54.45237745528278,
+        53.98364187683848,
+        53.91183366546018
+      ],
+      "sample_requests": [
+        604,
+        608,
+        600,
+        600
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "cairo-fibers",
+      "path": "/db/user",
+      "sample_rps": [
+        4226.758693798954,
+        4217.9920787680785,
+        4294.735017016743,
+        4029.6523623559897
+      ],
+      "sample_requests": [
+        42328,
+        42233,
+        43001,
+        40358
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "cairo-fibers",
+      "path": "/db/search",
+      "sample_rps": [
+        4325.15922775028,
+        4389.737333768333,
+        4459.798003846424,
+        4503.433496066611
+      ],
+      "sample_requests": [
+        43314,
+        43958,
+        44658,
+        45098
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "cairo-fibers",
+      "path": "/db/crud",
+      "sample_rps": [
+        1888.343664384091,
+        1923.4696552464504,
+        1837.9892869885996,
+        1882.155515105387
+      ],
+      "sample_requests": [
+        18933,
+        19261,
+        18431,
+        18883
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "roadrunner",
+      "path": "/db/user",
+      "sample_rps": [
+        230.35460893559926,
+        231.80325022800798,
+        229.02276094968235,
+        228.87378618281846
+      ],
+      "sample_requests": [
+        2368,
+        2382,
+        2353,
+        2351
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "roadrunner",
+      "path": "/db/search",
+      "sample_rps": [
+        227.7927611549093,
+        230.1711094364313,
+        227.48446683279394,
+        225.97005891855574
+      ],
+      "sample_requests": [
+        2340,
+        2364,
+        2336,
+        2323
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493345,
+      "arm": "roadrunner",
+      "path": "/db/crud",
+      "sample_rps": [
+        53.53182230008814,
+        53.87411934895282,
+        53.290419643277865,
+        53.31011540656074
+      ],
+      "sample_requests": [
+        599,
+        600,
+        596,
+        596
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "tensekai",
+      "path": "/db/user",
+      "sample_rps": [
+        1399.870217043659,
+        1351.0482277601964,
+        1384.944971772146,
+        1352.6800689959491
+      ],
+      "sample_requests": [
+        14048,
+        13564,
+        13903,
+        13577
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "tensekai",
+      "path": "/db/search",
+      "sample_rps": [
+        1707.738947050916,
+        1726.0695338355702,
+        1740.7798598042493,
+        1729.953975191868
+      ],
+      "sample_requests": [
+        17121,
+        17308,
+        17457,
+        17359
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "tensekai",
+      "path": "/db/crud",
+      "sample_rps": [
+        823.5971357375694,
+        835.5385578397892,
+        844.8651399167591,
+        824.1520771712359
+      ],
+      "sample_requests": [
+        8291,
+        8412,
+        8506,
+        8295
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-fibers",
+      "path": "/db/user",
+      "sample_rps": [
+        3782.920803128437,
+        3825.145344336989,
+        3788.250650525089,
+        3715.703407527582
+      ],
+      "sample_requests": [
+        37881,
+        38299,
+        37932,
+        37213
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-fibers",
+      "path": "/db/search",
+      "sample_rps": [
+        4873.7469409232235,
+        4952.804368272964,
+        4893.438922162866,
+        4879.616742523205
+      ],
+      "sample_requests": [
+        48794,
+        49583,
+        48989,
+        48852
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-fibers",
+      "path": "/db/crud",
+      "sample_rps": [
+        1150.9662237178495,
+        1152.6230058179356,
+        1165.0183066482311,
+        1158.9205135807883
+      ],
+      "sample_requests": [
+        11531,
+        11585,
+        11701,
+        11628
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-reset",
+      "path": "/db/user",
+      "sample_rps": [
+        1515.0680320944136,
+        1517.8772710007142,
+        1536.7254467886025,
+        1555.8074178219651
+      ],
+      "sample_requests": [
+        15206,
+        15237,
+        15425,
+        15616
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-reset",
+      "path": "/db/search",
+      "sample_rps": [
+        1591.7834640440367,
+        1601.4370685650617,
+        1604.5090450411315,
+        1604.4103002643167
+      ],
+      "sample_requests": [
+        15976,
+        16072,
+        16104,
+        16105
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493622,
+      "arm": "cairo-reset",
+      "path": "/db/crud",
+      "sample_rps": [
+        772.350967802948,
+        760.7706642545832,
+        763.0187974946723,
+        769.946220843992
+      ],
+      "sample_requests": [
+        7775,
+        7668,
+        7694,
+        7760
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "tensekai",
+      "path": "/db/user",
+      "sample_rps": [
+        1020.5475279296742,
+        1020.6421287951646,
+        1019.5178495747845,
+        1015.2717778035909
+      ],
+      "sample_requests": [
+        10252,
+        10256,
+        10243,
+        10200
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "tensekai",
+      "path": "/db/search",
+      "sample_rps": [
+        1278.7186153534703,
+        1283.0771860270684,
+        1281.7268979729656,
+        1285.7139583360527
+      ],
+      "sample_requests": [
+        12835,
+        12882,
+        12872,
+        12904
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "tensekai",
+      "path": "/db/crud",
+      "sample_rps": [
+        617.4204287411835,
+        617.444884051461,
+        617.9930810933355,
+        617.8578148263483
+      ],
+      "sample_requests": [
+        6233,
+        6231,
+        6237,
+        6236
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-fibers",
+      "path": "/db/user",
+      "sample_rps": [
+        2743.665217351382,
+        2762.6065251437008,
+        2735.631672380368,
+        2734.4852813717594
+      ],
+      "sample_requests": [
+        27490,
+        27686,
+        27416,
+        27401
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-fibers",
+      "path": "/db/search",
+      "sample_rps": [
+        3265.3184271928126,
+        3238.9978980302094,
+        3276.7397293088993,
+        3241.8192790791927
+      ],
+      "sample_requests": [
+        32711,
+        32449,
+        32829,
+        32483
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-fibers",
+      "path": "/db/crud",
+      "sample_rps": [
+        1712.1745064680156,
+        1703.7454911400453,
+        1709.5502609171936,
+        1723.147100998889
+      ],
+      "sample_requests": [
+        17181,
+        17106,
+        17154,
+        17286
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-reset",
+      "path": "/db/user",
+      "sample_rps": [
+        2398.5254389409265,
+        2397.3118510147883,
+        2394.3145354404337,
+        2399.2350698716987
+      ],
+      "sample_requests": [
+        24049,
+        24036,
+        24002,
+        24051
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-reset",
+      "path": "/db/search",
+      "sample_rps": [
+        2546.8866154130383,
+        2557.3301600835603,
+        2545.162799146405,
+        2522.3505094579414
+      ],
+      "sample_requests": [
+        25531,
+        25632,
+        25515,
+        25285
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "job_id": 161551493678,
+      "arm": "cairo-reset",
+      "path": "/db/crud",
+      "sample_rps": [
+        1365.106662405855,
+        1351.4104182561978,
+        1339.3028925951853,
+        1339.2602411982898
+      ],
+      "sample_requests": [
+        13704,
+        13573,
+        13435,
+        13449
+      ],
+      "sample_errors": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

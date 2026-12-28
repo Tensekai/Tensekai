@@ -111,7 +111,7 @@ Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two 0.5 ms add
 | Laravel (RoadRunner comparison) | postgres Search | 5 ms | 🟢 1,430 | 235 | 228 |
 | Laravel (RoadRunner comparison) | postgres CRUD | 5 ms | 🟢 641 | 54 | 53 |
 
-The seven RoadRunner rows use three of five supplemental Laravel Isekai jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. The other two jobs examine Cairo database reset; the source run includes all configurations, whose isolation contracts differ. This table is a selection, not a universal ranking.
+The seven RoadRunner rows use three of five supplemental Laravel Isekai jobs from [CI 52241407212](https://github.com/Tensekai/Tensekai/actions/runs/52241407212) and compare the named configurations only. A dash means the competitor was not in that particular comparison; it is not an estimated result. The other two jobs examine Cairo database reset; the source run includes all configurations, whose isolation contracts differ. This table is a selection, not a universal ranking; see the [complete supplemental evidence](docs/benchmark-evidence/2026-12-28/SUPPLEMENTAL.md).
 
 ### Benchmark methodology
 
