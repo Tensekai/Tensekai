@@ -1,0 +1,112 @@
+name: Stage signed v0.3.0 GitHub release (draft only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tensekai-github-release-staging
+  cancel-in-progress: false
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require approved stable tag and successful exact artifact runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse 'v0.3.0^{commit}')" = 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+          for run in 52251970785 52257891248 52260206242 52255315395; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e '.conclusion=="success"'
+          done
+          if gh release view v0.3.0 >/dev/null 2>&1; then echo "Release already exists; refusing to overwrite"; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: v0.3.0-unsigned-release-staging
+          run-id: 52251970785
+          github-token: ${{ github.token }}
+          path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-debian-candidates
+          run-id: 52257891248
+          github-token: ${{ github.token }}
+          path: noble
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-resolute-deb
+          run-id: 52260206242
+          github-token: ${{ github.token }}
+          path: resolute
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-ubuntu2604
+          run-id: 52255315395
+          github-token: ${{ github.token }}
+          path: ubuntu2604
+      - name: Preserve exact qualified assets and distro identity
+        run: |
+          set -euo pipefail
+          mkdir assets
+          python3 - <<'PY'
+          import pathlib,json,hashlib,shutil
+          base=pathlib.Path('staging')
+          out=pathlib.Path('assets')
+          m=json.loads((base/'staging-manifest.json').read_text())
+          assert m['tag']=='v0.3.0' and m['frozen_core']=='94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+          for group,folder in ((m['archives'],'archives'),(m['packages'],'packages')):
+              for entry in group:
+                  src=base/folder/entry['filename']
+                  assert hashlib.sha256(src.read_bytes()).hexdigest()==entry['sha256']
+                  shutil.copyfile(src,out/src.name)
+                  sh=src.with_name(src.name+'.sha256')
+                  if sh.is_file():shutil.copyfile(sh,out/sh.name)
+          for file in ('qualification.json','version-map.json','staging-manifest.json'):
+              shutil.copyfile(base/file,out/file)
+          PY
+          for suite in noble resolute; do
+            pkg="$suite/tensekai_0.3.0-1_amd64.deb"
+            test "$(dpkg-deb -f "$pkg" Version)" = 0.3.0-1
+            test "$(dpkg-deb -f "$pkg" Maintainer)" = "Tensekai maintainers <info@tensekai.dev>"
+            cp "$pkg" "assets/tensekai_0.3.0-1_${suite}_amd64.deb"
+          done
+          archive=$(find ubuntu2604 -name tensekai-linux-x86_64.tar.gz -type f)
+          (cd "$(dirname "$archive")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          cp "$archive" assets/tensekai-linux-ubuntu-26.04-x86_64.tar.gz
+      - name: Sign final asset checksums with the project archive key
+        env:
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          [[ "$FINGERPRINT" =~ ^[A-F0-9]{40}$ ]]
+          umask 077
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$SIGNING_PASSPHRASE" > "$GNUPGHOME/pass"
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --import
+          unset SIGNING_KEY SIGNING_PASSPHRASE
+          gpg --batch --export "$FINGERPRINT" > assets/archive-keyring.gpg
+          (cd assets; sha256sum * > "$RUNNER_TEMP/SHA256SUMS")
+          cp "$RUNNER_TEMP/SHA256SUMS" assets/SHA256SUMS
+          gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --local-user "$FINGERPRINT" --armor --detach-sign --output assets/SHA256SUMS.asc assets/SHA256SUMS
+          gpgv --keyring "$PWD/assets/archive-keyring.gpg" assets/SHA256SUMS.asc assets/SHA256SUMS
+          (cd assets; sha256sum -c SHA256SUMS)
+      - name: Create draft only (not public announcement)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Tensekai v0.3.0 — frozen PHP 8.5.14 default runtime. Exact qualification and distribution artifacts; signed APT repository for Ubuntu 24.04 and 26.04, Docker variants targeting PHP 8.1–8.6, AppImage and native package candidates. Release notes and reproducible benchmark links will be finalized before publication. Verify the project archive fingerprint and SHA256SUMS signature before installation.
+          NOTES
+          gh release create v0.3.0 --draft --verify-tag --title "Tensekai v0.3.0" --notes-file "$RUNNER_TEMP/notes.md" assets/*
+          gh release view v0.3.0 --json isDraft,isPrerelease,url,assets --jq '{draft:.isDraft,url,assets:[.assets[].name]}'
