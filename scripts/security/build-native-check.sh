@@ -32,11 +32,13 @@ mkdir "$artifact"
 cp target/release/tensekai-runtime "$artifact/tensekai-runtime"
 cp "$prefix/bin/php" "$artifact/php"
 cp "$root/.build/distro-native/php-$TENSEKAI_PHP_VERSION/LICENSE" "$artifact/PHP-LICENSE"
+if [[ -f "$root/.build/distro-native/php-$TENSEKAI_PHP_VERSION/Zend/LICENSE" ]]; then cp "$root/.build/distro-native/php-$TENSEKAI_PHP_VERSION/Zend/LICENSE" "$artifact/ZEND-LICENSE"; fi
 git rev-parse HEAD > "$artifact/core-sha.txt"
 printf '%s\n' 'probe-owner-integration' > "$artifact/core-feature.txt"
 printf '%s\n' "$TENSEKAI_PHP_VERSION" > "$artifact/php-version.txt"
 printf '%s\n' "$TENSEKAI_PHP_SHA256" > "$artifact/php-source-sha256.txt"
 printf '%s\n' 'ENGINEERING O2/ThinLTO; not PGO or production-qualified' > "$artifact/build-profile.txt"
 (cd "$artifact"; sha256sum tensekai-runtime php PHP-LICENSE core-sha.txt core-feature.txt php-version.txt php-source-sha256.txt build-profile.txt > SHA256SUMS)
+if [[ -f "$artifact/ZEND-LICENSE" ]]; then (cd "$artifact"; sha256sum ZEND-LICENSE >> SHA256SUMS); fi
 TENSEKAI_CORE_ARTIFACT="$artifact" bash scripts/build.sh
 cp "$artifact/build-profile.txt" dist/native-build-profile.txt

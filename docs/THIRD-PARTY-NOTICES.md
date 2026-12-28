@@ -1,7 +1,22 @@
-# Third-party notice status
+# Third-party notices and v0.3.0 distribution erratum
 
-The original Tensekai source is MIT licensed. The embedded PHP/Zend runtime and other incorporated software are subject to their own licenses. This page does not relicense any upstream code or certify legal compliance.
+The original Tensekai source is MIT licensed. PHP, Zend Engine and other incorporated components retain their own applicable licenses and copyright notices. No endorsement by their publishers is implied.
 
-The frozen v0.3.0 tag and signed artifacts remain unchanged. An audit of the actual released archives, packages, AppImage and container images is in progress; license notices and exact source versions will be checked individually. Any required artifact correction will use a separately recorded release revision rather than replacing signed bytes.
+**Published artifact audit:** [CI 52311776552](https://github.com/Tensekai/Tensekai/actions/runs/52311776552) verified the original signed release checksums and inspected the archive, Debian/RPM/Arch, AppImage and six Docker images without installing them. All contain PHP and Tensekai notices; no separate Zend notice was present. For PHP 8.1–8.5 the upstream Zend Engine License was separate; PHP 8.6.1 uses a combined BSD-3-Clause notice. The original v0.3.0 tag and signed bytes are unchanged. This erratum supplies the exact PHP and Zend upstream texts while a separately versioned corrected distribution is prepared. It does not certify complete third-party compliance.
 
-Upstream sources: [PHP releases](https://www.php.net/releases/), [PHP source and license](https://github.com/php/php-src), [Tensekai license](../LICENSE). The installed server's logs remain on the operator's system.
+| Embedded PHP | Original PHP license | Original Zend license |
+| --- | --- | --- |
+| 8.1.34 | [Exact upstream text](../licenses/upstream/php-8.1.34/LICENSE) | [Exact upstream text](../licenses/upstream/php-8.1.34/ZEND-LICENSE) |
+| 8.2.37 | [Exact upstream text](../licenses/upstream/php-8.2.37/LICENSE) | [Exact upstream text](../licenses/upstream/php-8.2.37/ZEND-LICENSE) |
+| 8.3.38 | [Exact upstream text](../licenses/upstream/php-8.3.38/LICENSE) | [Exact upstream text](../licenses/upstream/php-8.3.38/ZEND-LICENSE) |
+| 8.4.29 | [Exact upstream text](../licenses/upstream/php-8.4.29/LICENSE) | [Exact upstream text](../licenses/upstream/php-8.4.29/ZEND-LICENSE) |
+| 8.5.14 | [Exact upstream text](../licenses/upstream/php-8.5.14/LICENSE) | [Exact upstream text](../licenses/upstream/php-8.5.14/ZEND-LICENSE) |
+| 8.6.1 | [Exact upstream text](../licenses/upstream/php-8.6.1/LICENSE) | Included in combined license |
+
+Source references: [PHP release source tags](https://github.com/php/php-src/tags), [PHP licensing policy and subsequent license options](https://www.php.net/license/). These are original upstream notices from the indicated tags; see the official policy for use under subsequent license versions. Other incorporated dependencies must retain their own notices; that inventory remains in progress.
+
+This product includes PHP software, freely available from <http://www.php.net/software/>.
+
+This product includes the Zend Engine, freely available at http://www.zend.com.
+
+The Zend Engine is freely available at http://www.zend.com.

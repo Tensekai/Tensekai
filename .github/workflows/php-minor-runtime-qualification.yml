@@ -94,11 +94,13 @@ jobs:
           cp target/release/tensekai-runtime runtime-artifact/
           cp "$RUNNER_TEMP/sdk/bin/php" runtime-artifact/php
           cp "$RUNNER_TEMP/native-sdk/php-$TENSEKAI_PHP_VERSION/LICENSE" runtime-artifact/PHP-LICENSE
+          if [[ -f "$RUNNER_TEMP/native-sdk/php-$TENSEKAI_PHP_VERSION/Zend/LICENSE" ]]; then cp "$RUNNER_TEMP/native-sdk/php-$TENSEKAI_PHP_VERSION/Zend/LICENSE" "runtime-artifact/ZEND-LICENSE"; fi
           printf '%s\n' probe-owner-integration > runtime-artifact/core-feature.txt
           git rev-parse HEAD > runtime-artifact/core-sha.txt
           printf '%s\n' "$TENSEKAI_PHP_VERSION" > runtime-artifact/php-version.txt
           printf '%s\n' "$TENSEKAI_PHP_SHA256" > runtime-artifact/php-source-sha256.txt
           (cd runtime-artifact; sha256sum tensekai-runtime php PHP-LICENSE core-feature.txt core-sha.txt php-version.txt php-source-sha256.txt > SHA256SUMS)
+          if [[ -f "runtime-artifact/ZEND-LICENSE" ]]; then (cd "runtime-artifact"; sha256sum ZEND-LICENSE >> SHA256SUMS); fi
           if "$RUNNER_TEMP/sdk/bin/php" -n -r 'exit(PHP_VERSION_ID < 80500 ? 0 : 1);'; then
             opcache="$("$PHP_CONFIG" --extension-dir)/opcache.so"
             test -f "$opcache"

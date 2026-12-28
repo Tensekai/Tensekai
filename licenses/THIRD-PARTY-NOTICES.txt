@@ -1,0 +1,15 @@
+Tensekai original source: MIT (TENSEKAI-LICENSE).
+The PHP-LICENSE file contains the license from the exact embedded PHP source.
+Where applicable, ZEND-LICENSE contains the separate Zend Engine license.
+Bundled components retain their respective rights and notices.
+
+This product includes PHP software, freely available from <http://www.php.net/software/>.
+This product includes the Zend Engine, freely available at http://www.zend.com.
+The Zend Engine is freely available at http://www.zend.com.
+
+No third-party endorsement is implied.
+Upstream source and licensing policy:
+https://github.com/php/php-src
+https://www.php.net/license/
+Distribution notice inventory and errata:
+https://github.com/Tensekai/Tensekai/blob/main/docs/THIRD-PARTY-NOTICES.md

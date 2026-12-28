@@ -219,11 +219,13 @@ cp "$CARGO_TARGET_DIR/release/tensekai-runtime" "$results/runtime/tensekai-runti
 cp "$prefix/bin/php" "$results/runtime/php"
 cp "$root/control-target/release/tensei-http-probe" "$results/runtime/tensei-http-probe"
 cp "$root/php-$version/LICENSE" "$results/runtime/PHP-LICENSE"
+if [[ -f "$root/php-$version/Zend/LICENSE" ]]; then cp "$root/php-$version/Zend/LICENSE" "$results/runtime/ZEND-LICENSE"; fi
 printf '%s\n' "$core_feature" > "$results/runtime/core-feature.txt"
 git rev-parse HEAD > "$results/runtime/core-sha.txt"
 printf '%s\n' "$version" > "$results/runtime/php-version.txt"
 printf '%s\n' "$source_sha" > "$results/runtime/php-source-sha256.txt"
 (cd "$results/runtime"; sha256sum tensekai-runtime php tensei-http-probe PHP-LICENSE core-feature.txt core-sha.txt php-version.txt php-source-sha256.txt > SHA256SUMS)
+if [[ -f "$results/runtime/ZEND-LICENSE" ]]; then (cd "$results/runtime"; sha256sum ZEND-LICENSE >> SHA256SUMS); fi
 if [[ -n "${TENSEKAI_PGO_OPCACHE_PATH:-}" ]]; then
   opcache="$TENSEKAI_PGO_OPCACHE_PATH"
   nm -a "$opcache" > "$results/opcache-symbols.txt"

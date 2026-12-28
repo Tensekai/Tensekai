@@ -27,7 +27,16 @@ ln -s ../lib/tensekai/tensekai "$payload/usr/bin/tensekai"
 sed 's|/opt/tensekai/current/tensekai-kami|/usr/lib/tensekai/tensekai-kami|; /^# Standalone layout/d' deployment/tensekai.service.example > "$payload/usr/lib/systemd/system/tensekai.service"
 sed 's|/opt/tensekai/tensekai|/usr/bin/tensekai|' deployment/tensekai-acme-renew.service > "$payload/usr/lib/systemd/system/tensekai-acme-renew.service"
 install -m 0644 deployment/tensekai-acme-renew.timer "$payload/usr/lib/systemd/system/tensekai-acme-renew.timer"
-install -m 0644 LICENSE "$source/licenses/PHP-LICENSE" "$payload/usr/share/licenses/tensekai/"
+install -m 0644 LICENSE "$payload/usr/share/licenses/tensekai/"
+for notice in "$source"/licenses/*; do install -m 0644 "$notice" "$payload/usr/share/licenses/tensekai/"; done
+if grep -q "The PHP License, version 3.01" "$source/licenses/PHP-LICENSE"; then
+    test -s "$source/licenses/ZEND-LICENSE"
+    php_license_id="PHP-3.01 AND LicenseRef-Zend-2.00"
+elif grep -q "The PHP Group and Contributors" "$source/licenses/PHP-LICENSE" && grep -q "Redistribution and use in source and binary forms" "$source/licenses/PHP-LICENSE"; then
+    php_license_id="BSD-3-Clause"
+else
+    echo "Unrecognized PHP license; review required" >&2; exit 1
+fi
 "$source/tensekai-kami" installer check "$payload/usr/lib/tensekai" "$expected" >/dev/null
 python3 packaging/native-distro/adapt-lifecycle.py "$backend" "$tmp/scripts"
 for f in "$tmp/scripts/"*; do sh -n "$f"; done
@@ -41,7 +50,7 @@ Name: tensekai
 Version: $rpm_version
 Release: $rpm_release
 Summary: Native isolated PHP application server
-License: MIT AND PHP-3.01
+License: MIT AND $php_license_id
 BuildArch: x86_64
 Source0: payload.tar.gz
 Requires: systemd, coreutils, shadow-utils, hostname
@@ -101,7 +110,7 @@ pkgver=$arch_version
 pkgrel=$arch_release
 pkgdesc='Native isolated PHP application server'
 arch=('x86_64')
-license=('MIT' 'PHP-3.01')
+license=('MIT' '$php_license_id')
 depends=('systemd' 'coreutils' 'shadow' 'inetutils' 'gcc-libs' 'openssl' 'curl' 'libxml2' 'oniguruma' 'icu' 'postgresql-libs' 'libzip' 'libjpeg-turbo' 'libpng' 'freetype2' 'libsodium' 'sqlite')
 options=('!strip' '!debug')
 install=tensekai.install

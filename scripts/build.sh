@@ -73,6 +73,25 @@ cp -r docs/manual dist/tensekai-linux-x86_64/docs/
 cp docs/TENSEKAI-NATIVE-ROADMAP.md dist/tensekai-linux-x86_64/docs/
 mkdir -p dist/tensekai-linux-x86_64/licenses
 cp "$license" dist/tensekai-linux-x86_64/licenses/PHP-LICENSE
+# Preserve the separate upstream Zend notice for legacy PHP versions.
+# The exact pinned texts also allow repackaging originally qualified artifacts.
+php_version="$("$cli" -n -r 'echo PHP_VERSION;')"
+notice_dir="dist/tensekai-linux-x86_64/licenses"
+rm -f "$notice_dir/ZEND-LICENSE"
+if grep -q 'The PHP License, version 3.01' "$license"; then
+  if [[ -f "$(dirname "$license")/ZEND-LICENSE" ]]; then
+    cp "$(dirname "$license")/ZEND-LICENSE" "$notice_dir/ZEND-LICENSE"
+  elif [[ -f "$(dirname "$license")/Zend/LICENSE" ]]; then
+    cp "$(dirname "$license")/Zend/LICENSE" "$notice_dir/ZEND-LICENSE"
+  else
+    pinned="licenses/upstream/php-$php_version"
+    cmp "$license" "$pinned/LICENSE"
+    test -s "$pinned/ZEND-LICENSE"
+    cp "$pinned/ZEND-LICENSE" "$notice_dir/ZEND-LICENSE"
+  fi
+  test -s "$notice_dir/ZEND-LICENSE"
+fi
+cp licenses/THIRD-PARTY-NOTICES.txt "$notice_dir/THIRD-PARTY-NOTICES.txt"
 cp LICENSE dist/tensekai-linux-x86_64/licenses/TENSEKAI-LICENSE
 # Record dynamic system dependencies; only Zend/PHP itself is statically linked.
 ldd "$binary" > dist/tensekai-linux-x86_64/system-libraries.txt
