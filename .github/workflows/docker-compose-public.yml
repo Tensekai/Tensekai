@@ -1,0 +1,45 @@
+name: Public Docker Compose smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/docker-compose-public.yml
+      - examples/docker-compose/**
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1.34', '8.2.37', '8.3.38', '8.4.29', '8.5.14', '8.6.1']
+    timeout-minutes: 12
+    env:
+      DOCKER_CONFIG: ${{ runner.temp }}/tensekai-public-docker-config
+      PHP_VERSION: ${{ matrix.php }}
+    defaults:
+      run:
+        working-directory: examples/docker-compose
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull anonymously and run the documented example
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$DOCKER_CONFIG"
+          sed -i "s/:0.3.0-php8.5.14/:0.3.0-php${PHP_VERSION}/" compose.yaml
+          docker compose config --quiet
+          docker compose pull
+          docker compose up -d
+          response=$(curl --silent --show-error --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 4 http://127.0.0.1:8080/)
+          test "$response" = "Tensekai with PHP ${PHP_VERSION}"
+          docker compose exec -T web /opt/tensekai/php-cli -v | tee php-version.txt
+          grep -F "PHP ${PHP_VERSION}" php-version.txt
+          echo "COMPOSE_PUBLIC_SMOKE_OK ${PHP_VERSION}"
+      - name: Show logs and remove test containers
+        if: always()
+        run: |
+          docker compose logs --no-color web || true
+          docker compose down --remove-orphans
