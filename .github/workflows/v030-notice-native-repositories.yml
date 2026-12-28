@@ -1,0 +1,65 @@
+name: Notice-only signed RPM and Arch repository lifecycle
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-notice-native-repositories.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            dockerfile: Arch.Dockerfile
+            original: tensekai-0.3.0-1-x86_64.pkg.tar.zst
+            corrected: tensekai-0.3.0-2-x86_64.pkg.tar.zst
+            test: native-distro-signed-arch.sh
+          - distro: fedora44
+            dockerfile: Fedora.Dockerfile
+            original: tensekai-0.3.0-1.x86_64.rpm
+            corrected: tensekai-0.3.0-2.x86_64.rpm
+            test: native-distro-signed-rpm.sh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-notice-correction-${{ matrix.distro }}
+          run-id: 52324152194
+          github-token: ${{ github.token }}
+          path: corrected
+      - name: Verify the original signature and exact qualified correction digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ matrix.original }}
+          CORRECTED: ${{ matrix.corrected }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern "$ORIGINAL" --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          (cd release; test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD; gpg --import archive-keyring.gpg; gpg --verify SHA256SUMS.asc SHA256SUMS; awk -v f="$ORIGINAL" '$2==f {print; n++} END {if(n!=1) exit 1}' SHA256SUMS | sha256sum -c -)
+          test -f "corrected/$CORRECTED"
+          test "$(sha256sum "corrected/$CORRECTED"|cut -d' ' -f1)" = "$(cut -d' ' -f1 corrected/native-candidate.sha256)"
+      - name: Signed disposable native repository install, upgrade, reject unsigned index, reinstall
+        env:
+          DISTRO: ${{ matrix.distro }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          ORIGINAL: ${{ matrix.original }}
+          CORRECTED: ${{ matrix.corrected }}
+          TEST: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          docker build --pull -f "packaging/native-distro/$DOCKERFILE" -t "notice-repo:$DISTRO" packaging/native-distro
+          if [[ "$DISTRO" == fedora44 ]]; then
+            printf '%s\n' 'FROM notice-repo:fedora44' 'RUN dnf -y install createrepo_c gnupg2 && dnf clean all' | docker build -t notice-repo:fedora44 -
+          fi
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION=8.5.14 "notice-repo:$DISTRO" bash -c 'set -euo pipefail; bash "tests/$1" "/work/release/$2" "/work/corrected/$3" 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44; test -f /usr/share/licenses/tensekai/rust-dependencies/source-dependencies.cdx.json; echo SIGNED_NATIVE_NOTICE_PRESENT' bash "$TEST" "$ORIGINAL" "$CORRECTED"
