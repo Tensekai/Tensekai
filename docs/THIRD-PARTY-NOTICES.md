@@ -24,3 +24,13 @@ The Zend Engine is freely available at http://www.zend.com.
 ## Rust dependency review
 
 [CI 52314845008](https://github.com/Tensekai/Tensekai/actions/runs/52314845008) inventories 286 resolved source packages from the frozen runtime and Kami locks. This is a conservative Cargo dependency resolution, not a binary linkage attestation. Five registry crates lacked notice files at the package root. Their downloaded crate checksums were checked against the frozen lock, and their exact VCS revision's upstream notice files are preserved in [the supplemental notices](../licenses/rust-upstream/sources.json). The collected full inventory must be incorporated into and verified in the corrected distributions; system libraries, embedded extensions and frontend dependencies also remain separate review scopes.
+
+## Correction candidate — distribution revision 2 (not yet published)
+
+The notice-only revision preserves the frozen runtime, CLI, service and original installed payload. It adds the recovered Zend and Rust source notices and the exact upstream PHP source-notice inventory for the six supported release versions (verified official source tags in [CI 52325642498](https://github.com/Tensekai/Tensekai/actions/runs/52325642498)). The PHP inventory collects upstream notice files outside test fixtures; inline copyrights and linkage require separate review. The source inventory is not a legal certification.
+
+* [Archive and Debian correction candidate](https://github.com/Tensekai/Tensekai/actions/runs/52326187075).
+* [RPM and Arch original payload equality and actual install/upgrade](https://github.com/Tensekai/Tensekai/actions/runs/52326187051).
+* [APT correction install/upgrade](https://github.com/Tensekai/Tensekai/actions/runs/52327017143), [signed DNF/pacman repositories](https://github.com/Tensekai/Tensekai/actions/runs/52327017181), [AppImage correction](https://github.com/Tensekai/Tensekai/actions/runs/52327016714).
+
+Original v0.3.0 release checksums and tags are not overwritten. The distribution revision is staged separately; the runtime source and embedded PHP versions are unchanged. Website browser dependency notices are generated from the modules actually rendered into client chunks, not from all build dependencies.

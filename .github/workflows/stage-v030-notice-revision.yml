@@ -1,0 +1,104 @@
+name: Stage signed v0.3.0 distribution correction revision 2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tensekai-distribution-notice-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require exact successful qualification runs and immutable core tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse 'v0.3.0^{commit}')" = 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+          for id in 52325642498 52326187075 52326187051 52327017143 52327017181 52327016714 52327016827; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e '.conclusion=="success"'
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: notice-correction-candidate
+          run-id: 52326187075
+          github-token: ${{ github.token }}
+          path: archives
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-notice-correction-*
+          run-id: 52326187051
+          github-token: ${{ github.token }}
+          path: native
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-notice-correction
+          run-id: 52327016714
+          github-token: ${{ github.token }}
+          path: appimage
+      - name: Assemble exact candidate payloads with clean distribution filenames
+        run: |
+          set -euo pipefail
+          mkdir assets
+          python3 - <<'PY'
+          import json,pathlib,hashlib,shutil
+          out=pathlib.Path("assets")
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          proof=json.loads(pathlib.Path("archives/notice-candidate-proof.json").read_text())
+          records=[]
+          for row in proof["records"]:
+              src=pathlib.Path("archives")/row["candidate"]
+              assert sha(src)==row["sha256"]
+              name=src.name.replace("-notice-candidate","")
+              shutil.copy2(src,out/name)
+              records.append({"filename":name,"sha256":sha(out/name),"source_run":52326187075})
+          assert len(records)==9
+          for directory,pattern in [("native-notice-correction-arch","*.pkg.tar.zst"),("native-notice-correction-fedora44","*.rpm")]:
+              base=pathlib.Path("native")/directory
+              files=list(base.glob(pattern));assert len(files)==1
+              p=files[0];expected=(base/"native-candidate.sha256").read_text().split()[0]
+              assert sha(p)==expected
+              shutil.copy2(p,out/p.name)
+              records.append({"filename":p.name,"sha256":sha(p),"source_run":52326187051})
+          base=pathlib.Path("appimage");files=list(base.glob("*.AppImage"));assert len(files)==1
+          p=files[0];assert sha(p)==(base/(p.name+".sha256")).read_text().split()[0]
+          shutil.copy2(p,out/p.name)
+          records.append({"filename":p.name,"sha256":sha(p),"source_run":52327016714})
+          assert len(records)==12
+          (out/"distribution-revision.json").write_text(json.dumps({"core_tag":"v0.3.0","core_commit":"94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44","distribution_revision":2,"scope":"Notice-only correction. Original executable payload retained. Signed staging, not publication. Source notice inventory is not binary linkage attestation.","qualification":{"archive_deb":52326187075,"native":52326187051,"apt":52327017143,"native_signed_repos":52327017181,"appimage":52327016714,"docker":52327016827,"php_source":52325642498},"assets":records},indent=2)+"\n")
+          PY
+      - name: Sign staging checksums with the current project archive key
+        env:
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          test "$FINGERPRINT" = E838057B812A0773D5804EA58302BE8D184F49AD
+          test -n "$SIGNING_KEY" && test -n "$SIGNING_PASSPHRASE"
+          umask 077
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$SIGNING_PASSPHRASE" > "$GNUPGHOME/pass"
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --import
+          unset SIGNING_KEY SIGNING_PASSPHRASE
+          gpg --batch --with-colons --list-secret-keys "$FINGERPRINT" | awk -F: '$1=="fpr"{print $10; exit}' | grep -Fx "$FINGERPRINT"
+          gpg --batch --export "$FINGERPRINT" > assets/archive-keyring.gpg
+          (cd assets; sha256sum -- * > SHA256SUMS.tmp; mv SHA256SUMS.tmp SHA256SUMS)
+          gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --local-user "$FINGERPRINT" --digest-algo SHA256 --armor --detach-sign --output assets/SHA256SUMS.asc assets/SHA256SUMS
+          (cd assets; gpgv --keyring "$PWD/archive-keyring.gpg" SHA256SUMS.asc SHA256SUMS; sha256sum -c SHA256SUMS)
+          chmod -R a+rX assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-v030-distribution-revision-2
+          path: assets/
+          retention-days: 30
+          if-no-files-found: error
