@@ -44,7 +44,10 @@ win. Show absolute RPS in every comparator column and directly link raw
 results; put p95/p99, CPU and memory in adjacent detailed tables if the main
 table would be too wide. Colors must be accompanied by a textual legend so
 they are not the only signal. Document significant differences in behavior
-and isolation.
+and isolation. For Laravel Isekai, document the standard hot router and the
+optional compiled route cache separately; do not silently compare mismatched
+route-cache configurations between warm-worker competitors. Keep a separate
+compiled-route performance result and the unchanged compatibility contract.
 
 README and website must use the same verified dataset and source version
 rather than manually maintaining different benchmark claims. Final numbers

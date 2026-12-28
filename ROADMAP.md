@@ -262,9 +262,15 @@ Historical configurations are evidence, not instructions for a current installat
    equivalent CPU/load methodology). Current 2-CPU result is 5,180 RPS;
    differences in test harness and runtime must be isolated by same-run
    historical and intermediate artifact comparisons and commit bisection.
-   No publication until the production runtime recovers the verified target
-   without weakening isolation; rerun affected qualification gates. After
-   this, also measure native Laravel Rust/Go with equivalent DB workloads.
+   Root cause isolated in the benchmark/deployment route configuration: the
+   exact final K128/Kage+ runtime with stock Laravel's warm in-memory router
+   recorded 28,663 RPS versus 17,450 with compiled route cache, same runner,
+   four repeats, zero errors ([evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md)).
+   Confirm this on the original paired probe CPU/load methodology; keep
+   compiled routes supported, report both modes, and match the same route
+   policy for every worker comparator. No publication until qualification
+   and all affected gates pass. Then measure native Laravel Rust/Go with
+   equivalent DB workloads.
  Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
