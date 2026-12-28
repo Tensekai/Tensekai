@@ -1,0 +1,119 @@
+name: Publish separately signed notice-corrected Linux distribution revision 2
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-v030-distribution-r2.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tensekai-distribution-r2-publication
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-v030-distribution-revision-2
+          run-id: 52329813044
+          github-token: ${{ github.token }}
+          path: assets
+      - name: Verify signed exact artifacts and publish a distinct non-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse 'v0.3.0^{commit}')" = 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+          for id in 52329813044 52330811050 52331615275 52331302902; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e '.conclusion=="success"'
+          done
+          (
+            cd assets
+            test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
+            gpgv --keyring "$PWD/archive-keyring.gpg" SHA256SUMS.asc SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          tag=dist-v0.3.0-r2
+          target=97c615d5dc090c2669068b320ee54372a0958715
+          git merge-base --is-ancestor "$target" HEAD
+          if gh release view "$tag" >/dev/null 2>&1; then
+            mkdir existing
+            gh release download "$tag" --dir existing --pattern SHA256SUMS --pattern SHA256SUMS.asc
+            cmp assets/SHA256SUMS existing/SHA256SUMS
+            cmp assets/SHA256SUMS.asc existing/SHA256SUMS.asc
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Separate **distribution revision 2** of the signed Tensekai v0.3.0 runtime. No runtime executable or original release asset was replaced. The Linux archives, Ubuntu packages, Fedora RPM, Arch package and AppImage include corrected Zend, PHP source-component and Rust dependency notice inventories. Core release commit: `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44`. Native package revision: `0.3.0-2`.
+
+          Verify the project archive fingerprint and the detached signature on SHA256SUMS before installing. Review the third-party notice inventory in your selected artifact; it is a source-scope inventory and not a universal legal or binary-linkage certification.
+
+          Qualification: [signed staging](https://github.com/Tensekai/Tensekai/actions/runs/52329813044), [exact staged Linux repositories](https://github.com/Tensekai/Tensekai/actions/runs/52331615275), [AppImage](https://github.com/Tensekai/Tensekai/actions/runs/52327016714), [six Docker candidates](https://github.com/Tensekai/Tensekai/actions/runs/52327016827), [Docker system notices](https://github.com/Tensekai/Tensekai/actions/runs/52331302902). Original v0.3.0 release and benchmark provenance remain intact.
+          NOTES
+          gh release create "$tag" --target "$target" --title 'Tensekai v0.3.0 — distribution revision 2' --latest=false --notes-file "$RUNNER_TEMP/notes.md" assets/*
+          gh release view "$tag" --json tagName,isDraft,url,assets
+  stage-pages:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-linux-repository-pages-staging
+          run-id: 52330811050
+          github-token: ${{ github.token }}
+          path: pages
+      - run: |
+          (cd pages; sha256sum -c REPOSITORY-SHA256SUMS)
+          test -z "$(find pages -type l -print -quit)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+  deploy-pages:
+    needs: stage-pages
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+  public-check:
+    needs: deploy-pages
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-linux-repository-pages-staging
+          run-id: 52330811050
+          github-token: ${{ github.token }}
+          path: stage
+      - name: Check exact persistent signed public repository indexes and installable packages
+        run: |
+          set -euo pipefail
+          base=https://tensekai.github.io/Tensekai
+          for file in apt/archive-keyring.gpg apt/noble/dists/noble/InRelease apt/resolute/dists/resolute/InRelease rpm/archive-keyring.asc rpm/tensekai.repo rpm/fedora/44/x86_64/repodata/repomd.xml rpm/fedora/44/x86_64/repodata/repomd.xml.asc arch/archive-keyring.asc arch/x86_64/tensekai.db arch/x86_64/tensekai.db.sig; do
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 "$base/$file" -o "$RUNNER_TEMP/public"
+            cmp "stage/$file" "$RUNNER_TEMP/public"
+          done
+          for file in apt/noble/pool/main/t/tensekai/tensekai_0.3.0-2_amd64.deb apt/resolute/pool/main/t/tensekai/tensekai_0.3.0-2_amd64.deb rpm/fedora/44/x86_64/tensekai-0.3.0-2.x86_64.rpm arch/x86_64/tensekai-0.3.0-2-x86_64.pkg.tar.zst; do
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 "$base/$file" -o "$RUNNER_TEMP/public"
+            cmp "stage/$file" "$RUNNER_TEMP/public"
+          done
+          echo EXACT_SIGNED_LINUX_REPOSITORIES_PUBLIC
