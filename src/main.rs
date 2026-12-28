@@ -1642,8 +1642,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{tensekai_runtime::mysql_wire::enable_fixed32_fail_fast();}
     let dynamic_pg=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1");
-    if dynamic_pg&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
-        return Err("automatic PostgreSQL pool is restricted to the standalone Classic experiment".into());
+    let dynamic_mysql=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1");
+    let dynamic_db=dynamic_pg||dynamic_mysql;
+    if dynamic_db&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
+        return Err("automatic database pools are restricted to the standalone Classic experiment".into());
     }
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
@@ -1689,10 +1691,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
     let dynamic_generation=Arc::new(AtomicU64::new(0));
-    if dynamic_pg{tensekai_runtime::db_scope::configure(dynamic_generation.clone())?;}
+    if dynamic_db{tensekai_runtime::db_scope::configure(dynamic_generation.clone())?;}
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
         (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
-        (None,_) if dynamic_pg=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
+        (None,_) if dynamic_db=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
         (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
         (None,None)=>None,
     };
@@ -1755,7 +1757,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         (Some(Arc::new(CiSnapshotBridge{generation:p.generation.clone(),qualified_generation,permit,benchmark_lock_control})),false)
         }
     }else{(None,false)};
-    let deploy_gate=if dynamic_pg{
+    let deploy_gate=if dynamic_db{
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::for_observer(w.clone())))
     }else if deploy_control.is_some(){
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::new(w.clone())))
