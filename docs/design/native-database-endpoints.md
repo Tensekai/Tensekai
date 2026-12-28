@@ -1,0 +1,32 @@
+# Database endpoint pooling experiment (not a shipped feature)
+
+## Operator and application contract
+
+One logical private host per actual upstream DB instance, using the ordinary engine port when an independent private address is available. For example, an operator may map tensekai-db.internal (hostname chosen by operator) to a MySQL listener on a private interface on port 3306, and PostgreSQL on port 5432. Existing upstream listeners must remain unchanged; fail if the proposed listener conflicts. A satellite does not define a separate named pool or duplicate the application's database credentials.
+
+The application supplies its normal driver DSN, username, password, database and driver options. For PHP, evaluate a host-only alias intercepted by the embedded native path first. The administrator maps the alias to an approved upstream instance. A different host continues to use the ordinary stock driver. A general driver-compatible private protocol endpoint for Go, Node, Python and other clients is a separate experimental transport, not a requirement on the embedded fast path. Its additional handshake/transport cost must be measured.
+
+The current explicitly configured per-profile native pools are retained as an optional existing mechanism. Application-provided credentials do not belong in the administrator's pool configuration or in log/metric labels. Server-side physical resource budgets remain administrator policy, distinct from client connection/retry settings.
+
+## Safety and lifecycle requirements
+
+- Partition physical connection ownership by backend engine and instance, isolated application/satellite scope, exact authenticated identity, database, and all connection options affecting protocol/session semantics. Never lease a physical session to another identity or application scope merely because the host matches.
+- Establish upstream authentication before admitting a new identity, reject wrong credentials for both cold and warm requests, and never fall back to direct networking for a reserved pool alias after failure. Use an approved fixed upstream, not application-controlled arbitrary destinations. No publicly exposed broker by default.
+- No plaintext credentials in configuration or logs for dynamic identities. Keep transient sensitive material only for the necessary upstream authentication; bound credential/session lifetime. Define and test password rotation, revoked access and generation invalidation; never accept stale credentials after the supported invalidation boundary. Do not replay authentication proofs or use a shared privileged database account.
+- Bound the global number of physical sockets (idle + active + pending connect/reset), identity count, waiting requests and resource lifetime. Expire idle identities. Do not accumulate one unconstrained pool for every arbitrary failed login.
+- Retain the existing confirmed MySQL reset, schema and collation checks and PostgreSQL rollback/DISCARD ALL lifecycle. Failed reset, unsupported protocol/options, cancellation, disconnect and stale backend must destroy or retire the lease. No replay of application requests.
+- For a real wire endpoint, implement protocol-correct authentication over a protected private connection with verified certificates where applicable. Preserve client driver behavior in the qualified modes; don't require clients to disable certificate validation or silently downgrade authentication. Because authentication and transport differ materially from embedded PDO, qualify and document this path independently.
+- Kantei: provision tenant-specific DB accounts/grants; phpMyAdmin signs in as the tenant DB account and only shows databases granted to that account. Do not run tenant browsing with a server admin account. One MySQL server can host many distinct logical databases.
+
+## Admission, fixtures and measurements
+
+Run isolated CI services using disposable credentials only. Test two independently provisioned users/databases in one backend with alternating requests within a satellite, and separately across satellites; verify actual identity, schema, data and privileges. Test cold and warm wrong credentials, password change/revocation with explicit invalidation, no shared session variables, tables or transactions after reuse, streaming/cancellation, capacity and many invalid identities. No weakening of admission or reset.
+
+Paired benchmark on same runner: ordinary direct host vs embedded alias vs optional protocol endpoint; same client, upstream instance, SQL queries, response verification, concurrency, connection lifetime and physical cap. Measure no-added-delay and realistic 5ms added database latency, RPS/p95/p99, errors, PSS, connection creation/reuse and reset counts. Run MySQL and PostgreSQL separately. A transport-only relay baseline is not evidence of pooling. Keep the existing release behavior until qualified; publish no universal performance or security claims.
+
+## Current engineering order
+
+1. Implement and validate the embedded dynamic alias per backend, initially explicit opt-in. Shared physical-capacity and bounded authenticated identity registry.
+2. Validate MySQL and PostgreSQL on ordinary native PHP with current full cleanup policies, including Classic/Isekai multiple applications and the 1% regression target. Retain configured-profile mode.
+3. Evaluate the private wire endpoint separately with non-PHP clients and appropriate authentication; choose the default only after matched measurements.
+4. Document only actually supported connection modes, deploy configuration, scope and recovery. Kantei provisioner remains separate.
