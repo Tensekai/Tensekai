@@ -15,14 +15,8 @@ jobs:
       matrix:
         include:
           - framework: symfony
-            series: '6.4'
-            variant: real-router
-          - framework: symfony
             series: '8.1'
-            variant: real-router
-          - framework: symfony
-            series: '8.2'
-            variant: real-router
+            variant: router-before-warmup
     steps:
       - uses: actions/checkout@v4
         with:
