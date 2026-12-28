@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Historical implementation checkpoints](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/TLS-ROTATION.md)
 
-The automated HTTPS/TLS/ACME macroarea passed full CI and the closing benchmark on 2026-12-10, including controlled Pebble real HTTP-01/ARI issuance and live supervisor activation. Public Let's Encrypt staging on an operator-controlled domain, deployed systemd timers, actual external provider delivery and final security audit remain open. Later sections retain implementation-phase descriptions for historical context; the closing verification supersedes their candidate/CI-pending status. This is not a production-ready release.
+The automated HTTPS/TLS/ACME macroarea passed full CI and the closing benchmark on 2026-12-10, including controlled Pebble real HTTP-01/ARI issuance and live supervisor activation. The exact v0.3.0 signed Ubuntu APT package subsequently passed the native dual HTTP/HTTPS and ACME timer lifecycle gates; the project host has been installed via APT and serves HTTPS with a production Let's Encrypt certificate following native staging verification. The installed opt-in renewal timer is active; a future real renewal has not yet been observed. External notification provider delivery and independent security review remain separate. Later sections retain implementation-phase descriptions for historical context; the closing verification and current APT status supersede their candidate/CI-pending status. This is not independent certification for every public deployment.
 
 ## Manual certificates
 
@@ -39,7 +39,7 @@ sudo systemctl enable --now tensekai-acme-renew.timer
 sudo journalctl -u tensekai-acme-renew.service
 ```
 
-The timer unit files must first be copied into /etc/systemd/system, paths checked; installer automation is pending. renew-all checks enrolled sites, isolates per-site failure and reports aggregate exit status. Current policy candidate changes timer to hourly with jitter. Older verified checkpoint uses 30 days before expiry and twice-daily timer.
+The qualified v0.3.0 Ubuntu APT package already installs the timer and service units, stopped by default. Confirm their presence and paths before enabling. On historical standalone installs, verify and install the provided example units yourself. renew-all checks enrolled sites, isolates per-site failure and reports aggregate exit status. Current policy candidate changes timer to hourly with jitter. Older verified checkpoint uses 30 days before expiry and twice-daily timer.
 
 Candidate root policy, one-line inline TOML:
 

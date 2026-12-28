@@ -49,7 +49,7 @@ An Isekai is a separate prewarmed PHP execution world: a Fiber with its own requ
 
 ### Isekai benchmark — requests per second
 
-Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two shorter-latency Laravel/MySQL read paths are slower. All Tensekai responses were valid. This comparison does not claim superiority over all persistent PHP runtimes.
+Tensekai leads FrankenPHP Worker on **48/50 measured paths**. The two 0.5 ms added-latency Laravel/MySQL read and search paths are slower. All Tensekai responses were valid. This comparison does not claim superiority over all persistent PHP runtimes.
 
 | Framework | Workload | DB delay | Tensekai | FrankenPHP Worker | RoadRunner |
 |---|---|---|---:|---:|---:|
@@ -143,7 +143,7 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | PHP lifecycle | Fresh request lifecycle | Prewarmed worlds; mandatory restoration |
 | Application changes | Normally none | Compatible Maseki and Madosho |
 | Concurrency | PHP owner threads | Owner threads + worlds, cooperative eligible SQL waits |
-| Good starting point | Shared hosting, legacy PHP, WordPress | Qualified Laravel, Symfony and framework-free PHP applications on the matching runtime |
+| Good starting point | Ordinary PHP applications and WordPress | Qualified Laravel, Symfony and framework-free PHP applications on the matching runtime |
 
 A single site can serve ordinary PHP, static assets and separate Isekai applications; admission is checked per eligible entrypoint. A streaming route has to be explicitly declared in Madosho for Isekai; ordinary Classic streaming and static file delivery do not require this declaration. See the manual for qualified configuration limits.
 
