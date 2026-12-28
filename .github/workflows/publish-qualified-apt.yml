@@ -1,0 +1,96 @@
+name: Publish signed qualified APT repositories
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tensekai-apt-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify frozen stable release and successful packaging qualifications
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse 'v0.3.0^{commit}')" = 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52257891248" | jq -e '.conclusion=="success" and .head_sha=="181b7e56b752c2fbd354db36556b348ae70f1dba"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52260206242" | jq -e '.conclusion=="success" and .head_sha=="a799b5bc2031186f8bc96c96468c69d390944866"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-debian-candidates
+          run-id: 52257891248
+          github-token: ${{ github.token }}
+          path: packages/noble
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-resolute-deb
+          run-id: 52260206242
+          github-token: ${{ github.token }}
+          path: packages/resolute
+      - name: Verify exact stable package identity and provenance
+        run: |
+          set -euo pipefail
+          for suite in noble resolute; do
+            pkg="packages/$suite/tensekai_0.3.0-1_amd64.deb"
+            test -f "$pkg"
+            test "$(dpkg-deb -f "$pkg" Version)" = 0.3.0-1
+            test "$(dpkg-deb -f "$pkg" Maintainer)" = "Tensekai maintainers <info@tensekai.dev>"
+            tmp=$(mktemp -d)
+            dpkg-deb -x "$pkg" "$tmp"
+            jq -e '.release=="94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44"' "$tmp/usr/lib/tensekai/release-manifest.json"
+            rm -rf "$tmp"
+          done
+      - name: Sign two independent native APT suites
+        env:
+          SIGNING_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          [[ "$FINGERPRINT" =~ ^[A-F0-9]{40}$ ]]
+          test -n "$SIGNING_KEY" && test -n "$SIGNING_PASSPHRASE"
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev gnupg
+          umask 077
+          export GNUPGHOME=$(mktemp -d)
+          export TENSEKAI_APT_SIGNING_PASSPHRASE_FILE="$GNUPGHOME/signing-passphrase"
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$SIGNING_PASSPHRASE" > "$TENSEKAI_APT_SIGNING_PASSPHRASE_FILE"
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --pinentry-mode loopback --passphrase-file "$TENSEKAI_APT_SIGNING_PASSPHRASE_FILE" --import
+          unset SIGNING_KEY SIGNING_PASSPHRASE
+          gpg --batch --with-colons --list-secret-keys "$FINGERPRINT" | awk -F: '$1=="fpr"{print $10; exit}' | grep -Fx "$FINGERPRINT"
+          mkdir -p pages/apt
+          for suite in noble resolute; do
+            bash scripts/package-apt-repository.sh "$PWD/pages/apt/$suite" "$suite" "$FINGERPRINT" "packages/$suite/tensekai_0.3.0-1_amd64.deb"
+          done
+          cmp pages/apt/noble/archive-keyring.gpg pages/apt/resolute/archive-keyring.gpg
+          install -m 0644 pages/apt/noble/archive-keyring.gpg pages/apt/archive-keyring.gpg
+          cat > pages/index.html <<'HTML'
+          <!doctype html><html lang="en"><meta charset="utf-8"><title>Tensekai APT archive</title><h1>Tensekai signed APT archive</h1><p>Ubuntu 24.04 (noble) and 26.04 (resolute). See the <a href="https://github.com/Tensekai/Tensekai">official installation instructions</a>.</p></html>
+          HTML
+          chmod -R a+rX pages
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
