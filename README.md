@@ -151,7 +151,7 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. The [v0.3.0 release](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) also contains signed-checksum standalone, AppImage, RPM and Arch artifacts. Inclusion in official distribution package repositories is separate.
+The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (distribution revision `0.3.0-2`) (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. The [notice-corrected distribution revision](https://github.com/Tensekai/Tensekai/releases/tag/dist-v0.3.0-r2) provides signed-checksum standalone, AppImage, RPM and Arch artifacts without changing the originally published v0.3.0 payload. Inclusion in official distribution package repositories is separate.
 
 ### Ubuntu APT installation
 
@@ -168,14 +168,14 @@ Review port availability and the generated configuration before explicitly start
 
 ### Docker and Docker Compose
 
-For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images and their aliases are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) and [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai), with [identical verified manifest digests](https://github.com/Tensekai/Tensekai/actions/runs/52299825562). Start with `docker pull tensekai/tensekai:0.3.0` (PHP 8.5.14).
+For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images and their aliases are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) and [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai), with [identical verified revision-2 manifest digests](https://github.com/Tensekai/Tensekai/actions/runs/52339325570). Start with `docker pull tensekai/tensekai:0.3.0-r2` (PHP 8.5.14). The notice correction retains the original runtime bytes; the original immutable tags remain available.
 
 For a local PHP project with an `htdocs/index.php` and a `Madosho` containing `isekai = false`, place this `compose.yaml` in the project root:
 
 ```yaml
 services:
   web:
-    image: tensekai/tensekai:0.3.0
+    image: tensekai/tensekai:0.3.0-r2
     platform: linux/amd64
     ports:
       - "127.0.0.1:8080:8080"
@@ -189,7 +189,7 @@ curl -f http://127.0.0.1:8080/
 docker compose down
 ```
 
-The [complete example](examples/docker-compose/) contains all three files and was [tested with all six public PHP images](https://github.com/Tensekai/Tensekai/actions/runs/52289493864).
+The [complete example](examples/docker-compose/) contains all three files. The original example was [tested with all six public PHP images](https://github.com/Tensekai/Tensekai/actions/runs/52289493864).
 
 ### Standalone evaluation (v0.3.0)
 
@@ -199,10 +199,14 @@ For example, download the verified PHP 8.5.14 standalone package and checksum:
 
 ```sh
 mkdir "$HOME/tensekai-8.5.14" && cd "$HOME/tensekai-8.5.14"
-BASE=https://github.com/Tensekai/Tensekai/releases/download/v0.3.0
+BASE=https://github.com/Tensekai/Tensekai/releases/download/dist-v0.3.0-r2
 curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz"
-curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz.sha256"
-sha256sum -c tensekai-linux-x86_64.tar.gz.sha256 && tar -xzf tensekai-linux-x86_64.tar.gz
+curl -fLO "$BASE/SHA256SUMS"
+curl -fLO "$BASE/SHA256SUMS.asc"
+curl -fLO "$BASE/archive-keyring.gpg"
+test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
+gpgv --keyring "$PWD/archive-keyring.gpg" SHA256SUMS.asc SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS && tar -xzf tensekai-linux-x86_64.tar.gz
 cd tensekai-linux-x86_64
 ./tensekai version
 ```

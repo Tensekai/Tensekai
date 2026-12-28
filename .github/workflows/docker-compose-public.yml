@@ -30,7 +30,7 @@ jobs:
           export DOCKER_CONFIG="$RUNNER_TEMP/tensekai-public-docker-config"
           mkdir -p "$DOCKER_CONFIG"
           if [[ "$PHP_VERSION" != 8.5.14 ]]; then
-            sed -i "s|image: tensekai/tensekai:0.3.0$|image: tensekai/tensekai:0.3.0-php${PHP_VERSION}|" compose.yaml
+            sed -i "s|image: tensekai/tensekai:0.3.0-r2$|image: tensekai/tensekai:0.3.0-r2-php${PHP_VERSION}|" compose.yaml
           fi
           docker compose config --quiet
           docker compose pull

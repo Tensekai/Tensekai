@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [Runnable Compose example](../../examples/docker-compose/README.md)
 
-Tensekai v0.3.0 images include the exact qualified native PHP runtime, matching
+Tensekai v0.3.0 distribution revision 2 images include the exact qualified native PHP runtime, matching
 PHP CLI and OPcache. They are built on Ubuntu 24.04 for Linux amd64. They run
 as uid/gid 10001 with Docker's standard security profile for Classic. A
 byte-only TCP relay maps container port 8080 to the internal native
@@ -15,24 +15,23 @@ managed multi-satellite hosting package or production benchmark topology.
 Use Docker Engine with the Compose v2 plugin on a qualified Linux amd64 host.
 The [GHCR package](https://github.com/Tensekai/Tensekai/pkgs/container/tensekai)
 contains the six exact images from the [publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52264082146).
-The same images are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai).
-All 14 tags and aliases were verified anonymously with identical manifest digests
-in the [mirror workflow](https://github.com/Tensekai/Tensekai/actions/runs/52299825562).
+The notice-corrected revision is also public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai).
+The six corrected version tags, the default revision tag, and moving aliases were verified anonymously with identical manifest digests in the [revision 2 publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52339325570). Original v0.3.0 immutable tags remain unchanged. The runtime is byte-identical; only the bundled notice inventory changed.
 No registry login is required to pull. Pin the exact version tag for
 reproducible local development.
 
 | PHP | Exact image tag |
 | --- | --- |
-| 8.1.34 | `0.3.0-php8.1.34` |
-| 8.2.37 | `0.3.0-php8.2.37` |
-| 8.3.38 | `0.3.0-php8.3.38` |
-| 8.4.29 | `0.3.0-php8.4.29` |
-| 8.5.14 (default) | `0.3.0-php8.5.14` |
-| 8.6.1 | `0.3.0-php8.6.1` |
+| 8.1.34 | `0.3.0-r2-php8.1.34` |
+| 8.2.37 | `0.3.0-r2-php8.2.37` |
+| 8.3.38 | `0.3.0-r2-php8.3.38` |
+| 8.4.29 | `0.3.0-r2-php8.4.29` |
+| 8.5.14 (default) | `0.3.0-r2-php8.5.14` |
+| 8.6.1 | `0.3.0-r2-php8.6.1` |
 
 Image repository: `tensekai/tensekai` (Docker Hub).
 Alternatively use `ghcr.io/tensekai/tensekai` with the same tag.
-`latest` and `0.3.0` reference the PHP 8.5.14 image at publication;
+`latest` and `0.3.0-r2` reference the PHP 8.5.14 corrected image at publication;
 `php8.1` through `php8.6` are moving minor aliases. PHP 8.1 is upstream
 end-of-life; technical compatibility is not security maintenance.
 Do not use unsupported legacy PHP for public workloads. Native arm64 and
@@ -41,8 +40,8 @@ untested Docker Desktop configurations are not claimed qualified.
 ## 1. Try the bundled static page
 
 ```sh
-docker pull tensekai/tensekai:0.3.0
-docker run --rm -p 127.0.0.1:8080:8080 tensekai/tensekai:0.3.0
+docker pull tensekai/tensekai:0.3.0-r2
+docker run --rm -p 127.0.0.1:8080:8080 tensekai/tensekai:0.3.0-r2
 ```
 
 Open http://127.0.0.1:8080/ or use `curl -f http://127.0.0.1:8080/` in another
@@ -66,7 +65,7 @@ File `compose.yaml`:
 ```yaml
 services:
   web:
-    image: tensekai/tensekai:0.3.0
+    image: tensekai/tensekai:0.3.0-r2
     platform: linux/amd64
     ports:
       - "127.0.0.1:8080:8080"
@@ -166,7 +165,7 @@ start, inspect the logs, mount paths, readable application files, platform
 and port ownership rather than relaxing isolation. The exact image has no
 host PHP or PHP-FPM dependency. Qualification measured default-profile
 static and Classic behavior and separate registered Isekai state-reset
-tests for all six PHP versions. The documented read-only bind-mount Compose
+tests for all six PHP versions. The original documented read-only bind-mount Compose
 example additionally passed anonymous pulls, HTTP PHP version responses and
 matching CLI checks for each of the six tags on GitHub Ubuntu Linux amd64
 runners. This verifies local development, not a new production qualification.
