@@ -6,7 +6,18 @@ The signed v0.3.0 APT repository is available for Ubuntu 24.04 LTS (noble) and U
 
 ## Install from the signed APT repository
 
-These commands apply to a new supported amd64 Ubuntu installation. They install the project archive key only for the Tensekai repository. Review the verified key fingerprint before proceeding; no other APT sources are changed. The setup deliberately does not use a remote install script or disable signature verification.
+For Ubuntu 24.04/26.04 amd64 with `curl` available:
+
+```sh
+curl -fsSLo install.sh https://tensekai.dev/install.txt
+sudo bash install.sh
+```
+
+Inspect the downloaded script before executing it with administrator privileges. It refuses unsupported distributions and conflicting setup, pins the repository signing key, and installs via APT without starting or enabling Tensekai. Both supported releases and repeat installation passed [CI](https://github.com/Tensekai/Tensekai/actions/runs/52318066683). If curl is absent, install it using your distribution package manager first. To update later, use APT, not the bootstrap script.
+
+### Advanced manual setup
+
+The individual commands below install the project archive key only for the Tensekai repository. Review the verified key fingerprint before proceeding; no other APT sources are changed. Signature verification remains enabled.
 
 ```sh
 sudo apt update

@@ -155,15 +155,16 @@ The standard Linux installation is Tensekai as the primary web server, with Kami
 
 ### Ubuntu APT installation
 
-Follow the [signed APT installation guide](docs/manual/installer.md#install-from-the-signed-apt-repository) to add the release key and repository once, then:
+Install from the signed project APT repository in two commands (Ubuntu 24.04 or 26.04, amd64, with `curl` available):
 
 ```sh
-sudo apt update
-sudo apt install tensekai
-tensekai version
+curl -fsSLo install.sh https://tensekai.dev/install.txt
+sudo bash install.sh
 ```
 
-Review port availability and the generated configuration before explicitly starting the service. For native HTTPS and additional virtual hosts, see the [TLS manual](docs/manual/tls.md) and [configuration reference](docs/manual/configuration.md). The APT channel is hosted by Tensekai, not the official Ubuntu archive.
+The first command downloads a reviewable script; inspect it before running it as root. It checks the OS and architecture, pins the archive signing key, refuses conflicting configuration and installs through APT without starting the service. [Automated first-install and repeat-install proof](https://github.com/Tensekai/Tensekai/actions/runs/52318066683). See the [manual APT installation guide](docs/manual/installer.md#advanced-manual-setup) for individual commands and updates.
+
+Review port availability and the generated configuration before explicitly starting the service with `sudo systemctl start tensekai.service`. For native HTTPS and additional virtual hosts, see the [TLS manual](docs/manual/tls.md) and [configuration reference](docs/manual/configuration.md). The APT channel is hosted by Tensekai, not the official Ubuntu archive.
 
 ### Docker and Docker Compose
 
