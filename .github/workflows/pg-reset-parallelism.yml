@@ -19,17 +19,30 @@ jobs:
           ref: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
           path: _training_adapter
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-php-upstream
+          run-id: 52159839758
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/verified-php-upstream
       - name: Install exact build toolchain
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           bash scripts/ci-noble-libpq.sh
           sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev wrk iproute2 time
-          rustup component add llvm-tools-preview
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools-preview
       - name: Full default PGO release build, no publication
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          TENSEKAI_PHP_VERSION: '8.5.14'
+          TENSEKAI_PHP_SHA256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+          TENSEKAI_PHP_SOURCE_ARCHIVE: ${{ runner.temp }}/verified-php-upstream/php.tar.xz
         run: |
           set -euo pipefail
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          test -f "$TENSEKAI_PHP_SOURCE_ARCHIVE"
           bash scripts/build.sh
+          test "$(dist/tensekai-linux-x86_64/php-cli -n -r 'echo PHP_VERSION;')" = 8.5.14
           test "$(cat benchmark-results/probe-product-pgo/runtime/core-sha.txt)" = "$GITHUB_SHA"
           (cd benchmark-results/probe-product-pgo/runtime; sha256sum -c SHA256SUMS)
           cmp benchmark-results/probe-product-pgo/runtime/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-runtime
