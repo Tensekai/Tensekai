@@ -6,6 +6,12 @@ set -euo pipefail
 dest="$1"; suite="$2"; fingerprint="$3"; shift 3
 [[ "$suite" =~ ^[a-z][a-z0-9-]{0,31}$ && "$fingerprint" =~ ^[A-Fa-f0-9]{40}$ ]]
 [[ "$dest" = /* && ! -e "$dest" && ! -L "$dest" ]]
+sign_args=()
+if [[ -n "${TENSEKAI_APT_SIGNING_PASSPHRASE_FILE:-}" ]]; then
+    passfile="$TENSEKAI_APT_SIGNING_PASSPHRASE_FILE"
+    [[ "$passfile" = /* && -f "$passfile" && ! -L "$passfile" && "$(stat -c '%a:%u' "$passfile")" == "600:$(id -u)" ]]
+    sign_args=(--pinentry-mode loopback --passphrase-file "$passfile")
+fi
 parent="$(dirname "$dest")"
 [[ -d "$parent" ]]
 tmp="$(mktemp -d "$parent/.apt-snapshot.XXXXXXXX")"
@@ -34,9 +40,9 @@ done
         -o APT::FTPArchive::Release::Components="main" \
         release "dists/$suite" > Release.tmp
     mv Release.tmp "dists/$suite/Release"
-    gpg --batch --yes --local-user "$fingerprint" --digest-algo SHA256 \
+    gpg --batch --yes "${sign_args[@]}" --local-user "$fingerprint" --digest-algo SHA256 \
         --clearsign --output "dists/$suite/InRelease" "dists/$suite/Release"
-    gpg --batch --yes --local-user "$fingerprint" --digest-algo SHA256 \
+    gpg --batch --yes "${sign_args[@]}" --local-user "$fingerprint" --digest-algo SHA256 \
         --detach-sign --output "dists/$suite/Release.gpg" "dists/$suite/Release"
     gpg --batch --export "$fingerprint" > archive-keyring.gpg
     test -s archive-keyring.gpg

@@ -1,0 +1,21 @@
+name: Exact final supplemental runtime comparison
+on:
+  push:
+    branches: [integration/final-release-benchmark-prepared]
+    paths:
+      - .github/workflows/final-release-supplemental-run.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  additional:
+    uses: ./.github/workflows/frozen-additional-runtime.yml
+    with:
+      qualification_run: '52227878526'
+      comparator_run: '52237442682'
+  cairo-reset:
+    uses: ./.github/workflows/frozen-cairo-reset.yml
+    with:
+      qualification_run: '52227878526'
+      comparator_run: '52237442682'

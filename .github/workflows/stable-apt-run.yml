@@ -1,0 +1,15 @@
+name: Stable APT candidate v0.3.0 (Noble)
+on:
+  push:
+    branches: [integration/stable-distribution-20261228]
+    paths: [.github/workflows/stable-apt-run.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apt:
+    uses: ./.github/workflows/stable-distribution-apt-qualification.yml
+    with:
+      core_tag: v0.3.0
+      maintainer_email: info@tensekai.dev

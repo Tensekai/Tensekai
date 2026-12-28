@@ -1,0 +1,53 @@
+name: Frozen benchmark reporting fixture validation (no performance measurement)
+on:
+  push:
+    branches: [integration/final-release-benchmark-prepared]
+    paths:
+      - 'benchmarks/final-matched.py'
+      - 'benchmarks/final-report.py'
+      - '.github/workflows/final-benchmark-report-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax and synthetic report accounting (not a benchmark)
+        run: |
+          set -euo pipefail
+          python3 -m py_compile benchmarks/final-matched.py benchmarks/final-report.py
+          python3 tests/verify-release-qualification.py
+          python3 - <<'PY'
+          import json, pathlib, tempfile, subprocess
+          root=pathlib.Path(tempfile.mkdtemp())
+          inp=root/'input'; inp.mkdir()
+          out=root/'output'
+          first=None
+          n=0
+          for f in ('laravel','symfony'):
+              for m in ('classic','isekai'):
+                  cases=[('none',0)]+[(d,l) for d in ('mysql','postgres') for l in ((5000,) if m=='classic' else (500,1000,2000,5000))]
+                  for d,l in cases:
+                      arms=('tensekai','nginx-fpm','apache-fpm','franken-classic') if m=='classic' else ('tensekai','franken-worker')
+                      summary=[]
+                      for idx,arm in enumerate(arms):
+                          bad=1 if arm=='apache-fpm' else 0
+                          val=(100.0,90.0,110.0,80.0)[idx]
+                          summary.append(dict(arm=arm,path='/synthetic',rps=val,errors=bad,warmup_errors=0,requests=100,p95_us=500,p99_us=900,cpu_us_per_response=10,pss_kib=1000,cgroup_peak_bytes=1000000,paired_rps_ratio_to_tensekai=val/100))
+                      case=dict(core_sha='synthetic',adapter_sha='synthetic-'+f,framework=f,mode=m,driver=d,added_db_delay_us=l,route_configuration='stock warm router; neutral package and service manifests' if f=='laravel' and m=='isekai' else 'conventional compiled route cache',summary=summary)
+                      folder=inp/str(n);folder.mkdir();p=folder/'summary.json';p.write_text(json.dumps(case));n+=1
+                      first=first or p
+          assert n==24
+          subprocess.run(['python3','benchmarks/final-report.py',str(inp),str(out)],check=True)
+          board=(out/'leaderboard.md').read_text()
+          assert '## Classic Mode' in board and '## Isekai Mode' in board and '⚠ 110.00 (1 errors)' in board and '🟢 90.00' in board,board
+          report=(out/'report.md').read_text()
+          assert 'Warmup errors' in report and '| NO |' in report,report
+          case=json.loads(first.read_text());case['summary'][0]['errors']=1;first.write_text(json.dumps(case))
+          assert subprocess.run(['python3','benchmarks/final-report.py',str(inp),str(out/'reject')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+          print('Synthetic accounting validation passed; no performance samples produced.')
+          PY

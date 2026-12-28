@@ -32,6 +32,9 @@ on:
       kage_source_sha:
         type: string
         default: ''
+      kage_approved_exception:
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -57,6 +60,7 @@ jobs:
           APPIMAGE_SHA: ${{ inputs.appimage_source_sha }}
           KAGE_RUN: ${{ inputs.kage_qualification_run }}
           KAGE_SHA: ${{ inputs.kage_source_sha }}
+          KAGE_EXCEPTION: ${{ inputs.kage_approved_exception }}
         run: |
           set -euo pipefail
           [[ "$CORE" =~ ^[0-9a-f]{40}$ && "$RUN_ID" =~ ^[0-9]+$ ]]
@@ -83,6 +87,7 @@ jobs:
             git cat-file -e "$NATIVE_DIRECT_SHA^{commit}"
             args+=(--native-direct-run "$NATIVE_DIRECT_RUN" --native-direct-sha "$NATIVE_DIRECT_SHA")
           fi
+          if [[ "$KAGE_EXCEPTION" == true ]]; then args+=(--kage-approved-exception); fi
           python3 scripts/verify-release-qualification.py "${args[@]}"
       - name: Build exact shared comparator images and record complete versions
         run: |
@@ -208,7 +213,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-${{ matrix.framework }}
-          ref: ${{ matrix.framework == 'laravel' && '81b70ebcfbaf1384ad6fc2be3f71a53091a64d59' || 'd5afea309e3e4d7c264597b12f523e22c8e990bc' }}
+          ref: ${{ matrix.framework == 'laravel' && 'bd54f444561ccb7707043dd598c3ba52ebffa2b8' || 'd5afea309e3e4d7c264597b12f523e22c8e990bc' }}
           path: _adapter
           persist-credentials: false
       - uses: actions/download-artifact@v4

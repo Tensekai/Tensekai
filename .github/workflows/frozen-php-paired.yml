@@ -1,0 +1,80 @@
+name: Frozen runtime plain PHP paired Classic and Isekai
+on:
+  workflow_call:
+    inputs:
+      qualification_run:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [nosql, mysql5, pg5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
+          path: _php_maseki
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: ${{ inputs.qualification_run }}
+          github-token: ${{ github.token }}
+          path: candidate-archive
+      - name: Verify exact qualified runtime and CLI
+        run: |
+          set -euo pipefail
+          mkdir -p runtime results
+          (cd candidate-archive; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          tar -xzf candidate-archive/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          jq -e '.release == "94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44"' runtime/release-manifest.json
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Start isolated indexed MySQL fixture
+        if: matrix.workload == 'mysql5'
+        run: |
+          docker run -d --name tensekai-fixture-db --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+          for i in {1..90}; do docker exec tensekai-fixture-db mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+          docker exec tensekai-fixture-db mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'CREATE TABLE plain_items(id integer PRIMARY KEY,n integer NOT NULL); INSERT INTO plain_items VALUES(42,42);'
+      - name: Start disposable PostgreSQL indexed fixture
+        if: matrix.workload == 'pg5'
+        run: |
+          docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections=200
+          for i in {1..60}; do docker exec tensekai-fixture-db pg_isready -h127.0.0.1 -p15432 -Utensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h127.0.0.1 -p15432 -Utensekai_ci -dtensekai_ci -c 'CREATE TABLE plain_items(id integer PRIMARY KEY,n integer NOT NULL); INSERT INTO plain_items VALUES(42,42),(43,43),(44,44);'
+      - name: Four matched repetitions C64 with every response validated
+        run: |
+          set -euo pipefail
+          python3 -m py_compile benchmarks/plain-php-stock-paired.py benchmarks/plain-php-stock-paired-pg.py
+          test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
+          if [[ "${{ matrix.workload }}" == pg5 ]]; then
+            trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+            bash scripts/probe-db-delay.sh apply postgres 5000
+            DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/plain-php-stock-paired-pg.py "$PWD/runtime" "$PWD/_php_maseki" "$PWD/results" pg5
+            exit 0
+          fi
+          if [[ "${{ matrix.workload }}" == mysql5 ]]; then
+            trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+            bash scripts/probe-db-delay.sh apply mysql 5000
+          fi
+          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u benchmarks/plain-php-stock-paired.py "$PWD/runtime" "$PWD/_php_maseki" "$PWD/results" "${{ matrix.workload }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-php-stock-paired-${{ matrix.workload }}
+          path: results

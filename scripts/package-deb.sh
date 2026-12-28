@@ -10,6 +10,13 @@ version="$1"; expected="$2"
 dpkg --validate-version "$version"
 [[ "$version" =~ ^[0-9][A-Za-z0-9.+~:-]*$ && "$version" != *:* ]]
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+# A public maintainer address must be explicitly supplied for stable builds.
+maintainer_email="${TENSEKAI_RELEASE_MAINTAINER_EMAIL:-maintainers@invalid.example}"
+[[ "$maintainer_email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]
+if [[ "${TENSEKAI_REQUIRE_PUBLIC_MAINTAINER:-0}" == 1 ]]; then
+    [[ "$maintainer_email" != *@invalid.example && "$maintainer_email" != *@example.com && "$maintainer_email" != *@example.org && "$maintainer_email" != *@example.net ]]
+fi
+maintainer="Tensekai maintainers <$maintainer_email>"
 source="$root/dist/tensekai-linux-x86_64"
 "$source/tensekai-kami" installer check "$source" "$expected" >/dev/null
 mkdir -p "$root/dist"
@@ -35,11 +42,11 @@ for f in preinst postinst prerm postrm; do
 done
 install -m 0644 LICENSE "$pkg/usr/share/doc/tensekai/copyright"
 install -m 0644 "$source/licenses/PHP-LICENSE" "$pkg/usr/share/doc/tensekai/PHP-LICENSE"
-cat > "$tmp/debian/control" <<'EOF'
+cat > "$tmp/debian/control" <<EOF
 Source: tensekai
 Section: httpd
 Priority: optional
-Maintainer: Tensekai maintainers <maintainers@invalid.example>
+Maintainer: $maintainer
 Standards-Version: 4.6.2
 
 Package: tensekai
@@ -51,9 +58,6 @@ if [[ -f "$pkg/usr/lib/tensekai/opcache.so" ]]; then elf_args+=(-e"$pkg/usr/lib/
 deps="$(cd "$tmp" && dpkg-shlibdeps -O "${elf_args[@]}")"
 deps="$(printf '%s\n' "$deps" | sed -n 's/^shlibs:Depends=//p')"
 [[ -n "$deps" ]]
-# Placeholder maintainer is for development artifacts; set verified release
-# maintainer metadata before official publishing.
-maintainer="$(printf '%s' 'Tensekai maintainers <maintainers@invalid.example>')"
 cat > "$pkg/DEBIAN/control" <<EOF
 Package: tensekai
 Version: $version

@@ -30,4 +30,42 @@ assert len(m.verify_native([job(n,"failure" if ", direct)" in n else "success") 
 try:m.verify_native([job(n,"failure" if n=="unchanged-core" else "success") for n in native],True)
 except SystemExit:pass
 else:raise AssertionError("unverified native repair accepted")
+# Green native jobs plus a separately verified Kage replacement. The
+# replacement name can enter this helper only after the exact replication
+# manifest, original failure, complete green successor and artifacts checks.
+kage=next(n for n in names if n.startswith("kage-plus / matched (matched-laravel,"))
+all_names=names+native[1:]
+original=[job(n,"failure" if n==kage else "success") for n in all_names]
+good=[j for j in original if j["conclusion"]=="success"]
+m.verify_original_completion({"conclusion":"failure"},original,good,{kage})
+all_green=[job(n) for n in all_names]
+m.verify_original_completion({"conclusion":"success"},all_green,all_green,set())
+for info,jobs,verified,repaired in (
+    ({"conclusion":"failure"},original,good,set()),
+    ({"conclusion":"failure"},original+[job("unexpected", "failure")],good,{kage}),
+    ({"conclusion":"failure"},[j for j in original if j["name"]!="inventory / rustsec"],good,{kage}),
+    ({"conclusion":"failure"},[dict(j,conclusion="cancelled") if j["name"]==kage else j for j in original],good,{kage}),
+    ({"conclusion":"failure"},[dict(j,conclusion="failure") if j["name"]=="inventory / rustsec" else j for j in original],good,{kage}),
+    ({"conclusion":"success"},original,good,{kage}),
+):
+    try:m.verify_original_completion(info,jobs,verified,repaired)
+    except SystemExit:pass
+    else:raise AssertionError("unverified failure accepted")
 print("TENSEKAI_RELEASE_QUALIFICATION_AGGREGATOR_TEST_OK")
+
+import copy
+report={"passes":False,"blocks":{k:{"within_performance_budget":v} for k,v in zip(("original","replication-a","replication-b"),(False,False,True))},
+        "pooled":[{"route":route,"rps_ratio":1.0,"p99_ratio":1.0,"pss_ratio":.59,
+                   "pairs":[{"rps_ratio":1.0,"p99_ratio":1.0,"pss_ratio":.59} for _ in range(15)]}
+                  for route in ("/probe?bench=1","/db/user")]}
+assert len(m.verify_kage_exception_report(report))==2
+for mutation in ("missing","ratio","security","strict"):
+    bad=copy.deepcopy(report)
+    if mutation=="missing":bad["pooled"][0]["pairs"].pop()
+    if mutation=="ratio":bad["pooled"][0]["rps_ratio"]=1.01
+    if mutation=="security":bad["blocks"]["replication-a"]["within_performance_budget"]=True
+    if mutation=="strict":bad["passes"]=True
+    try:m.verify_kage_exception_report(bad)
+    except SystemExit:pass
+    else:raise AssertionError("invalid exception evidence accepted")
+print("TENSEKAI_KAGE_EXACT_EXCEPTION_REPORT_TEST_OK")

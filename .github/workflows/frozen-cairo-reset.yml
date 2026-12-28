@@ -1,0 +1,124 @@
+name: Frozen runtime Cairo full session restoration comparison
+on:
+  workflow_call:
+    inputs:
+      qualification_run:
+        type: string
+        required: true
+      comparator_run:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: postgres
+            delay: 5000
+            smoke: '0'
+          - driver: mysql
+            delay: 5000
+            smoke: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-laravel
+          ref: bd54f444561ccb7707043dd598c3ba52ebffa2b8
+          path: _adapter
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaged-unified-release
+          run-id: ${{ inputs.qualification_run }}
+          github-token: ${{ github.token }}
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-shared-comparator-images
+          run-id: ${{ inputs.comparator_run }}
+          github-token: ${{ github.token }}
+          path: images
+      - name: Prepare exact released runtime and fixture tools
+        run: |
+          set -euo pipefail
+          (cd release; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir runtime results
+          tar -xzf release/tensekai-linux-x86_64.tar.gz -C runtime --strip-components=1
+          (cd runtime; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44"' runtime/release-manifest.json
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev
+          if [[ -d images ]]; then
+            (cd images; sha256sum -c SHA256SUMS)
+            gzip -dc images/comparators.tar.gz | docker load
+            test "$(docker image inspect --format '{{.Id}}' tensekai-compare:fpm)" = "$(jq -r '.[0].Id' images/fpm-image.json)"
+            printf 'FROM tensekai-compare:fpm\nRUN docker-php-ext-install pcntl\n' | docker build -t tensekai-compare:rr -
+            docker run --rm --entrypoint php tensekai-compare:rr -r 'exit(extension_loaded("pcntl") ? 0 : 1);'
+          fi
+      - name: Prepare actual Laravel dependencies and routes
+        env:
+          SQL_ADAPTER_SOURCE: ${{ github.workspace }}/_adapter
+          ADDITIONAL_RUNTIME: all
+          DRIVER: ${{ matrix.driver }}
+          SQL_PG_MAX_CONNECTIONS: '200'
+        run: |
+          bash scripts/final-benchmark-fixture.sh laravel "$DRIVER" "$PWD/runtime" "$PWD/results"
+          if [[ "$DRIVER" == postgres ]]; then
+            docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h127.0.0.1 -p15432 -Utensekai_ci -dtensekai_ci -c 'CREATE EXTENSION pg_stat_statements'
+          fi
+      - name: Prepare exact checked comparator binaries, routes and loader
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/comparator-binaries"
+          mkdir -p "$dir" "$RUNNER_TEMP/rr-extract"
+          curl -fLsS --retry 3 https://github.com/cairophp/cairo/releases/download/v0.20.0/cairo-php8.5-linux-amd64 -o "$dir/cairo"
+          echo "37f045387e5bd0cbd0d80b29ce38493998cc8eace4c933b81eb56d70c5865f7a  $dir/cairo" | sha256sum -c -
+          chmod +x "$dir/cairo"
+          curl -fLsS --retry 3 https://github.com/roadrunner-server/roadrunner/releases/download/v3.5.1/roadrunner-3.5.1-linux-amd64.tar.gz -o "$dir/rr.tar.gz"
+          echo "8cebcb0cd690aff289e9e0423b6d5f7a5bc37e011bf989c279d85af59bfc6446  $dir/rr.tar.gz" | sha256sum -c -
+          tar --no-same-owner -xzf "$dir/rr.tar.gz" -C "$RUNNER_TEMP/rr-extract"
+          bin=$(find "$RUNNER_TEMP/rr-extract" -name rr -type f -print -quit); test -n "$bin"; install -m0755 "$bin" "$dir/rr"
+          "$dir/cairo" php -v > results/cairo-version.txt
+          "$dir/rr" --version > results/rr-version.txt
+          docker run --rm --entrypoint php tensekai-compare:rr -v > results/rr-php.txt
+          docker image inspect tensekai-compare:rr > results/rr-image.json
+          cp images/qualification-proof.json images/*-version.txt images/*-php.txt images/*-image.json results/
+          { uname -a; lscpu; free -m; } > results/runner.txt
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          cat > "$RUNNER_TEMP/framework-app/artisan" <<'PHP'
+          <?php
+          require __DIR__.'/vendor/autoload.php';
+          $app=require __DIR__.'/bootstrap/app.php';
+          exit($app->handleCommand(new \Symfony\Component\Console\Input\ArgvInput));
+          PHP
+      - name: Measure four official persistent Laravel runtimes, database fixture smoke where indicated
+        env:
+          DRIVER: ${{ matrix.driver }}
+          DELAY: ${{ matrix.delay }}
+          FINAL_BENCH_SMOKE: ${{ matrix.smoke }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRIVER" != none ]]; then
+            trap 'bash scripts/probe-db-delay.sh cleanup' EXIT
+            bash scripts/probe-db-delay.sh apply "$DRIVER" "$DELAY"
+          fi
+          python3 -u benchmarks/final-matched-cairo-reset.py laravel "$DRIVER" isekai "$DELAY" "$PWD/runtime" "$RUNNER_TEMP/framework-app" "$RUNNER_TEMP/drained-http" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cairo-db-reset-equivalence-${{ matrix.driver }}-${{ matrix.delay }}
+          path: results
+          if-no-files-found: warn
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f tensekai-fixture-db || true

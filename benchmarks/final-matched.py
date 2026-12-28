@@ -64,8 +64,15 @@ def load(path,method,expected,seconds):
     x=cmd('taskset','-c',loadcpu,str(loader),'http://127.0.0.1:18080'+path,method,expected,'64',str(seconds))
     metric=next(l for l in x.splitlines() if l.startswith('BENCH_METRIC '))
     values={k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',metric)}
-    assert values['requests']==values['checked']>0 and values['bad']==0,values
-    values['rps']=values['requests']*1_000_000/values['duration_us']
+    assert values['requests']==values['checked']>0
+    valid=values['requests']-values['bad']
+    assert valid>0,values
+    # Never discard failed connection/HTTP/body attempts. They reduce valid RPS.
+    # The product's own zero-error release gate remains mandatory.
+    if arm=='tensekai':assert values['bad']==0,values
+    values['attempted_rps']=values['requests']*1_000_000/values['duration_us']
+    values['rps']=valid*1_000_000/values['duration_us']
+    values['qualified_zero_errors']=values['bad']==0
     return values
 def php_cache_code():
     if framework=='laravel' and mode=='isekai':
@@ -146,9 +153,9 @@ for rep in range(reps):
             for method,path,expected in routes:
                 raw,_=get(path,method);assert json.loads(raw)==expected,(arm,path,raw[:300])
                 expected_wire=raw.decode()
-                load(path,method,expected_wire,1 if smoke else 3)
+                warmed=load(path,method,expected_wire,1 if smoke else 3)
                 before=cg_cpu(cg);values=load(path,method,expected_wire,2 if smoke else 10);after=cg_cpu(cg)
-                values.update(arm=arm,rep=rep,method=method,path=path,cpu_us_per_response=(after-before)/values['requests'],memory=cg_memory(cg))
+                values.update(arm=arm,rep=rep,method=method,path=path,warmup_errors=warmed['bad'],cpu_us_per_response=(after-before)/(values['requests']-values['bad']),memory=cg_memory(cg))
                 rows.append(values);print('FINAL_BENCH_SAMPLE',json.dumps(values),flush=True)
                 (out/'samples.json').write_text(json.dumps(rows,indent=2))
                 db_clean()
@@ -183,7 +190,7 @@ for arm in arms:
     for method,path,_ in routes:
         values=[x for x in rows if x['arm']==arm and x['path']==path];assert len(values)==reps
         med=lambda key:statistics.median(v[key] for v in values)
-        summary.append(dict(arm=arm,path=path,rps=med('rps'),p50_us=med('p50_us'),p95_us=med('p95_us'),p99_us=med('p99_us'),cpu_us_per_response=med('cpu_us_per_response'),pss_kib=statistics.median(v['memory']['pss_kib'] for v in values),cgroup_peak_bytes=max(v['memory']['cgroup_peak_bytes'] for v in values),requests=sum(v['requests'] for v in values),errors=sum(v['bad'] for v in values),paired_rps_ratio_to_tensekai=med('paired_rps_ratio_to_tensekai')))
-result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',route_configuration='stock warm router; neutral package and service manifests' if framework=='laravel' and mode=='isekai' else 'conventional compiled route cache',added_db_delay_us=int(delay),concurrency=64,repetitions=reps,smoke_only=smoke,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
+        summary.append(dict(arm=arm,path=path,rps=med('rps'),p50_us=med('p50_us'),p95_us=med('p95_us'),p99_us=med('p99_us'),cpu_us_per_response=med('cpu_us_per_response'),pss_kib=statistics.median(v['memory']['pss_kib'] for v in values),cgroup_peak_bytes=max(v['memory']['cgroup_peak_bytes'] for v in values),requests=sum(v['requests'] for v in values),errors=sum(v['bad'] for v in values),warmup_errors=sum(v['warmup_errors'] for v in values),qualified_zero_errors=all(v['bad']==0 and v['warmup_errors']==0 for v in values),paired_rps_ratio_to_tensekai=med('paired_rps_ratio_to_tensekai')))
+result=dict(core_sha=json.loads((runtime/'release-manifest.json').read_text())['release'],adapter_sha=(out/'adapter-sha.txt').read_text().strip(),framework=framework,driver=driver,mode=mode,profile='direct native loopback HTTP (not public Kami IPC)',loader='drained HTTP, every attempt validated; successful-response RPS, latency includes failures; zero-error qualification reported separately',route_configuration='stock warm router; neutral package and service manifests' if framework=='laravel' and mode=='isekai' else 'conventional compiled route cache',added_db_delay_us=int(delay),concurrency=64,repetitions=reps,smoke_only=smoke,service_cpus=service,load_cpu=loadcpu,database_cpu=dbcpu,summary=summary)
 (out/'samples.json').write_text(json.dumps(rows,indent=2))
 (out/'summary.json').write_text(json.dumps(result,indent=2));print('TENSEKAI_FINAL_MATCHED_REPORT',json.dumps(result),flush=True)

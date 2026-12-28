@@ -1,0 +1,101 @@
+name: Assemble stable release assets (unsigned staging)
+on:
+  push:
+    branches: [integration/stable-distribution-20261228]
+    paths:
+      - .github/workflows/stable-release-bundle.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify completed exact qualification and distribution source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-release-qualification.py --core-run 52227878526 --core-sha 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44 --kage-run 52233508078 --kage-sha 3ac7529ab127e1eed484e92091bca18e583e7cd6 --kage-approved-exception --output release-stage/qualification.json
+          gh api repos/Tensekai/Tensekai/actions/runs/52245784470 | jq -e '.head_sha=="3271e4d0edae632dcbf15022100a361830ac4656" and .conclusion=="success"'
+          gh api repos/Tensekai/Tensekai/actions/runs/52237442682 | jq -e '.head_sha=="2a119c74d52ee040c7e1ae5f687a0ab637c1c695" and .conclusion=="success"'
+          gh api repos/Tensekai/Tensekai/actions/runs/52241407212 | jq -e '.head_sha=="d5af36dac68a7f7923070057b7917d530e867f34" and .conclusion=="success"'
+          python3 scripts/core-release-version.py v0.3.0 > release-stage/version-map.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52227878526
+          github-token: ${{ github.token }}
+          name: packaged-unified-release
+          path: original/default
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52227878526
+          github-token: ${{ github.token }}
+          pattern: php-minor-pgo-package-*
+          path: original/minors
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52245784470
+          github-token: ${{ github.token }}
+          name: candidate-tensekai-appimage
+          path: original/appimage
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52245784470
+          github-token: ${{ github.token }}
+          pattern: final-native-candidate-*
+          path: original/native
+      - name: Assemble only original verified bytes; no publication or test-signing keys
+        run: |
+          set -euo pipefail
+          mkdir -p release-stage/archives release-stage/packages
+          python3 - <<'PY'
+          import pathlib,tarfile,json,hashlib,shutil
+          root=pathlib.Path('original');out=pathlib.Path('release-stage')
+          core='94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+          def sha(p):
+              with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def take_archive(p,version,name):
+              source=list(p.rglob('tensekai-linux-x86_64.tar.gz'))
+              assert len(source)==1,(p,source)
+              source=source[0];check=source.with_name(source.name+'.sha256')
+              assert check.read_text().split()[0]==sha(source),source
+              with tarfile.open(source,'r:gz') as z:
+                  entries=[m for m in z.getmembers() if m.name.endswith('/release-manifest.json')]
+                  assert len(entries)==1
+                  manifest=json.load(z.extractfile(entries[0]))
+                  assert manifest['release']==core,manifest['release']
+              dest=out/'archives'/name;shutil.copyfile(source,dest)
+              assert sha(dest)==sha(source)
+              dest.with_name(dest.name+'.sha256').write_text(f'{sha(dest)}  {dest.name}\n')
+              return {'filename':dest.name,'php':version,'native_manifest':manifest['release'],'sha256':sha(dest)}
+          archives=[take_archive(root/'default','8.5.14','tensekai-linux-x86_64.tar.gz')]
+          for version in ('8.1.34','8.2.37','8.3.38','8.4.29','8.6.1'):
+              archives.append(take_archive(root/'minors'/('php-minor-pgo-package-'+version),version,f'runtime-php-{version}-linux-x86_64.tar.gz'))
+          names=['tensekai-0.3.0-1.x86_64.rpm','tensekai-0.3.0-1-x86_64.pkg.tar.zst','Tensekai-0.3.0-php8.5.14-x86_64.AppImage']
+          pkgs=[]
+          for name in names:
+              candidates=list(root.rglob(name));assert len(candidates)==1,(name,candidates)
+              src=candidates[0];dest=out/'packages'/name;shutil.copyfile(src,dest);assert sha(src)==sha(dest)
+              if name.endswith('.AppImage'):
+                  check=src.with_name(src.name+'.sha256');assert check.read_text().split()[0]==sha(src)
+              pkgs.append({'filename':name,'sha256':sha(dest),'publication_status':'staged, unsigned; release signing and distribution approval pending'})
+          manifest={'tag':'v0.3.0','frozen_core':core,'qualification_run':52227878526,'stable_distribution_run':52245784470,'benchmark_run':52237442682,'supplemental_run':52241407212,'archives':archives,'packages':pkgs,'publication_status':'NOT PUBLISHED; APT and persistent signing pending; no CI test key included'}
+          (out/'staging-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          for p in sorted(out.rglob('*')):
+              if p.is_file() and not p.name.endswith('.sha256'):
+                  print(sha(p),p)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v0.3.0-unsigned-release-staging
+          path: release-stage
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
