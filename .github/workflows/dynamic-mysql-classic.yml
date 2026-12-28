@@ -37,6 +37,15 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
           mkdir -p results
           { uname -a; lscpu; free -m; } > results/runner.txt
+      - name: Build the pristine pre-feature reference against the same PHP SDK
+        run: |
+          set -euo pipefail
+          BASE=d88198f9b4c9e7e4c0044a0ce783ac5d5ed9a350
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/pristine-mysql" "$BASE"
+          test "$(git -C "$RUNNER_TEMP/pristine-mysql" rev-parse HEAD)" = "$BASE"
+          PHP_CONFIG="$PWD/.build/php/bin/php-config" CARGO_TARGET_DIR="$RUNNER_TEMP/pristine-target" cargo build --manifest-path "$RUNNER_TEMP/pristine-mysql/Cargo.toml" --locked --release --bin tensekai-runtime
+          printf '%s\n' "$BASE" "$(git rev-parse HEAD)" > results/source-revisions.txt
       - name: Start disposable MySQL backend
         run: |
           set -euo pipefail
@@ -46,10 +55,10 @@ jobs:
             sleep 1
           done
           test "$(docker exec -e MYSQL_PWD=fixture-root-only tensekai-dynamic-mysql-classic mysql -uroot -N -e 'SELECT 1')" = 1
-      - name: Classic authenticated lease isolation, hot deploy and five repeated paired comparisons
+      - name: Classic authenticated lease isolation, hot deploy and eight repeated paired comparisons against pristine reference
         run: |
           set -euo pipefail
-          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u tests/dynamic-mysql-classic.py "$PWD/results"
+          PRISTINE_BIN="$RUNNER_TEMP/pristine-target/release/tensekai-runtime" DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u tests/dynamic-mysql-classic.py "$PWD/results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

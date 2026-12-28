@@ -4,6 +4,9 @@ import base64, concurrent.futures, json, os, pathlib, re, signal, socket, statis
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=ROOT/'target/release/tensekai-runtime'
+PRISTINE=pathlib.Path(os.environ['PRISTINE_BIN'])
+assert PRISTINE.is_file()
+MODES=('static','dynamic','direct','pristine')
 BENCH=pathlib.Path(os.environ['DRAINED_HTTP'])
 OUT=pathlib.Path(sys.argv[1]).resolve();OUT.mkdir(parents=True,exist_ok=True)
 MYSQL='tensekai-dynamic-mysql-classic'
@@ -65,7 +68,7 @@ def config_env(mode):
         env.update(FIXTURE_MYSQL_HOST='tensekai-db.invalid',TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL='1',
             TENSEKAI_DYNAMIC_MYSQL_UPSTREAM='127.0.0.1:13306',TENSEKAI_DYNAMIC_MYSQL_MAX='8',
             TENSEKAI_DYNAMIC_MYSQL_RSA_PUBLIC_KEY=rsa,TENSEKAI_NATIVE_BATCH_RESET='1')
-    if mode=='static':
+    if mode in ('static','pristine'):
         env.update(TENSEKAI_DB_POOL_MAX_TOTAL='8',TENSEKAI_MYSQL_POOL_COUNT='1',
             TENSEKAI_MYSQL_POOL_1_NAME='baseline',TENSEKAI_MYSQL_POOL_1_MAX='8',
             TENSEKAI_MYSQL_POOL_1_IDLE_SECONDS='60',TENSEKAI_MYSQL_POOL_1_KEEPALIVE_SECONDS='0',
@@ -87,7 +90,7 @@ def run(mode,label,fn):
         cpus=','.join(str(x) for x in sorted(os.sched_getaffinity(0))[:2])
         log=OUT/(label+'.log')
         with log.open('wb') as out:
-            proc=subprocess.Popen(['taskset','-c',cpus,str(BIN),'--config',str(cfg)],env=config_env(mode),stdout=out,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen(['taskset','-c',cpus,str(PRISTINE if mode=='pristine' else BIN),'--config',str(cfg)],env=config_env(mode),stdout=out,stderr=subprocess.STDOUT)
             try:
                 wait(lambda:get(p,'/index.php?op=ping')=={'ok':42})
                 return fn(p,proc,app,log)
@@ -180,8 +183,12 @@ rows=[]
 for delay in (0,5000):
     try:
         if delay:subprocess.check_call(['bash',str(ROOT/'scripts/probe-db-delay.sh'),'apply','mysql',str(delay)])
-        for trial in range(5):
-            order=('static','dynamic','direct') if trial%2==0 else ('direct','dynamic','static')
+        for trial in range(8):
+            # Every mode occupies each position twice, with reverse order
+            # on the second set for thermal and temporal drift control.
+            order=MODES if trial<4 else tuple(reversed(MODES))
+            shift=trial%4
+            order=order[shift:]+order[:shift]
             for mode in order:
                 row=run(mode,f'delay-{delay}-{trial}-{mode}',benchmark)
                 row.update(delay_us=delay,trial=trial,mode=mode);rows.append(row)
@@ -191,9 +198,11 @@ for delay in (0,5000):
         if delay:subprocess.check_call(['bash',str(ROOT/'scripts/probe-db-delay.sh'),'cleanup'])
 summary={}
 for delay in (0,5000):
-    medians={mode:statistics.median(r['rps'] for r in rows if r['delay_us']==delay and r['mode']==mode) for mode in ('static','dynamic','direct')}
+    medians={mode:statistics.median(r['rps'] for r in rows if r['delay_us']==delay and r['mode']==mode) for mode in MODES}
     ratio=medians['dynamic']/medians['static']
-    summary[str(delay)]={'median_rps':medians,'dynamic_vs_static':ratio}
+    summary[str(delay)]={'median_rps':medians,'dynamic_vs_static':ratio,
+                         'dynamic_vs_pristine':medians['dynamic']/medians['pristine'],
+                         'static_vs_pristine':medians['static']/medians['pristine']}
 (OUT/'classic-mysql-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 print('MYSQL_CLASSIC_PAIRED_SUMMARY',json.dumps(summary),flush=True)
-assert all(v['dynamic_vs_static']>=.99 for v in summary.values()),'automatic pool exceeds 1% regression threshold; do not promote'
+assert all(v[k]>=.99 for v in summary.values() for k in ('dynamic_vs_static','dynamic_vs_pristine','static_vs_pristine')),'automatic or opt-out pool exceeds 1% regression threshold; do not promote'
