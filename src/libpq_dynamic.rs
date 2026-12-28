@@ -1,0 +1,148 @@
+//! Separate Classic-only dynamic libpq registry. All physical connections
+//! are established by libpq with the caller's actual credentials.
+use std::{collections::HashMap,ffi::{c_char,CStr},sync::{Mutex,OnceLock},time::{Duration,Instant}};
+use aws_lc_rs::hmac;
+use zeroize::Zeroize;
+use tensekai_runtime::db_scope;
+type Conn=usize;
+type Key=[u8;32];
+struct Idle{conn:Conn,birth:Instant,since:Instant}
+struct Active{birth:Instant,tainted:bool}
+struct Entry{key:Key,generation:u64,retired:bool,idle:Vec<Idle>,active:HashMap<Conn,Active>,releasing:HashMap<Conn,Instant>,pending:usize}
+impl Entry{fn empty(&self)->bool{self.idle.is_empty()&&self.active.is_empty()&&self.releasing.is_empty()&&self.pending==0}}
+struct State{
+    generation:u64,next:usize,used:usize,keys:HashMap<Key,usize>,entries:HashMap<usize,Entry>,
+    created:u64,reused:u64,resets:u64,discarded:u64,
+}
+struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>}
+static REGISTRY:OnceLock<Registry>=OnceLock::new();
+extern "C"{fn pr_pg_close_physical(conn:usize);}
+fn close(conn:Conn){if conn!=0{unsafe{pr_pg_close_physical(conn)}}}
+fn dec(s:&mut State,n:usize){s.used=s.used.checked_sub(n).unwrap_or_else(||std::process::abort());}
+pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_enable(max:usize)->i32{
+    if !(1..=64).contains(&max){return 0}
+    let mut seed=[0u8;32];
+    if getrandom::getrandom(&mut seed).is_err(){return 0}
+    let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
+    i32::from(REGISTRY.set(Registry{secret,max,state:Mutex::new(State{
+        generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,reused:0,resets:0,discarded:0,
+    })}).is_ok())
+}
+fn remove_empty(s:&mut State){
+    let empty=s.entries.iter().filter_map(|(id,e)|e.empty().then_some(*id)).collect::<Vec<_>>();
+    for id in empty{if let Some(e)=s.entries.remove(&id){if s.keys.get(&e.key)==Some(&id){s.keys.remove(&e.key);}}}
+}
+fn align(s:&mut State,generation:u64){
+    if s.generation==generation{return}
+    let mut n=0;
+    for e in s.entries.values_mut(){
+        e.retired=true;
+        for v in e.idle.drain(..){close(v.conn);n+=1;}
+    }
+    dec(s,n);s.keys.clear();s.generation=generation;remove_empty(s);
+}
+fn expire(s:&mut State){
+    let mut n=0;
+    for e in s.entries.values_mut(){
+        let retired=e.retired;
+        e.idle.retain(|v|{
+            if retired||v.birth.elapsed()>=Duration::from_secs(300)||v.since.elapsed()>=Duration::from_secs(60){close(v.conn);n+=1;false}else{true}
+        });
+    }
+    dec(s,n);remove_empty(s);
+}
+pub(crate) fn sweep(){
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){align(&mut s,db_scope::observer_generation());expire(&mut s);}}
+}
+fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
+    let mut h=hmac::Context::with_key(&r.secret);h.update(b"tensekai.pg.classic.v1");
+    h.update(&scope.app);h.update(&scope.generation.to_be_bytes());
+    for v in fields{h.update(&(v.len() as u64).to_be_bytes());h.update(v);}
+    let mut key=[0;32];key.copy_from_slice(h.sign().as_ref());key
+}
+#[no_mangle] pub unsafe extern "C" fn pr_pg_dynamic_checkout(user:*const c_char,password:*const c_char,db:*const c_char,timeout:*const c_char,encoding:*const c_char,id_out:*mut usize,conn_out:*mut usize)->i32{
+    if [user,password,db,timeout,encoding].iter().any(|p|p.is_null())||id_out.is_null()||conn_out.is_null(){return 0}
+    let Some(r)=REGISTRY.get()else{return 0};let Some(scope)=db_scope::current()else{return 0};
+    let fields=[user,password,db,timeout,encoding].map(|p|unsafe{CStr::from_ptr(p)}.to_bytes());
+    if fields[0].is_empty()||fields[1].is_empty()||fields[2].is_empty()||fields[0].len()>128||fields[1].len()>1024||fields[2].len()>128||fields[3].len()>2||fields[4].len()>4{return 0}
+    let lookup=key(r,scope,&fields);
+    let Ok(mut s)=r.state.lock()else{return 0};
+    if !db_scope::still_current(scope){return 0}
+    align(&mut s,scope.generation);
+    let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
+        if s.entries.len()>=64{expire(&mut s);}
+        if s.entries.len()>=64||s.next>=i32::MAX as usize||s.used>=r.max{return 0}
+        let id=s.next;s.next+=1;
+        s.keys.insert(lookup,id);
+        s.entries.insert(id,Entry{key:lookup,generation:scope.generation,retired:false,idle:Vec::new(),active:HashMap::new(),releasing:HashMap::new(),pending:0});
+        id
+    };
+    loop{
+        let idle=s.entries.get_mut(&id).and_then(|e|e.idle.pop());
+        let Some(v)=idle else{break};
+        if v.birth.elapsed()>=Duration::from_secs(300)||v.since.elapsed()>=Duration::from_secs(60){close(v.conn);dec(&mut s,1);continue}
+        s.entries.get_mut(&id).expect("PG entry").active.insert(v.conn,Active{birth:v.birth,tainted:false});
+        unsafe{*id_out=id;*conn_out=v.conn};return 2
+    }
+    if s.used>=r.max{remove_empty(&mut s);return 0}
+    s.entries.get_mut(&id).expect("PG entry").pending+=1;s.used+=1;
+    unsafe{*id_out=id;*conn_out=0};1
+}
+// Success is called only after libpq reports a real password-authenticated
+// upstream connection. No unverified idle connection is published.
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_new_done(id:usize,conn:usize)->i32{
+    let Some(r)=REGISTRY.get()else{close(conn);return 0};
+    let Ok(mut s)=r.state.lock()else{close(conn);return 0};
+    let Some(e)=s.entries.get_mut(&id)else{close(conn);std::process::abort()};
+    e.pending=e.pending.checked_sub(1).unwrap_or_else(||std::process::abort());
+    if conn==0||e.retired||e.generation!=db_scope::observer_generation(){
+        close(conn);dec(&mut s,1);s.discarded+=1;remove_empty(&mut s);return 0
+    }
+    e.active.insert(conn,Active{birth:Instant::now(),tainted:false});s.created+=1;1
+}
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_reused(){
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){s.reused+=1;}}
+}
+pub(crate) fn taint(conn:usize)->bool{
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){for e in s.entries.values_mut(){if let Some(v)=e.active.get_mut(&conn){v.tainted=true;return true}}}}
+    false
+}
+pub(crate) fn wait_lease(conn:usize)->Option<i32>{
+    let r=REGISTRY.get()?;let s=r.state.lock().ok()?;
+    for e in s.entries.values(){if let Some(v)=e.active.get(&conn){return Some(i32::from(!v.tainted&&!e.retired))}}
+    None
+}
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_begin_release(conn:usize)->i32{
+    let Some(r)=REGISTRY.get()else{return 0};let Ok(mut s)=r.state.lock()else{return 0};
+    for (id,e) in &mut s.entries{
+        if let Some(v)=e.active.remove(&conn){
+            e.releasing.insert(conn,v.birth);
+            return if v.tainted||e.retired||e.generation!=db_scope::observer_generation(){-(*id as i32)}else{*id as i32}
+        }
+    }
+    0
+}
+// The C owner has completed the existing confirmed DISCARD ALL reset, or
+// already physically closed the handle on failure. Retired handles cannot
+// become reusable even if their reset raced a deployment.
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_return(id:usize,original:usize,clean:i32){
+    let Some(r)=REGISTRY.get()else{if clean!=0{close(original)}return};
+    let Ok(mut s)=r.state.lock()else{if clean!=0{close(original)}return};
+    let Some(e)=s.entries.get_mut(&id)else{if clean!=0{close(original)}std::process::abort()};
+    let birth=e.releasing.remove(&original).unwrap_or_else(||std::process::abort());
+    if clean!=0&&!e.retired&&e.generation==db_scope::observer_generation()&&birth.elapsed()<Duration::from_secs(300){
+        e.idle.push(Idle{conn:original,birth,since:Instant::now()});s.resets+=1;
+    }else{
+        if clean!=0{close(original)}dec(&mut s,1);s.discarded+=1;
+        remove_empty(&mut s);
+    }
+}
+pub(crate) fn shutdown(){
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){
+        let used=s.used;
+        align(&mut s,0);
+        println!("PG_DYNAMIC_CLASSIC_STATS physical_at_shutdown={} created={} reused={} reset={} discarded={} drained={}",used,s.created,s.reused,s.resets,s.discarded,s.used==0);
+        assert_eq!(s.used,0,"automatic PG physical sessions not drained");
+    }}
+}

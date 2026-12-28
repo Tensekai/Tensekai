@@ -4,3 +4,5 @@ pub mod mysql_wire;
 pub mod postgres;
 
 pub mod db_profiles;
+
+pub mod db_scope;

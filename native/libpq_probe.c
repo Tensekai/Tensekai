@@ -57,11 +57,18 @@ int pr_pg_enable_product_async_reset(void){
 #define COUNT(x) do { if(enabled) atomic_fetch_add_explicit(&(x),1,memory_order_relaxed); } while(0)
 
 PGconn *__real_PQconnectdb(const char *);
+PGconn *__real_PQconnectdbParams(const char *const *,const char *const *,int);
 PGconn *__real_PQconnectStart(const char *);
 PGconn *__real_PQconnectStartParams(const char *const *,const char *const *,int);
 void __real_PQfinish(PGconn *);
 PQnoticeProcessor __real_PQsetNoticeProcessor(PGconn *,PQnoticeProcessor,void *);
 extern int pr_pg_configure(size_t,size_t,size_t);
+extern int pr_pg_dynamic_enable(size_t);
+extern int pr_pg_dynamic_checkout(const char *,const char *,const char *,const char *,const char *,size_t *,uintptr_t *);
+extern int pr_pg_dynamic_new_done(size_t,uintptr_t);
+extern void pr_pg_dynamic_reused(void);
+extern int pr_pg_dynamic_begin_release(uintptr_t);
+extern void pr_pg_dynamic_return(size_t,uintptr_t,int);
 extern int pr_pg_checkout(size_t,uintptr_t *);
 extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
 extern void pr_pg_note_saturated(size_t);
@@ -118,6 +125,8 @@ static void probe_pg_released(PGconn *conn){
 static pthread_once_t pool_once=PTHREAD_ONCE_INIT;
 static PQconninfoOption *pool_options[16];
 static size_t pool_count;
+static int dynamic_pool;
+static char dynamic_host[16],dynamic_port[6];
 static int pool_config_ok=1;
 static _Atomic(PQnoticeProcessor) original_processor;
 static const char *option(PQconninfoOption *opts,const char *key){
@@ -165,6 +174,19 @@ static int configure_profile(size_t id,const char *dsn,const char *size,const ch
     PQconninfoFree(opts);return 0;
 }
 static void configure_pool(void){
+    const char *flag=getenv("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG");
+    if(flag){
+        const char *host=getenv("TENSEKAI_DYNAMIC_PG_UPSTREAM_HOST"),*port=getenv("TENSEKAI_DYNAMIC_PG_UPSTREAM_PORT"),*max=getenv("TENSEKAI_DYNAMIC_PG_MAX");
+        if(!max)max="64";
+        if(strcmp(flag,"1")||getenv("TENSEKAI_PG_POOL_COUNT")||getenv("TENSEKAI_PG_POOL_DSN")||getenv("TENSEKAI_PG_POOL_SIZE")
+           ||!host||(strcmp(host,"127.0.0.1")&&strcmp(host,"::1"))||!decimal(port,1,65535)||!decimal(max,1,64)
+           ||!compatible_environment()||!PQisthreadsafe()||!pr_pg_dynamic_enable((size_t)strtol(max,NULL,10))){
+            pool_config_ok=0;return;
+        }
+        snprintf(dynamic_host,sizeof(dynamic_host),"%s",host);
+        snprintf(dynamic_port,sizeof(dynamic_port),"%ld",strtol(port,NULL,10));
+        dynamic_pool=1;fprintf(stderr,"PG_DYNAMIC_CLASSIC_READY\n");return;
+    }
     const char *count=getenv("TENSEKAI_PG_POOL_COUNT");
     if(count){
         if(!decimal(count,0,16)){pool_config_ok=0;return;}
@@ -351,8 +373,69 @@ static PGconn *cooperative_connect(const char *info,int64_t deadline){
      * without a network attempt, preserving PDO's synchronous error API. */
     return __real_PQconnectdb("tensekai_pool_connect_cancelled=1");
 }
+/* The only supported automatic path is synchronous, explicit local
+ * loopback authentication. Unsupported alias options fail closed. No
+ * caller-selected upstream or disabling an explicitly requested TLS mode. */
+static PGconn *dynamic_connect(const char *info,int *selected){
+    *selected=0;
+    if(!dynamic_pool||!info)return NULL;
+    PQconninfoOption *opts=PQconninfoParse(info,NULL);
+    if(!opts)return NULL;
+    const char *host=option(opts,"host");
+    if(!host||strcmp(host,"tensekai-db.invalid")){PQconninfoFree(opts);return NULL;}
+    *selected=1;
+    const char *port=option(opts,"port"),*ssl=option(opts,"sslmode"),*user=option(opts,"user"),
+        *db=option(opts,"dbname"),*pw=option(opts,"password"),*ct=option(opts,"connect_timeout"),*encoding=option(opts,"client_encoding");
+    int valid=(!port||!strcmp(port,"5432"))&&ssl&&!strcmp(ssl,"disable")&&
+        user&&*user&&strlen(user)<=128&&db&&*db&&strlen(db)<=128&&pw&&*pw&&strlen(pw)<=1024&&
+        decimal(ct,2,10)&&(!encoding||utf8_option(encoding))&&compatible_environment()&&!pr_isekai_cooperative_acquire();
+    for(PQconninfoOption *p=opts;p->keyword;p++)if(p->val&&
+        strcmp(p->keyword,"client_encoding")&&strcmp(p->keyword,"host")&&strcmp(p->keyword,"port")&&
+        strcmp(p->keyword,"sslmode")&&strcmp(p->keyword,"user")&&strcmp(p->keyword,"dbname")&&
+        strcmp(p->keyword,"password")&&strcmp(p->keyword,"connect_timeout"))valid=0;
+    if(!valid){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_unsupported_connection=1");}
+    const char *keys[9]={"host","port","dbname","user","password","sslmode","connect_timeout",NULL,NULL};
+    const char *values[9]={dynamic_host,dynamic_port,db,user,pw,"disable",ct,NULL,NULL};
+    if(encoding){keys[7]="client_encoding";values[7]="UTF8";}
+    for(int attempt=0;attempt<65;attempt++){
+        size_t id=0;uintptr_t ptr=0;
+        int kind=pr_pg_dynamic_checkout(user,pw,db,ct,encoding?"UTF8":"",&id,&ptr);
+        if(!kind){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
+        if(kind==1){
+            PGconn *conn=__real_PQconnectdbParams(keys,values,0);
+            const char *addr=conn?PQhostaddr(conn):NULL;
+            int authorized=conn&&PQstatus(conn)==CONNECTION_OK&&addr&&!strcmp(addr,dynamic_host)&&
+                PQuser(conn)&&!strcmp(PQuser(conn),user)&&PQdb(conn)&&!strcmp(PQdb(conn),db)&&
+                !PQsslInUse(conn)&&utf8(conn)&&PQconnectionUsedPassword(conn);
+            if(!authorized){
+                if(conn)__real_PQfinish(conn);
+                pr_pg_dynamic_new_done(id,0);PQconninfoFree(opts);
+                return __real_PQconnectdb("tensekai_pool_invalid_credentials=1");
+            }
+            PQnoticeProcessor previous=__real_PQsetNoticeProcessor(conn,NULL,NULL),empty=NULL;
+            atomic_compare_exchange_strong(&original_processor,&empty,previous);
+            PQconninfoFree(opts);
+            if(!pr_pg_dynamic_new_done(id,(uintptr_t)conn))return __real_PQconnectdb("tensekai_pool_retired_generation=1");
+            return conn;
+        }
+        PGconn *conn=(PGconn *)ptr;
+        if(idle_healthy(conn)&&PQuser(conn)&&!strcmp(PQuser(conn),user)&&PQdb(conn)&&!strcmp(PQdb(conn),db)){
+            PQnoticeProcessor original=atomic_load(&original_processor);
+            if(original)__real_PQsetNoticeProcessor(conn,original,NULL);
+            pr_pg_dynamic_reused();PQconninfoFree(opts);return conn;
+        }
+        int owned=pr_pg_dynamic_begin_release(ptr);
+        if(!owned)abort();
+        __real_PQfinish(conn);pr_pg_dynamic_return(id,ptr,0);
+    }
+    PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_unavailable=1");
+}
 PGconn *__wrap_PQconnectdb(const char *info) {
     COUNT(sync_calls);
+    if(dynamic_pool){
+        int selected=0;PGconn *result=dynamic_connect(info,&selected);
+        if(selected)return result;
+    }
     int selected=matches_pool(info);
     if(!selected)return __real_PQconnectdb(info);
     if(selected<0)return __real_PQconnectdb("tensekai_pool_invalid_credentials=1");
@@ -433,6 +516,16 @@ int pr_pg_reset_physical(uintptr_t ptr){
 void __real_PQfinish(PGconn *);
 void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
+    if(dynamic_pool){
+        int dynamic_owned=pr_pg_dynamic_begin_release((uintptr_t)conn);
+        if(dynamic_owned){
+            size_t id=(size_t)(dynamic_owned<0?-dynamic_owned:dynamic_owned);
+            uintptr_t original=(uintptr_t)conn;
+            if(dynamic_owned<0){__real_PQfinish(conn);pr_pg_dynamic_return(id,original,0);}
+            else{int clean=pr_pg_reset_physical(original);pr_pg_dynamic_return(id,original,clean);}
+            return;
+        }
+    }
     int owned=pr_pg_begin_release((uintptr_t)conn);
     if(!owned){__real_PQfinish(conn);return;}
     probe_pg_released(conn);

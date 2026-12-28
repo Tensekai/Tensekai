@@ -20,6 +20,7 @@ mod http3_ingress;
 mod acme_files;
 mod edge;
 mod libpq_pool;
+mod libpq_dynamic;
 mod config;
 mod sapi_profile;
 mod persistent_watch;
@@ -142,7 +143,7 @@ struct Job {
     // Hold admission until the job completes or is discarded, even if HTTP times out.
     _admission: Arc<OwnedSemaphorePermit>,
 }
-struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
+struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf, db_scope_id:[u8;32] }
 struct App {
     #[cfg(feature="probe-owner-integration")]
     app_fleet:Option<Arc<app_fleet::Fleet>>,
@@ -206,6 +207,7 @@ fn execute(job:&Job, stream:&mut streaming::State, profile:Option<&mut sapi_prof
         body:job.body.as_ptr(),body_len:job.body.len(),vars:scratch.vars.as_ptr(),vars_len:scratch.vars.len(),profile:i32::from(profile.is_some()),proto_num:job.proto_num,stream:(stream as *mut streaming::State).cast(),diagnostic_mode:job.telemetry.as_ref().map_or(0,|(log,_)|log.diagnostic_mode())};
     let mut out=NativeResponse::default();
     let entered=profile.as_ref().map(|_|Instant::now());
+    let db_scope=tensekai_runtime::db_scope::enter(job.script.db_scope_id);
     let rc=if let Some(p)=persistent {
         let generation=match p.generation(){Ok(g)=>g,Err(_)=>{scratch.bytes.fill(0);if let Some((log,id))=&job.telemetry{log.runtime("persistent_generation_unavailable",Some(id));}return plain(StatusCode::SERVICE_UNAVAILABLE,"Persistent generation unavailable")}};
         if p.auto {
@@ -238,6 +240,7 @@ fn execute(job:&Job, stream:&mut streaming::State, profile:Option<&mut sapi_prof
             rc
         }
     };
+    drop(db_scope);
     drop(admission);
     let returned=profile.as_ref().map(|_|Instant::now());
     // No request credentials remain in the live reusable arena after FFI.
@@ -1180,7 +1183,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let filename=path.to_str().expect("validated UTF-8").to_owned();
         let (mode_path,application_root)=mount_scopes.get(&name).cloned()
             .unwrap_or_else(||("Madosho".into(),None));
-        (name.clone(),Arc::new(Script{name, native:c(&filename), filename,application_root,mode_path}))
+        use sha2::{Digest,Sha256};
+        let db_scope_id: [u8;32]=Sha256::digest(filename.as_bytes()).into();
+        (name.clone(),Arc::new(Script{name, native:c(&filename), filename,application_root,mode_path,db_scope_id}))
     }).collect();
     let default_script=scripts.get("/index.php").cloned();
     let mounts=routing::MountTable::from_entrypoints(scripts.iter().map(|(name,script)|(name.clone(),script.clone())));
@@ -1621,6 +1626,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{tensekai_runtime::mysql_wire::enable_fixed32_fail_fast();}
+    let dynamic_pg=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1");
+    if dynamic_pg&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
+        return Err("automatic PostgreSQL pool is restricted to the standalone Classic experiment".into());
+    }
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
     let threads=if php_enabled{threads}else{0};
@@ -1664,8 +1673,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         ghost_delivery::install(policy.clone())?;
     }
     let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
+    let dynamic_generation=Arc::new(AtomicU64::new(0));
+    if dynamic_pg{tensekai_runtime::db_scope::configure(dynamic_generation.clone())?;}
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
         (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
+        (None,_) if dynamic_pg=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
         (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
         (None,None)=>None,
     };
@@ -1728,7 +1740,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         (Some(Arc::new(CiSnapshotBridge{generation:p.generation.clone(),qualified_generation,permit,benchmark_lock_control})),false)
         }
     }else{(None,false)};
-    let deploy_gate=if deploy_control.is_some(){
+    let deploy_gate=if deploy_control.is_some()||dynamic_pg{
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::new(w.clone())))
     }else{None};
     let rt=tokio::runtime::Builder::new_multi_thread().enable_all().build()?;

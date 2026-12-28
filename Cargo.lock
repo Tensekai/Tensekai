@@ -2192,6 +2192,7 @@ dependencies = [
  "toml",
  "tower",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
