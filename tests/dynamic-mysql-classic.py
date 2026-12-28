@@ -130,13 +130,22 @@ def functional(p,proc,app,log):
     assert get(p,'/index.php?op=bad')=={'denied':True}
     # Explicitly verify the old fixture credentials may no longer log in
     # after the Observer saw the deployment change; avoid stale local cache.
+    before=get(p,'/alternate.php?account=b&op=state')
+    check_identity(before,'dyn_b')
     write_credentials(app,False)
-    wait(lambda:get(p,'/index.php?op=bad')=={'denied':True})
-    def rejected_old():
-        try:get(p)
-        except urllib.error.HTTPError as e:return e.code==500
-        return False
-    wait(rejected_old)
+    def stable_other():
+        row=get(p,'/alternate.php?account=b&op=state')
+        check_identity(row,'dyn_b')
+        return row if row['id']!=before['id'] else None
+    wait(stable_other)
+    for _ in range(12):
+        check_identity(get(p,'/index.php?account=b&op=state'),'dyn_b')
+        try:
+            get(p)
+        except urllib.error.HTTPError as e:
+            assert e.code==500
+        else:
+            raise AssertionError('rotated credential unexpectedly accepted')
     print('MYSQL_DYNAMIC_CLASSIC_IDENTITY_RESET_ROTATION_OK',flush=True)
 try:
     run('dynamic','functional',functional)
