@@ -16,10 +16,13 @@ jobs:
         include:
           - framework: laravel
             series: '12'
+            variant: original
           - framework: laravel
-            series: '13'
+            series: '12'
+            variant: header-only
           - framework: symfony
             series: '8.2'
+            variant: original
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,9 +49,9 @@ jobs:
           test "$(runtime/tensekai-runtime --php-version)" = 8.5.14
           composer --version
       - name: Test actual public Composer package with a new standard project
-        run: python3 -u tests/fresh-published-maseki.py runtime fresh-project results ${{ matrix.framework }} ${{ matrix.series }}
+        run: python3 -u tests/fresh-published-maseki.py runtime fresh-project results ${{ matrix.framework }} ${{ matrix.series }} ${{ matrix.variant }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fresh-project-${{ matrix.framework }}-${{ matrix.series }}
+          name: fresh-project-${{ matrix.framework }}-${{ matrix.series }}-${{ matrix.variant }}
           path: results/

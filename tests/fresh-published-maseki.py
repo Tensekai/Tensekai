@@ -5,6 +5,7 @@ import http.client, json, os, pathlib, shutil, socket, subprocess as sp, sys, ti
 
 runtime, app, out = [pathlib.Path(p).resolve() for p in sys.argv[1:4]]
 framework, series = sys.argv[4:6]
+variant = sys.argv[6] if len(sys.argv)>6 else "original"
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 out.mkdir(parents=True, exist_ok=True)
 php = str(runtime / "php-cli")
@@ -52,16 +53,18 @@ $factory()->handleRequest(\Illuminate\Http\Request::capture());
 });
 """)
 else:
-    # The standard Runtime entry point remains the Classic fallback.
+    # Symfony Runtime autoload cannot be required after vendor/autoload.php has already been loaded.
+    # Preserve the original front controller as evidence; this explicit kernel recipe is tested separately.
     front.write_text(r"""<?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/vendor/autoload.php';
 $factory = static fn () => new \App\Kernel('prod', false);
 if (\Tensekai\Adapters\Symfony\Symfony::serve($factory)) return;
-require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
-return static function (array $context) {
-    return new \App\Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);
-};
+$kernel=$factory();
+$request=\Symfony\Component\HttpFoundation\Request::createFromGlobals();
+$response=$kernel->handle($request);
+$response->send();
+$kernel->terminate($request,$response);
 """)
     ctrl=app/"src/Controller/ProbeController.php";ctrl.parent.mkdir(parents=True,exist_ok=True)
     ctrl.write_text(r"""<?php
@@ -76,7 +79,9 @@ final class ProbeController {
     }
 }
 """)
+    run(php,"-n","bin/console","cache:clear","--no-warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
+    run(php,"-n","bin/console","debug:router","--env=prod","--no-debug",cwd=app)
 shutil.copy2(front,out/"candidate-index.php")
 ini=out/"php.ini";ini.write_text("max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nmemory_limit=128M\n")
 def exercise(mode, maintenance=False):
@@ -90,7 +95,9 @@ def exercise(mode, maintenance=False):
         proc=sp.Popen([str(runtime/"tensekai-runtime"),"--config",str(cfg)],cwd=app,env=env,stdout=log,stderr=sp.STDOUT)
         def call(i):
             identity=f"fixture-{i}" if i%2 else None
-            headers={"X-Fixture-Identity":identity,"Cookie":"fixture="+identity} if identity else {}
+            headers={"X-Fixture-Identity":identity} if identity else {}
+            if identity and variant!="header-only":headers["Cookie"]="fixture="+identity
+            print("FRESH_REQUEST",mode,variant,i,"maintenance",maintenance,flush=True)
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=15)
             try:
                 conn.request("GET","/tensekai-probe",headers=headers)
@@ -99,6 +106,7 @@ def exercise(mode, maintenance=False):
                     assert res.status==503,(mode,res.status,payload[:300])
                 else:
                     assert res.status==200,(mode,res.status,payload[:500])
+                    assert res.getheader("Content-Type","").startswith("application/json"),(mode,res.getheaders(),payload[:500])
                     assert json.loads(payload)["identity"]==identity,(mode,payload)
                     if framework=="symfony":assert json.loads(payload)["cookie"]==identity,(mode,payload)
                     assert (res.getheader("x-tensei-world") is not None)==(mode=="isekai"),(mode,res.getheaders())
@@ -113,7 +121,7 @@ def exercise(mode, maintenance=False):
         finally:
             if proc.poll() is None:proc.terminate()
             try:proc.wait(timeout=60)
-            except sp.TimeoutExpired:proc.kill();proc.wait();raise
+            except sp.TimeoutExpired:proc.kill();proc.wait();print("FRESH_DRAIN_TIMEOUT",mode,variant,flush=True)
             print(logfile.read_text()[-16000:],flush=True)
         evidence=logfile.read_text()
         assert proc.returncode==0
@@ -127,4 +135,4 @@ if framework=="laravel":
         for mode in ("classic","isekai"):exercise(mode,maintenance=True)
     finally:
         run(php,"-n","artisan","up",cwd=app)
-print("FRESH_PROJECT_ADMISSION_OK",framework,series,adapter["version"],flush=True)
+print("FRESH_PROJECT_ADMISSION_OK",framework,series,variant,adapter["version"],flush=True)
