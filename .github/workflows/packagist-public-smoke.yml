@@ -1,0 +1,51 @@
+name: Public Packagist install smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/packagist-public-smoke.yml
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: adapter-php
+            ref: 5002ae188d491911de401ad230e2224a39b507b3
+            class: 'Tensekai\Adapters\Php\Php'
+          - package: adapter-laravel
+            ref: 2f89b35d5a630a9f750855c694bf3d9a6c821cc5
+            class: 'Tensekai\Adapters\Laravel\Laravel'
+          - package: adapter-symfony
+            ref: ea7c0377d158ad3330f6ee140cb58963c0751781
+            class: 'Tensekai\Adapters\Symfony\Symfony'
+    steps:
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          extensions: mbstring, dom, curl, sqlite3, pdo_sqlite, intl
+          coverage: none
+      - name: Install exact release using the public registry
+        env:
+          PACKAGE: ${{ matrix.package }}
+          EXPECTED_REF: ${{ matrix.ref }}
+          ADAPTER_CLASS: ${{ matrix.class }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d "$RUNNER_TEMP/tensekai-packagist.XXXXXX")"
+          export COMPOSER_HOME="$PWD/composer-home"
+          export COMPOSER_CACHE_DIR="$PWD/composer-cache"
+          composer init --name=tensekai/public-smoke --no-interaction
+          composer require --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist "tensekai/$PACKAGE:0.3.0"
+          composer check-platform-reqs
+          jq -e --arg name "tensekai/$PACKAGE" --arg ref "$EXPECTED_REF" '[.packages[] | select(.name == $name and .source.reference == $ref and (.version == "v0.3.0" or .version == "0.3.0"))] | length == 1' composer.lock
+          php -r 'require "vendor/autoload.php"; if (!class_exists(getenv("ADAPTER_CLASS"))) exit(1);'
+          composer audit --no-interaction
+          echo "PACKAGIST_PUBLIC_SMOKE_OK $PACKAGE $EXPECTED_REF"
