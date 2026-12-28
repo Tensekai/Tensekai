@@ -16,7 +16,7 @@
 
 Tensekai is an open-source web server and reverse proxy written in Rust, with an embedded PHP/Zend runtime. It serves static content directly, supports ordinary PHP applications without PHP-FPM, and adds an isolated, prewarmed execution model for compatible applications.
 
-**One runtime. Two modes.** Classic follows the normal PHP request lifecycle. Isekai reuses an initialized application baseline while restoring private request state before the world can be reused. Compatible database I/O can suspend a Fiber, allowing another world to make progress on the same owner thread. No automatic HTTP response caching is required.
+**One runtime. Two modes.** Classic follows the normal PHP request lifecycle. Isekai reuses an initialized application baseline while restoring private request state before the Isekai can be reused. Compatible database I/O can suspend a Fiber, allowing another Isekai to make progress on the same owner thread. No automatic HTTP response caching is required.
 
 ## Classic mode
 
@@ -45,7 +45,7 @@ Tensekai leads all three listed implementations on **14/14 measured paths** in t
 
 ## Isekai mode (異世界 · another world)
 
-An Isekai is a separate prewarmed PHP execution world: a Fiber with its own request context. Eligible applications separate neutral bootstrap from request handling using a Maseki adapter. The application and normal router stay initialized; every request runs its own handler and mutable request state is restored before reuse. During eligible database waits the Fiber can yield so other worlds on its owner can make progress. Kage+ reduces restoration memory sharing immutable source pages, not mutable user state. The frozen Kage+ decision reduced proportional memory by approximately 41% in the 128-world Laravel replication while pooled NoSQL and SQL throughput remained within 1%; two individual timing blocks failed the strict gate and the owner accepted that exact performance tradeoff. [Decision and evidence](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md).
+An Isekai is a separate prewarmed PHP execution context: a Fiber with its own request context. Eligible applications separate neutral bootstrap from request handling using a Maseki adapter. The application and normal router stay initialized; every request runs its own handler and mutable request state is restored before reuse. During eligible database waits the Fiber can yield so other Isekai on its owner can make progress. Kage+ reduces restoration memory sharing immutable source pages, not mutable user state. The frozen Kage+ decision reduced proportional memory by approximately 41% in the 128-Isekai Laravel replication while pooled NoSQL and SQL throughput remained within 1%; two individual timing blocks failed the strict gate and the owner accepted that exact performance tradeoff. [Decision and evidence](docs/benchmark-evidence/2026-12-28/kage-plus-performance-decision.md).
 
 ### Isekai benchmark — requests per second
 
@@ -121,13 +121,13 @@ The frozen candidate `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44` ran PHP 8.5.14, 
 
 ## Why Tensekai?
 
-Inspired by Japanese isekai anime, where a character is reincarnated into another world, Tensekai imagines each PHP request entering its own execution world. The request completes its journey; the world is renewed for the next request. The name combines the imagery of reincarnation and worlds in the creative kanji 転世界.
+Inspired by Japanese isekai anime, where a character is reincarnated into another world, Tensekai imagines each PHP request entering its own Isekai. The request completes its journey; its Isekai is renewed for the next request. The name combines the imagery of reincarnation and worlds in the creative kanji 転世界.
 
 | Name | Meaning |
 |---|---|
 | **Tensekai** (転世界) | The whole server and runtime |
-| **Isekai** (異世界) | An isolated PHP execution world, with its own context and Fiber |
-| **Tensei** (転生) | Request admission, execution and renewal of the world |
+| **Isekai** (異世界) | An isolated PHP execution context, with its own context and Fiber |
+| **Tensei** (転生) | Request admission, execution and renewal of the Isekai |
 | **Kami** (神) | The supervisor that manages sites and application lifecycles |
 | **Madosho** (魔導書) | The private application configuration file |
 | **Maseki** (魔石) | Official PHP application adapters, the magic stones that connect frameworks to Isekai |
@@ -140,9 +140,9 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 
 | | Classic | Isekai |
 |---|---|---|
-| PHP lifecycle | Fresh request lifecycle | Prewarmed worlds; mandatory restoration |
+| PHP lifecycle | Fresh request lifecycle | Prewarmed Isekai; mandatory restoration |
 | Application changes | Normally none | Compatible Maseki and Madosho |
-| Concurrency | PHP owner threads | Owner threads + worlds, cooperative eligible SQL waits |
+| Concurrency | PHP owner threads | Owner threads + Isekai, cooperative eligible SQL waits |
 | Good starting point | Ordinary PHP applications and WordPress | Qualified Laravel, Symfony and framework-free PHP applications on the matching runtime |
 
 A single site can serve ordinary PHP, static assets and separate Isekai applications; admission is checked per eligible entrypoint. A streaming route has to be explicitly declared in Madosho for Isekai; ordinary Classic streaming and static file delivery do not require this declaration. See the manual for qualified configuration limits.
@@ -254,7 +254,7 @@ ini = "/etc/tensekai/myapp.ini"
 entrypoints = ["/index.php"]
 ```
 
-The referenced application and INI must exist, be readable by the service account, and the INI must be outside the application root. Copy the package INI to a separate administrator-controlled location and configure it for the site. The four-owner configuration supplies 128 prewarmed worlds for an admitted Isekai application. Start it with `./tensekai run --config /etc/tensekai/myapp.toml` after a successful config check.
+The referenced application and INI must exist, be readable by the service account, and the INI must be outside the application root. Copy the package INI to a separate administrator-controlled location and configure it for the site. The four-owner configuration supplies 128 prewarmed Isekai for an admitted Isekai application. Start it with `./tensekai run --config /etc/tensekai/myapp.toml` after a successful config check.
 
 Inside the **existing** Nginx virtual host for `app.example.com`, use a reverse proxy instead of the site's old PHP-FPM handler for the routes you wish to serve through Tensekai:
 
