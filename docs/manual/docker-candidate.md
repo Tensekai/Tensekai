@@ -164,11 +164,13 @@ start, inspect the logs, mount paths, readable application files, platform
 and port ownership rather than relaxing isolation. The exact image has no
 host PHP or PHP-FPM dependency. Qualification measured default-profile
 static and Classic behavior and separate registered Isekai state-reset
-tests for all six PHP versions. The Compose example is the corresponding
-documented local bind-mount topology, not a claim of new production
-qualification.
+tests for all six PHP versions. The documented read-only bind-mount Compose
+example additionally passed anonymous pulls, HTTP PHP version responses and
+matching CLI checks for each of the six tags on GitHub Ubuntu Linux amd64
+runners. This verifies local development, not a new production qualification.
 
 - [Exact stable image qualification](https://github.com/Tensekai/Tensekai/actions/runs/52245784470)
 - [Default-profile static and Classic on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52141395898)
 - [Optional Isekai profile on all six PHP versions](https://github.com/Tensekai/Tensekai/actions/runs/52142032213)
 - [Release image publication](https://github.com/Tensekai/Tensekai/actions/runs/52264082146)
+- [Public Docker Compose smoke: six of six versions](https://github.com/Tensekai/Tensekai/actions/runs/52289493864)
