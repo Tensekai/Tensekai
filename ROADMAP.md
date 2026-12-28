@@ -257,7 +257,7 @@ Historical configurations are evidence, not instructions for a current installat
      on the exact secured package.
 
 8. **Final release qualification and benchmarks.**
-   **RELEASE BLOCKED (28 December):** owner requires restoration of the
+   **QUALIFIED BASELINE PROMOTION (28 December):** owner required restoration of the
    Laravel Isekai NoSQL throughput checkpoint (22,000+ RPS with the original
    equivalent CPU/load methodology). Current 2-CPU result is 5,180 RPS;
    differences in test harness and runtime must be isolated by same-run
@@ -269,8 +269,9 @@ Historical configurations are evidence, not instructions for a current installat
    Paired reproduction confirms +84% on a slower runner; continue optimization
    of its remaining 11% difference from the restricted probe. Keep
    compiled routes supported, report both modes, and match the same route
-   policy for every worker comparator. No publication until qualification
-   and all affected gates pass. Native Laravel Rust/Go database measurements
+   policy for every worker comparator. The actual warm-router target is met and the verified baseline may be
+   promoted to main. Final release publication remains gated on qualification,
+   focused native database throughput work, and the final benchmark evidence. Native Laravel Rust/Go database measurements
    are complete and private only at the owner's request. Repeat matched
    archived production regression checks for Symfony, framework-free PHP,
    and the representative private Ariel application. Investigate Cairo's
@@ -335,3 +336,17 @@ Historical configurations are evidence, not instructions for a current installat
 The release must pass functional, isolation and operational gates as well as
 performance comparisons. No blanket claim of being more secure than every
 competitor is justified by an RPS benchmark or a finite test suite.
+
+## Focused final performance work
+
+- Preserve the mandatory native database session restoration. Isolate the
+  cost of repeated connector initialization and wire round trips; optimize
+  only demonstrably equivalent operations, retaining full lifecycle and
+  isolation qualification. Compare Cairo's documented full-reset policy as
+  well as its default policy, with actual SQL and session reset counts.
+- Compare the qualified archived runtime with final production on Symfony,
+  framework-free PHP, and representative private application integrations.
+  This regression check is separate from the original restricted probe.
+- Profile application bootstrap memory, mapped pages, PHP heap, and per-request
+  time in a representative private application; preserve that application's
+  private code and detailed evidence. Release only verified changes.

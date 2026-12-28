@@ -152,7 +152,7 @@ The actual eligible Composer package and entrypoint are required; the file alone
 
 ## Performance and safety
 
-The release candidate was selected through matched Laravel and Symfony tests against established PHP servers, with identical workload and runner conditions in each comparison. The broad Isekai SQL matrix recorded 94/96 wins against FrankenPHP Worker for actual queries at 0.5–5 ms added delay. Some short-latency Laravel paths remain slower. Classic results vary by workload. See [benchmark evidence and methodology](docs/manual/benchmarks.md), including exact source/CI links and limitations.
+For Laravel Isekai, the ordinary booted in-memory router is already warm. The optional Laravel route cache is supported, but compiled closure routes can add per-request work. See the [matched configuration evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md). The release candidate was selected through matched Laravel and Symfony tests against established PHP servers, with identical workload and runner conditions in each comparison. The broad Isekai SQL matrix recorded 94/96 wins against FrankenPHP Worker for actual queries at 0.5–5 ms added delay. Some short-latency Laravel paths remain slower. Classic results vary by workload. See [benchmark evidence and methodology](docs/manual/benchmarks.md), including exact source/CI links and limitations.
 
 Isolation, native database reset, cancellation, application reload and lifecycle checks are release gates. A test suite is not a proof of universal isolation or independent security certification. Use only the qualified configuration; the first stable release and operational/security acceptance are separate milestones.
 
