@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Verify a fresh Composer-installed application against the signed v0.3.0 runtime.
+Uses local synthetic requests only; no production service or user data."""
+import http.client, json, os, pathlib, shutil, socket, subprocess as sp, sys, time
+
+runtime, app, out = [pathlib.Path(p).resolve() for p in sys.argv[1:4]]
+framework, series = sys.argv[4:6]
+assert os.environ.get("GITHUB_ACTIONS") == "true"
+out.mkdir(parents=True, exist_ok=True)
+php = str(runtime / "php-cli")
+env = dict(os.environ)
+for k in list(env):
+    if k.startswith(("TENSEI_", "TENSEKAI_", "OCTANE_", "CAIRO_")):
+        del env[k]
+env.update(APP_ENV="prod" if framework == "symfony" else "testing",
+           APP_DEBUG="0", APP_KEY="base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+           SESSION_DRIVER="array", CACHE_STORE="array", LOG_CHANNEL="stderr",
+           PHP_INI_SCAN_DIR="", USE_ZEND_ALLOC="1")
+composer = shutil.which("composer")
+assert composer
+def run(*args, cwd=None):
+    sp.run(args, cwd=cwd, env=env, check=True, timeout=240)
+package = {"laravel":"laravel/laravel","symfony":"symfony/skeleton"}[framework]
+run(php, "-n", composer, "create-project", "--prefer-dist", "--no-interaction", "--no-dev",
+    package, str(app), series + ".*")
+run(php, "-n", composer, "--working-dir="+str(app), "require",
+    "tensekai/adapter-"+framework+":0.3.0", "--no-interaction", "--prefer-dist", "--update-no-dev")
+lock=json.loads((app/"composer.lock").read_text())
+adapter=next(x for x in lock["packages"] if x["name"]=="tensekai/adapter-"+framework)
+assert adapter["version"].lstrip("v")=="0.3.0"
+shutil.copy2(app/"composer.lock", out/"composer.lock")
+front=app/"public/index.php"
+shutil.copy2(front, out/"stock-index.php")
+if framework=="laravel":
+    # Guard first, then retain the ordinary Classic maintenance and HTTP entrypoint.
+    # The warm behavior of Laravel maintenance is independently tested, not assumed.
+    front.write_text(r"""<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/vendor/autoload.php';
+$factory = static fn () => require dirname(__DIR__).'/bootstrap/app.php';
+if (\Tensekai\Adapters\Laravel\Laravel::serve($factory)) return;
+define('LARAVEL_START', microtime(true));
+if (file_exists($maintenance = dirname(__DIR__).'/storage/framework/maintenance.php')) {
+    require $maintenance;
+}
+$factory()->handleRequest(\Illuminate\Http\Request::capture());
+""")
+    with (app/"routes/web.php").open("a") as file:
+        file.write(r"""
+\Illuminate\Support\Facades\Route::get('/tensekai-probe', static function (\Illuminate\Http\Request $request) {
+    return response()->json(['identity'=>$request->header('X-Fixture-Identity'), 'cookie'=>$request->cookie('fixture')]);
+});
+""")
+else:
+    # The standard Runtime entry point remains the Classic fallback.
+    front.write_text(r"""<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/vendor/autoload.php';
+$factory = static fn () => new \App\Kernel('prod', false);
+if (\Tensekai\Adapters\Symfony\Symfony::serve($factory)) return;
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+return static function (array $context) {
+    return new \App\Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);
+};
+""")
+    ctrl=app/"src/Controller/ProbeController.php";ctrl.parent.mkdir(parents=True,exist_ok=True)
+    ctrl.write_text(r"""<?php
+namespace App\Controller;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+final class ProbeController {
+    #[Route('/tensekai-probe', methods: ['GET'])]
+    public function probe(Request $request): JsonResponse {
+        return new JsonResponse(['identity'=>$request->headers->get('X-Fixture-Identity'), 'cookie'=>$request->cookies->get('fixture')]);
+    }
+}
+""")
+    run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
+shutil.copy2(front,out/"candidate-index.php")
+ini=out/"php.ini";ini.write_text("max_execution_time=0\nmax_input_time=-1\nvariables_order=GPCS\ndisplay_errors=0\nlog_errors=1\nopcache.enable=1\nopcache.enable_cli=1\nopcache.validate_timestamps=0\nopcache.file_update_protection=0\nopcache.force_restart_timeout=0\nopcache.memory_consumption=128\nopcache.protect_memory=0\nopcache.jit=tracing\nopcache.jit_buffer_size=128M\nrealpath_cache_size=4M\nrealpath_cache_ttl=120\nsession.auto_start=0\nmemory_limit=128M\n")
+def exercise(mode, maintenance=False):
+    (app/"Madosho").write_text("isekai="+("true" if mode=="isekai" else "false")+"\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+    cfg=out/(mode+("-maintenance" if maintenance else "")+".toml")
+    cfg.write_text(f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=1\nmax_inflight=32\n[application]\nroot={json.dumps(str(app))}\n[php]\nini={json.dumps(str(ini))}\npersistent=false\n')
+    logfile=out/(cfg.stem+".log")
+    with logfile.open("wb") as log:
+        proc=sp.Popen([str(runtime/"tensekai-runtime"),"--config",str(cfg)],cwd=app,env=env,stdout=log,stderr=sp.STDOUT)
+        def call(i):
+            identity=f"fixture-{i}" if i%2 else None
+            headers={"X-Fixture-Identity":identity,"Cookie":"fixture="+identity} if identity else {}
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=15)
+            try:
+                conn.request("GET","/tensekai-probe",headers=headers)
+                res=conn.getresponse();payload=res.read()
+                if maintenance:
+                    assert res.status==503,(mode,res.status,payload[:300])
+                else:
+                    assert res.status==200,(mode,res.status,payload[:500])
+                    assert json.loads(payload)["identity"]==identity,(mode,payload)
+                    if framework=="symfony":assert json.loads(payload)["cookie"]==identity,(mode,payload)
+                    assert (res.getheader("x-tensei-world") is not None)==(mode=="isekai"),(mode,res.getheaders())
+            finally:conn.close()
+        try:
+            deadline=time.monotonic()+180
+            while True:
+                assert proc.poll() is None and time.monotonic()<deadline,logfile.read_text()
+                try:call(0);break
+                except OSError:time.sleep(.15)
+            for i in range(1,65):call(i)
+        finally:
+            if proc.poll() is None:proc.terminate()
+            try:proc.wait(timeout=60)
+            except sp.TimeoutExpired:proc.kill();proc.wait();raise
+            print(logfile.read_text()[-16000:],flush=True)
+        evidence=logfile.read_text()
+        assert proc.returncode==0
+        assert ("TENSEKAI_CORE_DEFAULT_ACTIVE source=registered-snapshot" in evidence)==(mode=="isekai"),(mode,evidence[-3000:])
+        assert "ISEKAI_MEMORY_FAIL" not in evidence
+for mode in ("classic","isekai"):
+    exercise(mode)
+if framework=="laravel":
+    run(php,"-n","artisan","down",cwd=app)
+    try:
+        for mode in ("classic","isekai"):exercise(mode,maintenance=True)
+    finally:
+        run(php,"-n","artisan","up",cwd=app)
+print("FRESH_PROJECT_ADMISSION_OK",framework,series,adapter["version"],flush=True)
