@@ -256,7 +256,16 @@ Historical configurations are evidence, not instructions for a current installat
      and isolation qualification first, then run final release benchmarks
      on the exact secured package.
 
-8. **Final release qualification and benchmarks.** Publish matched
+8. **Final release qualification and benchmarks.**
+   **RELEASE BLOCKED (28 December):** owner requires restoration of the
+   Laravel Isekai NoSQL throughput checkpoint (22,000+ RPS with the original
+   equivalent CPU/load methodology). Current 2-CPU result is 5,180 RPS;
+   differences in test harness and runtime must be isolated by same-run
+   historical and intermediate artifact comparisons and commit bisection.
+   No publication until the production runtime recovers the verified target
+   without weakening isolation; rerun affected qualification gates. After
+   this, also measure native Laravel Rust/Go with equivalent DB workloads.
+ Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
    Apache, Nginx/PHP-FPM and supported competing Classic modes; Isekai vs
    FrankenPHP Worker (Laravel Octane), RoadRunner (Laravel Octane) and Cairo
