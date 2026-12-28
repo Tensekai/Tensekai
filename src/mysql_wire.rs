@@ -546,11 +546,12 @@ struct DynamicState{
 }
 // Cache one lookup hint per Classic worker, never a connection or credential.
 // The registry remains authoritative (including generation and retirement).
+#[derive(Clone,Copy)]
 struct DynamicLookupHint{
-    scope:crate::db_scope::Scope,key:[u8;32],pool:std::sync::Weak<Pool>,
+    scope:crate::db_scope::Scope,key:[u8;32],
 }
 thread_local!{
-    static DYNAMIC_LOOKUP_HINT:std::cell::RefCell<Option<DynamicLookupHint>>=const{std::cell::RefCell::new(None)};
+    static DYNAMIC_LOOKUP_HINT:std::cell::Cell<Option<DynamicLookupHint>>=const{std::cell::Cell::new(None)};
 }
 struct DynamicRegistry{
     upstream:SocketAddr,rsa_key:PublicKey,secret:aws_lc_rs::hmac::Key,
@@ -615,8 +616,13 @@ impl DynamicRegistry{
         }
         Ok(self.physical_budget.clone().try_acquire_owned().ok())
     }
-    fn remember(scope:crate::db_scope::Scope,key:[u8;32],pool:&Arc<Pool>){
-        DYNAMIC_LOOKUP_HINT.with(|slot|*slot.borrow_mut()=Some(DynamicLookupHint{scope,key,pool:Arc::downgrade(pool)}));
+    fn remember(scope:crate::db_scope::Scope,key:[u8;32]){
+        DYNAMIC_LOOKUP_HINT.with(|slot|slot.set(Some(DynamicLookupHint{scope,key})));
+    }
+    fn exact(pool:&Pool,u:&[u8],p:&[u8],db:&[u8])->bool{
+        bool::from(pool.settings.user.as_slice().ct_eq(u)
+            &pool.settings.password.as_slice().ct_eq(p)
+            &pool.settings.db.as_slice().ct_eq(db))
     }
     fn resolve(self:&Arc<Self>,scope:crate::db_scope::Scope,u:&[u8],p:&[u8],db:&[u8],rt:&tokio::runtime::Handle)->Result<Arc<Pool>>{
         if !crate::db_scope::still_current(scope)||u.is_empty()||p.is_empty()||db.is_empty()
@@ -624,21 +630,12 @@ impl DynamicRegistry{
         // The common case is the same entrypoint and credentials on this
         // worker. Avoid recomputing HMAC, but never bypass the authoritative
         // registry or the exact constant-time credential comparison.
-        if let Some((key,pool))=DYNAMIC_LOOKUP_HINT.with(|slot|{
-            let hint=slot.borrow();
-            let hint=hint.as_ref()?;
-            if hint.scope!=scope{return None}
-            let pool=hint.pool.upgrade()?;
-            let matches=pool.settings.user.as_slice().ct_eq(u)
-                &pool.settings.password.as_slice().ct_eq(p)
-                &pool.settings.db.as_slice().ct_eq(db);
-            if bool::from(matches){Some((hint.key,pool))}else{None}
-        }){
+        if let Some(hint)=DYNAMIC_LOOKUP_HINT.with(std::cell::Cell::get).filter(|h|h.scope==scope){
             let mut state=self.state.lock().map_err(|_|invalid())?;
             if !crate::db_scope::still_current(scope){return Err(auth_error())}
             Self::align(&mut state,scope.generation);
-            if state.entries.get(&key).is_some_and(|active|Arc::ptr_eq(active,&pool)){
-                return Ok(pool)
+            if let Some(pool)=state.entries.get(&hint.key){
+                if Self::exact(pool,u,p,db){return Ok(pool.clone())}
             }
         }
         let key=self.key(scope,u,p,db);
@@ -647,7 +644,8 @@ impl DynamicRegistry{
             if !crate::db_scope::still_current(scope){return Err(auth_error())}
             Self::align(&mut state,scope.generation);
             if let Some(pool)=state.entries.get(&key){
-                Self::remember(scope,key,pool);return Ok(pool.clone())
+                if !Self::exact(pool,u,p,db){return Err(auth_error())}
+                Self::remember(scope,key);return Ok(pool.clone())
             }
             if state.entries.len()>=64{return Err(timed_out())}
         }
@@ -671,9 +669,15 @@ impl DynamicRegistry{
         let mut state=self.state.lock().map_err(|_|invalid())?;
         if !crate::db_scope::still_current(scope){pool.retire();return Err(auth_error())}
         Self::align(&mut state,scope.generation);
-        if let Some(winner)=state.entries.get(&key){pool.retire();Self::remember(scope,key,winner);return Ok(winner.clone())}
+        if let Some(winner)=state.entries.get(&key){
+            pool.retire();
+            if !Self::exact(winner,u,p,db){return Err(auth_error())}
+            Self::remember(scope,key);return Ok(winner.clone())
+        }
         if state.entries.len()>=64{pool.retire();return Err(timed_out())}
-        state.entries.insert(key,pool.clone());Self::remember(scope,key,&pool);Ok(pool)
+        // New settings were authenticated upstream using these exact fields.
+        if !Self::exact(&pool,u,p,db){pool.retire();return Err(auth_error())}
+        state.entries.insert(key,pool.clone());Self::remember(scope,key);Ok(pool)
     }
 }
 
@@ -1010,11 +1014,15 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
         };
         let sampled=pool.profile.enabled&&id%256==0;
         let start=if sampled{Some(Instant::now())}else{None};
-        // Compare all three fields; do not fall back to direct TCP for
-        // a matching endpoint on authentication or pool failure.
-        let scoped=mysqli_scoped&&d.is_empty();
-        let valid=pool.settings.user.as_slice().ct_eq(u)&pool.settings.password.as_slice().ct_eq(p)&(pool.settings.db.as_slice().ct_eq(d)|subtle::Choice::from(scoped as u8));
-        if !bool::from(valid){unsafe{*error=1045};return None}
+        // DynamicRegistry::resolve already compares all three fields once
+        // against the authoritative authenticated entry on every return.
+        // Static profiles retain their original exact comparison, including
+        // the narrowly configured mysqli scope. Never fall back to TCP.
+        if profile_id!=DYNAMIC_PROFILE{
+            let scoped=mysqli_scoped&&d.is_empty();
+            let valid=pool.settings.user.as_slice().ct_eq(u)&pool.settings.password.as_slice().ct_eq(p)&(pool.settings.db.as_slice().ct_eq(d)|subtle::Choice::from(scoped as u8));
+            if !bool::from(valid){unsafe{*error=1045};return None}
+        }
         finish(if sampled{Some(&pool.profile.phases[0])}else{None},start);
         let start=if sampled{Some(Instant::now())}else{None};
         let profile=if sampled{Some(&pool.profile)}else{None};
