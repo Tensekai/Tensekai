@@ -1,0 +1,47 @@
+name: Notice-only correction candidate (archive and DEB)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/v030-notice-correction-candidate.yml','scripts/repack-notice-candidate.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-license-inventory
+          run-id: 52314845008
+          github-token: ${{ github.token }}
+          path: rust-inventory
+      - name: Verify exact originals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          gh release download v0.3.0 --repo Tensekai/Tensekai --dir release --pattern '*.tar.gz' --pattern '*.deb' --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern archive-keyring.gpg
+          cd release
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
+          gpg --import archive-keyring.gpg
+          gpg --verify SHA256SUMS.asc SHA256SUMS
+          for f in *.tar.gz *.deb; do
+            grep -F "  $f" SHA256SUMS | sha256sum -c -
+          done
+      - name: Repack separate notice candidates and prove original payload retained
+        run: python3 scripts/repack-notice-candidate.py release rust-inventory candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notice-correction-candidate
+          path: candidate/
+          retention-days: 14
+          if-no-files-found: error
