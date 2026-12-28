@@ -1,0 +1,112 @@
+name: Publish qualified Tensekai Docker images
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Qualified stable tag
+        required: true
+        default: v0.3.0
+      qualification_run:
+        description: Exact successful Docker qualification run
+        required: true
+        default: '52245784470'
+permissions:
+  contents: read
+  actions: read
+  packages: write
+concurrency:
+  group: tensekai-public-docker-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      core: ${{ steps.release.outputs.core }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          RUN_ID: ${{ inputs.qualification_run }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$TAG" = v0.3.0
+          test "$RUN_ID" = 52245784470
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '.conclusion=="success"'
+          core=$(git rev-parse "$TAG^{commit}")
+          test "$core" = 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1.34','8.2.37','8.3.38','8.4.29','8.5.14','8.6.1']
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-docker-verified-image-${{ matrix.php }}
+          run-id: 52245784470
+          github-token: ${{ github.token }}
+          path: exact
+      - name: Publish the identical qualified image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHP_VERSION: ${{ matrix.php }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          CORE: ${{ needs.verify.outputs.core }}
+        run: |
+          set -euo pipefail
+          (cd exact; sha256sum -c SHA256SUMS)
+          docker load --input exact/image.tar.gz
+          source="tensekai-dev:$PHP_VERSION"
+          expected=$(cat exact/image-id.txt)
+          test "$(docker image inspect --format '{{.Id}}' "$source")" = "$expected"
+          test "$(docker image inspect --format '{{.Architecture}}' "$source")" = amd64
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")" = "$CORE"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          target="ghcr.io/tensekai/tensekai:$VERSION-php$PHP_VERSION"
+          docker tag "$source" "$target"
+          docker push "$target"
+          docker image rm "$target"
+          docker pull "$target"
+          test "$(docker image inspect --format '{{.Id}}' "$target")" = "$expected"
+          mkdir -p published
+          docker image inspect --format '{{json .RepoDigests}}' "$target" > "published/$PHP_VERSION.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghcr-digests-${{ matrix.php }}
+          path: published
+  aliases:
+    needs: [verify,publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Update aliases only after every exact versioned image is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          repo=ghcr.io/tensekai/tensekai
+          for php in 8.1.34 8.2.37 8.3.38 8.4.29 8.5.14 8.6.1; do
+            source="$repo:$VERSION-php$php"
+            docker pull "$source"
+            docker tag "$source" "$repo:php${php%.*}"
+            docker push "$repo:php${php%.*}"
+          done
+          docker pull "$repo:$VERSION-php8.5.14"
+          for alias in "$VERSION" latest; do
+            docker tag "$repo:$VERSION-php8.5.14" "$repo:$alias"
+            docker push "$repo:$alias"
+          done
