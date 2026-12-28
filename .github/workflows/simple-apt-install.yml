@@ -1,0 +1,58 @@
+name: Simple official APT installer smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/install-apt.sh','.github/workflows/simple-apt-install.yml']
+permissions:
+  contents: read
+jobs:
+  supported:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04','ubuntu:26.04']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check conflict, fresh install, repeat and service unchanged
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm --volume "$PWD/scripts/install-apt.sh:/install.sh:ro" "$IMAGE" bash -c '
+            set -euo pipefail
+            mkdir -p /etc/apt/sources.list.d
+            printf "%s\n" "administrator sentinel" > /etc/apt/sources.list.d/tensekai.sources
+            if bash /install.sh; then echo "Expected refusal"; exit 1; fi
+            test "$(cat /etc/apt/sources.list.d/tensekai.sources)" = "administrator sentinel"
+            rm /etc/apt/sources.list.d/tensekai.sources
+            bash /install.sh
+            dpkg-query -W tensekai
+            test -f /etc/tensekai/master.toml
+            test -f /var/www/tensekai/htdocs/index.html
+            sha256sum /etc/tensekai/master.toml > /tmp/config.sha
+            test ! -e /etc/systemd/system/multi-user.target.wants/tensekai.service
+            bash /install.sh
+            sha256sum -c /tmp/config.sha
+            test ! -e /etc/systemd/system/multi-user.target.wants/tensekai.service
+            echo SIMPLE_APT_INSTALL_OK
+          '
+  unsupported:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse unsupported distro without changing APT
+        run: |
+          docker run --rm --volume "$PWD/scripts/install-apt.sh:/install.sh:ro" debian:bookworm bash -c '
+            set -eu
+            if bash /install.sh; then exit 1; fi
+            test ! -e /etc/apt/sources.list.d/tensekai.sources
+            test ! -e /usr/share/keyrings/tensekai-archive-keyring.gpg
+          '
