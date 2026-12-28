@@ -197,18 +197,19 @@ extern "C" fn pr_tensei_stream_end(ctx:*mut std::ffi::c_void,success:i32){
 }
 
 struct Frame {
-    job:Option<Job>,stream:Option<Box<StreamBridge>>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,server_spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,
+    job:Option<Job>,stream:Option<Box<StreamBridge>>,body:Vec<u8>,headers:Vec<u8>,names:Vec<u8>,spans:Vec<Header>,server_spans:Vec<Header>,output:Output,generation:u64,ticket:u64,armed:Option<Instant>,db_scope:Option<tensekai_runtime::db_scope::FrameScope>,
 }
 impl Frame {
     fn allocate()->Box<Self>{
         let mut body=vec![0;65536];let mut headers=vec![0;16384];
         let output=Output{body:body.as_mut_ptr(),headers:headers.as_mut_ptr(),body_cap:body.len(),
             header_cap:headers.len(),body_len:0,header_len:0,status:0};
-        Box::new(Self{job:None,stream:None,body,headers,names:Vec::new(),spans:Vec::new(),server_spans:Vec::new(),output,generation:0,ticket:0,armed:None})
+        Box::new(Self{job:None,stream:None,body,headers,names:Vec::new(),spans:Vec::new(),server_spans:Vec::new(),output,generation:0,ticket:0,armed:None,db_scope:None})
     }
-    fn bind(&mut self,mut job:Job,stream:bool,owner:usize,id:usize){
+    fn bind(&mut self,mut job:Job,stream:bool,owner:usize,id:usize,boot_generation:u64){
         assert!(self.job.is_none()&&self.stream.is_none());
         if stream{self.stream=Some(Box::new(StreamBridge::new(&mut job,owner,id)));}
+        self.db_scope=tensekai_runtime::db_scope::FrameScope::capture(job.script.db_scope_id,boot_generation);
         self.job=Some(job);
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
@@ -219,7 +220,7 @@ impl Frame {
         assert!(self.output.body_len<=self.body.len()&&self.output.header_len<=self.headers.len());
         self.body[..self.output.body_len].fill(0);
         self.headers[..self.output.header_len].fill(0);
-        drop(self.stream.take());drop(self.job.take());
+        drop(self.stream.take());drop(self.job.take());self.db_scope=None;
         self.output.body_len=0;self.output.header_len=0;self.output.status=0;
         self.generation=0;self.ticket=0;self.armed=None;
     }
@@ -264,6 +265,7 @@ impl Frame {
         if metadata {
             self.server_spans.extend(job.vars.iter().map(|(k,v)|Header{name:Span::of(k.as_bytes()),value:Span::of(v.as_bytes())}));
         }
+        let _db_scope=self.db_scope.map(|s|s.bind());
         let result=if let Some(stream)=self.stream.as_mut(){
             assert!(!direct&&metadata);
             (unsafe{tensei_scheduler_begin_stream(id as u32,m,u,b,hs.as_ptr(),hs.len(),self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output,(stream.as_mut() as *mut StreamBridge).cast())},0)
@@ -279,6 +281,10 @@ impl Frame {
             self.server_spans.as_ptr(),self.server_spans.len(),&mut self.output)},0)}
         else{(unsafe{tensei_scheduler_begin(id as u32,m,u,b,hs.as_ptr(),hs.len(),&mut self.output)},0)};
         self.server_spans.clear();self.spans.clear();self.names.fill(0);self.names.clear();result
+    }
+    fn resume(&self,id:usize,outcome:i32)->i32{
+        let _db_scope=self.db_scope.map(|s|s.bind());
+        unsafe{tensei_scheduler_resume(id as u32,outcome)}
     }
     fn closed(&self)->bool{if let Some(stream)=self.stream.as_ref(){stream.closed()}else{self.job.as_ref().expect("bound scheduler frame").reply.as_ref().is_none_or(|tx|tx.is_closed())}}
     fn arm(&mut self,id:usize,seq:&mut u64,trace:bool,broker:&mut Waits){
@@ -405,7 +411,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
                 let mut f=slots[id].take().unwrap();
                 assert!(broker.cancel(id,f.generation,f.ticket));
                 if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(0)};}
-                assert_eq!(unsafe{tensei_scheduler_resume(id as u32,-1)},0);
+                assert_eq!(f.resume(id,-1),0);
                 // A disconnect never publishes, even if PHP caught the driver error.
                 if reuse{f.recycle();assert!(idle[id].replace(f).is_none());}else{drop(f);}
                 abandoned+=1;cancelled+=1;
@@ -447,7 +453,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             let idle_owner=id==preferred_idle&&live_mask==0;
             let stream=product&&!routes.is_empty()&&job.method!="HEAD"&&routes.binary_search_by(|path|path.as_str().cmp(job.uri.split('?').next().unwrap_or(""))).is_ok();
             let direct=!stream&&demand.as_mut().zip(key).is_some_and(|(d,k)|idle_owner&&!d.slow(k));
-            f.bind(job,stream,owner,id);admitted+=1;
+            f.bind(job,stream,owner,id,generation);admitted+=1;
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0))};}
             let(start,wait_ns)=f.start(id,direct,optimized,metadata,canonical_only);
@@ -503,7 +509,7 @@ pub(super) fn run(rx:crossbeam_channel::Receiver<Job>,ready:std::sync::mpsc::Syn
             if profile{if let Some(age)=broker.ready_age_ns(){sample(&mut phases.ready_age,age.into());}}
             let t=profile.then(Instant::now);
             if adaptive_grace{unsafe{pr_isekai_grace_owner_idle(i32::from(live_mask==0&&ok))};}
-            let resumed=unsafe{tensei_scheduler_resume(id as u32,if gone {-1} else {i32::from(ok)})};
+            let resumed=f.resume(id,if gone {-1} else {i32::from(ok)});
             if let Some(t)=t{sample(&mut phases.resume,t.elapsed().as_nanos());}
             match resumed{
                 0=>{

@@ -32,3 +32,60 @@ pub fn still_current(scope:Scope)->bool{
 pub fn observer_generation()->u64{
     GENERATION.get().map_or(0,|g|g.load(Ordering::Acquire))
 }
+
+
+/// Request-owned identity for the scheduler. It is deliberately independent
+/// of the readiness ticket, allocator address and PHP-visible request data.
+/// A suspended frame holds no active thread-local binding. A retired frame
+/// may resume for cleanup, but current() refuses new checkouts.
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub struct FrameScope(Scope);
+impl FrameScope {
+    pub fn capture(app:[u8;32],generation:u64)->Option<Self>{
+        GENERATION.get()?;
+        (generation!=0).then_some(Self(Scope{app,generation}))
+    }
+    pub fn bind(self)->Guard{
+        Guard{previous:CURRENT.with(|slot|slot.replace(Some(self.0)))}
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn scheduler_frames_rebind_and_retired_generation_refuses_checkout(){
+        let epoch=Arc::new(AtomicU64::new(1));
+        configure(epoch.clone()).unwrap();
+        let a=FrameScope::capture([1;32],1).unwrap();
+        let b=FrameScope::capture([2;32],1).unwrap();
+        assert!(current().is_none());
+        {
+            let _a=a.bind();
+            assert_eq!(current().unwrap().app,[1;32]);
+        }
+        assert!(current().is_none());
+        {
+            let _b=b.bind();
+            assert_eq!(current().unwrap().app,[2;32]);
+        }
+        assert!(current().is_none());
+        {
+            let _a=a.bind();
+            assert_eq!(current().unwrap().app,[1;32]);
+            epoch.store(2,Ordering::Release);
+            assert!(current().is_none());
+        }
+        // Old frame can still enter its teardown without gaining the new
+        // signed identity. The new frame, and only it, may use the new epoch.
+        let fresh=FrameScope::capture([1;32],2).unwrap();
+        {
+            let _old=a.bind();
+            assert!(current().is_none());
+            let _fresh=fresh.bind();
+            assert_eq!(current().unwrap().generation,2);
+        }
+        assert!(current().is_none());
+        {let _fresh=fresh.bind();assert_eq!(current().unwrap().app,[1;32]);}
+        assert!(current().is_none());
+    }
+}
