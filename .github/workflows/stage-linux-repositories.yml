@@ -1,6 +1,11 @@
 name: Stage signed Linux repository indexes
 on:
   workflow_dispatch:
+    inputs:
+      reuse_qualified_apt_arch:
+        type: boolean
+        default: false
+        description: Reuse exact signed APT and Arch outputs from run 52330319560
 permissions:
   contents: read
   actions: read
@@ -9,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   apt:
+    if: ${{ !inputs.reuse_qualified_apt_arch }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,7 +44,7 @@ jobs:
     container: fedora:44
     timeout-minutes: 20
     steps:
-      - run: dnf -y install git curl coreutils findutils gnupg2 rpm-sign createrepo_c
+      - run: dnf -y install git curl coreutils findutils diffutils gnupg2 rpm-sign createrepo_c
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -60,6 +66,7 @@ jobs:
           path: pages/
           if-no-files-found: error
   arch:
+    if: ${{ !inputs.reuse_qualified_apt_arch }}
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 20
@@ -87,6 +94,7 @@ jobs:
           if-no-files-found: error
   assemble:
     needs: [apt,rpm,arch]
+    if: ${{ always() && needs.rpm.result == 'success' && (inputs.reuse_qualified_apt_arch || (needs.apt.result == 'success' && needs.arch.result == 'success')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -94,6 +102,20 @@ jobs:
           pattern: staged-signed-linux-*
           path: pages
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_qualified_apt_arch
+        with:
+          name: staged-signed-linux-apt
+          run-id: 52330319560
+          github-token: ${{ github.token }}
+          path: pages
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_qualified_apt_arch
+        with:
+          name: staged-signed-linux-arch
+          run-id: 52330319560
+          github-token: ${{ github.token }}
+          path: pages
       - name: Assemble static repository staging only
         run: |
           set -euo pipefail
