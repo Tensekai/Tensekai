@@ -15,9 +15,10 @@ managed multi-satellite hosting package or production benchmark topology.
 Use Docker Engine with the Compose v2 plugin on a qualified Linux amd64 host.
 The [GHCR package](https://github.com/Tensekai/Tensekai/pkgs/container/tensekai)
 contains the six exact images from the [publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52264082146).
-Public visibility is a separate registry setting. The commands below require
-read access to the package; unauthenticated pulls work after public visibility
-is enabled. Pin the exact version tag for reproducible local development.
+The package is public. Anonymous registry manifest access for all six exact
+version tags, `latest`, and `0.3.0` was verified on 28 December 2026.
+No GitHub login is required to pull. Pin the exact version tag for
+reproducible local development.
 
 | PHP | Exact image tag |
 | --- | --- |
