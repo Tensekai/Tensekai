@@ -11,7 +11,13 @@ if [[ "$driver" == none ]]; then export TENSEKAI_FIXTURE_DB=0; fi
 export TENSEKAI_FIXTURE_DB_ENGINE="$driver"
 mkdir -p "$RUNNER_TEMP/vendor" "$out"
 case "$framework" in
- laravel) packages='"laravel/framework":"13.46.0","laravel/octane":"2.28.0"';;
+ laravel) packages='"laravel/framework":"13.46.0","laravel/octane":"2.28.0"'
+  case "${ADDITIONAL_RUNTIME:-}" in
+   cairo) packages+=',"cairophp/laravel-octane":"0.6.2"';;
+   roadrunner) packages+=',"spiral/roadrunner-http":"^3.3.0","spiral/roadrunner-cli":"^2.6.0"';;
+   all) packages+=',"cairophp/laravel-octane":"0.6.2","spiral/roadrunner-http":"^3.3.0","spiral/roadrunner-cli":"^2.6.0"';;
+   *) ;;
+  esac;;
  symfony) packages='"symfony/framework-bundle":"8.2.1","symfony/runtime":"8.2.1","symfony/console":"8.2.1","doctrine/dbal":"^4.3"';;
  *) exit 2;;
 esac
@@ -113,7 +119,7 @@ case "$driver" in
   export TENSEKAI_BENCH_DSN='mysql:host=127.0.0.1;port=13306;dbname=tensekai_ci;charset=utf8mb4'
  ;;
  postgres)
-  docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on
+  docker run -d --name tensekai-fixture-db --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections="${SQL_PG_MAX_CONNECTIONS:-100}" -c fsync=on -c synchronous_commit=on -c full_page_writes=on -c shared_preload_libraries=pg_stat_statements
   for i in {1..90}; do docker exec tensekai-fixture-db pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
   docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-fixture-db psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc "SELECT version(); SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('full_page_writes')" | tee "$out/db-durability.tsv"
   grep -Fx on/on/on "$out/db-durability.tsv"

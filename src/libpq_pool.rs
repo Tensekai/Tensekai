@@ -242,7 +242,11 @@ fn start_resetters(pools:&[Arc<Pool>])->std::io::Result<()>{
     if !threads.is_empty(){return Err(std::io::Error::other("PG resetters already started"))}
     for (index,p) in pools.iter().enumerate(){
         if !p.async_reset{continue}
-        let count=p.max.min(if PROBE_RESET_WORKERS.load(Ordering::Acquire){16}else{4});
+        // Native product snapshots acknowledge DISCARD ALL on a bounded queue.
+        // Network waits do not consume owner Fibers; four blocking resetters
+        // cap capacity at ~800 acknowledgements/s for a 5ms round trip.
+        // Preserve exclusive leases, the exact reset protocol and error path.
+        let count=p.max.min(if PRODUCT_SNAPSHOT_FIFO.load(Ordering::Acquire)||PROBE_RESET_WORKERS.load(Ordering::Acquire){16}else{4});
         eprintln!("POSTGRES_ASYNC_RESET_WORKERS index={} count={}",index+1,count);
         for worker in 0..count{
             let p=p.clone();
