@@ -18,6 +18,8 @@ Tensekai is an open-source web server and reverse proxy written in Rust, with an
 
 **One runtime. Two modes.** Classic follows the normal PHP request lifecycle. Isekai reuses an initialized application baseline while restoring private request state before the Isekai can be reused. Compatible database I/O can suspend a Fiber, allowing another Isekai to make progress on the same owner thread. No automatic HTTP response caching is required.
 
+**Start here:** [Installation and first configuration](#get-started) · [Operational manual](docs/manual/README.md) · [Stable v0.3.0](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) · [Security reporting](SECURITY.md).
+
 ## Classic mode
 
 Classic is an ordinary PHP lifecycle with an embedded PHP/Zend runtime rather than a separate PHP-FPM process. Rust serves static files directly and handles HTTP; dynamic requests start and end their PHP request lifecycle normally. Existing PHP applications and WordPress do not normally need an adapter. Compatible native database pools and the HTTP implementation reduce overhead without requiring persistent application objects.
@@ -308,6 +310,11 @@ The exact candidate passed all functional, isolation, dependency, PHP-minor, Doc
 - [Full manual](docs/manual/README.md) · [CLI](docs/manual/cli.md) · [Source tree guide](docs/SOURCE-LAYOUT.md)
 - [Roadmap](ROADMAP.md) · [Release candidates](https://github.com/Tensekai/Tensekai/releases)
 
-Original Tensekai core: MIT. Distributed binaries also incorporate PHP, Zend Engine and other components under their respective licenses. The distribution notice inventory is under review; see [third-party notice status](docs/THIRD-PARTY-NOTICES.md). Developed with AI assistance under project-owner supervision.
+Original Tensekai core: MIT. Distributed binaries incorporate PHP, Zend Engine and other components under their respective licenses. See [third-party notices and distribution erratum](docs/THIRD-PARTY-NOTICES.md). Developed with AI assistance under project-owner supervision.
 
 Historical experiments, one-off benchmarks and obsolete workflows are preserved in the [December 2026 archive](https://github.com/Tensekai/Tensekai/tree/archive/branch-prune-20261227), not in the active source tree. Current runtime implementation lives in `src/`, `native/`, `engine/` and `master/`; current qualification tooling remains in `tests/` and `benchmarks/`.
+
+
+This product includes PHP software, freely available from <http://www.php.net/software/>.
+
+The Zend Engine is freely available at http://www.zend.com.

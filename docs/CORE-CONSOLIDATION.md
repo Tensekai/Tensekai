@@ -11,4 +11,4 @@ Qualification before default activation:
 Evidence: [previous consolidated artifact](https://github.com/Tensekai/Tensekai/actions/runs/50317208815), [MySQL readiness proof](https://github.com/Tensekai/Tensekai/actions/runs/50318796524), [K128 candidate](https://github.com/Tensekai/Tensekai/actions/runs/50321050327). These refer to distinct revisions, not a combined production-ready artifact. The combined pipeline is gated on the actual HTTP K128 test.
 
 
-See the [current release checkpoint](../ROADMAP.md#current-release-checkpoint--2026-12-19) for the Classic and PostgreSQL candidates, independent test evidence, combined-revision promotion gate and next deployment macroarea.
+See the [v0.3.0 release status](../ROADMAP.md#2026-12-28-v030-release-status) for current evidence; the December 19 owner decision above remains historical.

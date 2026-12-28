@@ -1,6 +1,6 @@
 # Tensekai — implementation manual
 
-This manual is tied to the unified release candidate. It distinguishes the public product, historical compatibility names still present in the first checkpoint package, and experimental paths. The latter are being migrated separately; use actual commands for the exact released package until that migration is qualified.
+This manual documents stable v0.3.0 and its exact qualified runtime. Historical evidence and experimental paths are marked separately. Use the [release and qualification status](../../ROADMAP.md#2026-12-28-v030-release-status) and [post-release review](../../ROADMAP.md#prelaunch-review) before deployment.
 
 | Start here | What you will learn |
 |---|---|
@@ -9,7 +9,7 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 | [How Tensekai works](runtime-architecture.md) | Diagrams: Kami, Maseki, Tensei, Kage and request lifecycle |
 | [Madosho](madosho.md) | Complete private application declaration |
 | [TOML configuration](configuration.md) | Worker, Kami, catalog, TLS, limits and policy settings |
-| [Performance and memory tuning](tuning.md) | CPU threads, worlds, verification, latency, RAM and pool sizing |
+| [Performance and memory tuning](tuning.md) | CPU threads, Isekai, verification, latency, RAM and pool sizing |
 | [Benchmark evidence](benchmarks.md) | Matched results, exact CI provenance and limits |
 | [CLI](cli.md) | Public launcher and administrative commands |
 | [PHP and databases](php-databases.md) | Embedded Zend, INI, extensions and native pools |
@@ -18,7 +18,7 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 
 | Reference | Contents |
 |---|---|
-| [Routing rule language](madosho_rules.md) | Rewrite, conditions, cache and rule errors (filename migration pending) |
+| [Routing rule language](madosho_rules.md) | Rewrite, conditions, cache and rule errors; exact filename `Madosho.rules` |
 | [TLS and ACME](tls.md) | Manual TLS, issuance, renewal, ARI, failover and notification |
 | [Static HTTP, compression and SPA](static-http.md) | File serving, validators, ranges, compression and MIME |
 | [HTTP access](access.md) | Authentication, limits, hotlink and bandwidth |
@@ -31,4 +31,4 @@ This manual is tied to the unified release candidate. It distinguishes the publi
 | [Installer and updates](installer.md) | Packaging, installation, upgrade and rollback |
 | [Docker and Compose](docker-candidate.md) | Registry tags, local development, framework setup and troubleshooting |
 
-Historical macroarea evidence is retained in the Git history and individual feature chapters. A capability verified in a separate fixture is not automatically qualified with every other capability in a registered Isekai application. See [roadmap](../../ROADMAP.md), [documentation audit](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/PRODUCTION-NOMENCLATURE-CLEANUP.md) and [release candidates](https://github.com/Tensekai/Tensekai/releases).
+Historical macroarea evidence is retained in the Git history and individual feature chapters. A capability verified in a separate fixture is not automatically qualified with every other capability in a registered Isekai application. See [roadmap](../../ROADMAP.md), [documentation audit](https://github.com/Tensekai/Tensekai/blob/v0.3.0-rc.1/docs/PRODUCTION-NOMENCLATURE-CLEANUP.md) and [stable release](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0).

@@ -1,4 +1,6 @@
-# Tensekai PHP runtime facade (experimental)
+# Internal experimental runtime facade — not the public Maseki
+
+For supported framework-free applications install [tensekai/adapter-php](https://packagist.org/packages/tensekai/adapter-php) v0.3.0 and follow its tested entrypoint recipe. The code below is historical integration/testing material, not a second public PHP adapter.
 
 Framework-free optional Composer package, not published or production qualified. Same business handler in Classic or ISEKAI. In Classic no native functions or server-specific code required. Use trusted deployment configuration `TENSEKAI_RUNTIME_MODE=isekai` only with a qualified server registration context; otherwise omit it (Classic). Explicit ISEKAI fails closed if the native API is absent; never catch and replay a dispatched request. The transitional internal tensekai-runtime ABI is accepted, pending the coordinated native rename. Ordinary unmodified PHP does not require this package.
 

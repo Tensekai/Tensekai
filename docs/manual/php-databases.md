@@ -8,9 +8,9 @@ Classic is the default: embedded Zend ZTS runs the ordinary PHP request lifecycl
 
 Isekai uses the same runtime and an eligible official Maseki, with a registered neutral bootstrap and per-request handler. Place Madosho in the private application root and enable isekai; the real guarded Composer entrypoint is required. Tensei restores mutable per-request state before reuse; SQL scheduling can suspend a Fiber only for eligible waits. User requests are never replayed in Classic after dispatch. Explicit dynamic streaming routes, sessions and uploaded files are qualified within the tested release scope.
 
-Laravel and Symfony packages live independently, not in the core repository. The framework-free PHP Maseki is a separate candidate. PHP 8.5.13 is the reference runtime for the unified qualification; other versions and framework/extension combinations require their own tests. Use Classic where an application is not eligible.
+Laravel and Symfony packages live independently, not in the core repository. The framework-free PHP Maseki is also a separate public v0.3.0 Composer package. PHP 8.5.14 is the default stable runtime; exact tested PHP and framework combinations are listed in the respective qualification records. Other framework/extension combinations require their own tests. Use Classic where an application is not eligible.
 
-The canonical namespace candidate uses TENSEKAI_ database environment settings. The immutable first checkpoint has its own matching historical documentation; the new namespace is not an alias. The tables below describe the canonical candidate, subject to its release qualification. Do not enable legacy experimental callback flags or set internal startup flags just to enter Isekai. Do not claim future names are accepted before that release.
+The stable runtime uses TENSEKAI_ database environment settings. The immutable first checkpoint has its own matching historical documentation; the new namespace is not an alias. The tables below describe the qualified stable configuration; consult the exact release limits. Do not enable legacy experimental callback flags or set internal startup flags just to enter Isekai. Do not claim future names are accepted before that release.
 
 ## INI and modules
 

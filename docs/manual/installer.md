@@ -35,7 +35,7 @@ sudo apt install tensekai
 tensekai version
 ```
 
-The generated site is at `/var/www/tensekai/htdocs`; administrator configuration is under `/etc/tensekai`. Installation leaves the service stopped. Review the configuration and port ownership first, then explicitly activate using the commands below. Future updates use `sudo apt update` and `sudo apt upgrade tensekai` (review the proposed changes before approving them). The signing key is a project key, not a distribution key.
+The generated site is at `/var/www/tensekai/htdocs`; administrator configuration is under `/etc/tensekai`. Installation leaves the service stopped. Review the configuration and port ownership first, then explicitly activate using the commands below. For updates, refresh the indices with `sudo apt update`, simulate the targeted plan with `apt-get -s install --only-upgrade tensekai` and, after reviewing it and backing up configuration/package during a maintenance window, run `sudo apt-get install --only-upgrade tensekai`. Verify the installed package version with `dpkg-query -W tensekai`, service status and HTTP response. `tensekai version` reports the embedded PHP version, not the Debian package revision. The signing key is a project key, not a distribution key.
 
 ## Build and install
 

@@ -14,9 +14,18 @@ Historical configurations are evidence, not instructions for a current installat
 - **Complete:** six qualified Docker images uploaded to GHCR ([publication CI](https://github.com/Tensekai/Tensekai/actions/runs/52264082146)); [Docker/Compose documentation](docs/manual/docker-candidate.md) and a runnable local example. All 14 tags and aliases were mirrored to [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) with matching manifest digests and verified anonymous access ([mirror CI](https://github.com/Tensekai/Tensekai/actions/runs/52299825562)).
 - **Complete:** [Stable GitHub Release v0.3.0](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) published with 24 assets, 22 signed payload checksums verified against GitHub asset digests, and anonymous download checks for the native packages and archive. The immutable tag preserves the qualified runtime.
 - **Complete:** public Composer v0.3.0 packages for [PHP](https://packagist.org/packages/tensekai/adapter-php), [Laravel](https://packagist.org/packages/tensekai/adapter-laravel), and [Symfony](https://packagist.org/packages/tensekai/adapter-symfony). Exact source references and sole dev-main branch verified. [Public Composer install smoke](https://github.com/Tensekai/Tensekai/actions/runs/52297080185) passed 3/3. Maintainer refreshes the registry manually after new qualified tags.
-- **Remaining:** official distribution archive registrations if pursued; localized EN/IT/JA site launch and communications. API Platform is an additional comparison, not a replacement for the completed primary matrix. Do not claim Isekai compatibility for the JSON-LD route that failed the native admission/retirement safety contract in [run 52276797322](https://github.com/Tensekai/Tensekai/actions/runs/52276797322). No protections were disabled. Keep private Ariel source and internal measurements private. Kantei follows the Tensekai launch.
+- **Remaining:** prelaunch review below; official distribution archive registrations if pursued; localized EN/IT/JA site launch and communications. API Platform investigation is archived, not an active release requirement. Kantei follows Tensekai.
 
 The longer checklist below records engineering requirements and historical checkpoint status; the summary above is the latest state.
+
+## Prelaunch review
+
+- Published artifact notice inventory verified missing separate historical Zend notices: [erratum](docs/THIRD-PARTY-NOTICES.md), corrected packaging and separately versioned distribution still under qualification. Preserve signed v0.3.0 bytes.
+- Complete fresh project admission checks for public Maseki packages; a 200 response is not an activation signal. Laravel 13 passed the standalone project test; Laravel 12 and Symfony require further investigation; retain Classic for unqualified combinations.
+- Resolve localized documentation, complete privacy/browser checks and release maintenance documents before public promotion.
+- [Primary benchmark evidence](docs/benchmark-evidence/2026-12-28/FINAL-MATCHED.md) and [complete supplemental appendix](docs/benchmark-evidence/2026-12-28/SUPPLEMENTAL.md); keep different jobs and lifecycle contracts separate.
+
+The subsequent milestone sections retain historical planning context and are not the current release-status checklist.
 
 ## Release checkpoint — complete
 
@@ -195,7 +204,7 @@ The longer checklist below records engineering requirements and historical check
    polling and automatic publication for qualified upstream-supported minors;
    preserve historical legacy archives. Kami remains independent of the PHP
    patch; satellite installation, activation and rollback remain explicit.
-5. Qualify Ariel's actual application in Isekai, including per-request identity
+5. Qualify other private framework applications in Isekai, including per-request identity
    and data isolation, SQL and NoSQL, before its final performance comparison.
 6. **Kage+ (experimental fine-tuning; mandatory pre-release memory milestone).** Complete this
    before security qualification and final release benchmarks.
@@ -205,7 +214,7 @@ The longer checklist below records engineering requirements and historical check
      private live heaps, native/TSRM state, runtime caches, JIT/OPcache, allocator
      growth, stacks, DB pools and buffers. Record both RSS and PSS, per-world
      private/ shared bytes, and transient peak memory during hot deploy. Use
-     Laravel, Symfony, framework-free PHP and private Ariel fixtures with
+     Laravel, Symfony, framework-free PHP and private framework fixtures with
      matched hardware and workloads; do not expose private code or data.
    - Develop Kage+ toward a single sealed, canonical neutral baseline for each
      admitted application generation: one dedicated reference image that never
@@ -286,7 +295,7 @@ The longer checklist below records engineering requirements and historical check
    focused native database throughput work, and the final benchmark evidence. Native Laravel Rust/Go database measurements
    are complete and private only at the owner's request. Repeat matched
    archived production regression checks for Symfony, framework-free PHP,
-   and the representative private Ariel application. Investigate Cairo's
+   and the representative private framework application. Investigate Cairo's
    documented default and full-reset connection policies separately.
  Publish matched
    reproductions for Laravel, Symfony and framework-free PHP, with Classic vs
