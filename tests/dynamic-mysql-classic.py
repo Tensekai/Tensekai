@@ -105,6 +105,11 @@ def run(mode,label,fn):
                     assert evidence and any(int(re.search(r'reused=(\d+)',l)[1])>0 for l in evidence),evidence
 def check_identity(row,name):
     assert row['user']==row['database']==name and row['clean'] is True,row
+def observer_epoch(log):
+    # A new physical connection alone is not proof of a new generation:
+    # the global budget can evict a warm connection before a deploy is seen.
+    epochs=re.findall(r'TENSEKAI_PERSISTENT_GENERATION epoch=(\d+)',log.read_text(errors='replace'))
+    return max([1]+[int(x) for x in epochs])
 def functional(p,proc,app,log):
     assert sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER IN ('dyn_a','dyn_b')")=='0'
     assert get(p,'/index.php?op=bad')=={'denied':True}
@@ -118,11 +123,14 @@ def functional(p,proc,app,log):
     alternate=get(p,'/alternate.php?op=state');check_identity(alternate,'dyn_a');assert alternate['id']!=a['id']
     assert get(p,'/alternate.php?op=state')['id']==alternate['id']
     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
-        rows=list(ex.map(lambda i:get(p,'/index.php?op=bench&account='+('a' if i%2==0 else 'b')),range(128)))
-    assert all(x=={'ok':42} for x in rows)
+        rows=list(ex.map(lambda i:get(p,'/index.php?op=state&account='+('a' if i%2==0 else 'b')),range(128)))
+    for i,row in enumerate(rows):
+        check_identity(row,'dyn_a' if i%2==0 else 'dyn_b')
     assert int(sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER IN ('dyn_a','dyn_b')"))<=8
     sql("ALTER USER 'dyn_a'@'%' IDENTIFIED WITH caching_sha2_password BY 'fixture-rotated-only'")
+    epoch_before=observer_epoch(log)
     write_credentials(app,True)
+    wait(lambda:observer_epoch(log)>epoch_before)
     def fresh():
         row=get(p)
         return row if row['id'] not in (a['id'],alternate['id']) else None
@@ -132,7 +140,9 @@ def functional(p,proc,app,log):
     # after the Observer saw the deployment change; avoid stale local cache.
     before=get(p,'/alternate.php?account=b&op=state')
     check_identity(before,'dyn_b')
+    epoch_before=observer_epoch(log)
     write_credentials(app,False)
+    wait(lambda:observer_epoch(log)>epoch_before)
     def stable_other():
         row=get(p,'/alternate.php?account=b&op=state')
         check_identity(row,'dyn_b')
