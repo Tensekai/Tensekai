@@ -1,0 +1,48 @@
+name: Exact release benchmark run
+on:
+  push:
+    branches: [integration/final-release-benchmark-prepared]
+    paths:
+      - .github/workflows/final-release-benchmark-run.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frozen exact release, original security and functional gates, and recorded performance-only exception
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tests/verify-release-qualification.py
+          python3 scripts/verify-release-qualification.py --core-run 52227878526 --core-sha 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44 --kage-run 52233508078 --kage-sha 3ac7529ab127e1eed484e92091bca18e583e7cd6 --kage-approved-exception --output proof/qualification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-release-proof
+          path: proof
+  final:
+    needs: proof
+    uses: ./.github/workflows/final-matched-benchmark.yml
+    with:
+      candidate_sha: '94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44'
+      qualification_run: '52227878526'
+      kage_qualification_run: '52233508078'
+      kage_source_sha: '3ac7529ab127e1eed484e92091bca18e583e7cd6'
+      kage_approved_exception: true
+  adapters:
+    needs: proof
+    uses: ./.github/workflows/frozen-adapter-paired.yml
+    with:
+      qualification_run: '52227878526'
+  php:
+    needs: proof
+    uses: ./.github/workflows/frozen-php-paired.yml
+    with:
+      qualification_run: '52227878526'

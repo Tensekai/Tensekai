@@ -52,3 +52,20 @@ for info,jobs,verified,repaired in (
     except SystemExit:pass
     else:raise AssertionError("unverified failure accepted")
 print("TENSEKAI_RELEASE_QUALIFICATION_AGGREGATOR_TEST_OK")
+
+import copy
+report={"passes":False,"blocks":{k:{"within_performance_budget":v} for k,v in zip(("original","replication-a","replication-b"),(False,False,True))},
+        "pooled":[{"route":route,"rps_ratio":1.0,"p99_ratio":1.0,"pss_ratio":.59,
+                   "pairs":[{"rps_ratio":1.0,"p99_ratio":1.0,"pss_ratio":.59} for _ in range(15)]}
+                  for route in ("/probe?bench=1","/db/user")]}
+assert len(m.verify_kage_exception_report(report))==2
+for mutation in ("missing","ratio","security","strict"):
+    bad=copy.deepcopy(report)
+    if mutation=="missing":bad["pooled"][0]["pairs"].pop()
+    if mutation=="ratio":bad["pooled"][0]["rps_ratio"]=1.01
+    if mutation=="security":bad["blocks"]["replication-a"]["within_performance_budget"]=True
+    if mutation=="strict":bad["passes"]=True
+    try:m.verify_kage_exception_report(bad)
+    except SystemExit:pass
+    else:raise AssertionError("invalid exception evidence accepted")
+print("TENSEKAI_KAGE_EXACT_EXCEPTION_REPORT_TEST_OK")

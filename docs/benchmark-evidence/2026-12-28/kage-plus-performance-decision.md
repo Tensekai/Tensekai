@@ -1,0 +1,7 @@
+# Exact Kage+ performance qualification decision (2026-12-28)
+
+Core 94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44, qualification [52227878526](https://github.com/Tensekai/Tensekai/actions/runs/52227878526): 62/63 jobs passed, original matched Laravel timing gate failed. All functional, isolation, security, native packaging and other performance gates passed. The strict original 1% per-block timing budget remains unchanged for future releases.
+
+[Two independent replications plus original](https://github.com/Tensekai/Tensekai/actions/runs/52233508078), 15 paired measurements per route: median NoSQL RPS +0.19%, SQL RPS −0.04%; proportional memory (PSS) −41.20% and −40.87%; p99 +0.12% and +0.55%. Original and replication A did not pass the individual timing limits, replication B passed. Pooled ratios pass the original numerical budget; the predeclared combined gate still failed. All measurements were response-validated. On December 28 the owner explicitly chose to retain Kage+ by default and proceed with the final benchmarks based on this measured tradeoff.
+
+This is a performance-only exception for the exact core and workflow run pair, not a green strict timing gate, not a security exception, and not transferable to future versions. The benchmark proof checks the exact replication job results and report archive digest, recalculates pooled medians, and requires every non-excepted original job to be successful. No runtime source or configuration changed.
