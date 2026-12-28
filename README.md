@@ -204,8 +204,8 @@ curl -fLO "$BASE/tensekai-linux-x86_64.tar.gz"
 curl -fLO "$BASE/SHA256SUMS"
 curl -fLO "$BASE/SHA256SUMS.asc"
 curl -fLO "$BASE/archive-keyring.gpg"
-test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD
-gpgv --keyring "$PWD/archive-keyring.gpg" SHA256SUMS.asc SHA256SUMS
+test "$(gpg --show-keys --with-colons archive-keyring.gpg | awk -F: '$1=="fpr"{print $10;exit}')" = E838057B812A0773D5804EA58302BE8D184F49AD && \
+gpgv --keyring "$PWD/archive-keyring.gpg" SHA256SUMS.asc SHA256SUMS && \
 sha256sum --ignore-missing -c SHA256SUMS && tar -xzf tensekai-linux-x86_64.tar.gz
 cd tensekai-linux-x86_64
 ./tensekai version
