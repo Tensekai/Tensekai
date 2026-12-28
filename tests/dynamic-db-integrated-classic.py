@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Standalone Classic dual-engine smoke and no-database performance gate."""
-import concurrent.futures, itertools, json, os, pathlib, re, signal, socket, statistics, subprocess, sys, tempfile, time, urllib.request
+import base64, concurrent.futures, itertools, json, os, pathlib, re, signal, socket, statistics, subprocess, sys, tempfile, time, urllib.request
 assert os.environ.get('GITHUB_ACTIONS')=='true'
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=ROOT/'target/release/tensekai-runtime'
@@ -20,8 +20,11 @@ for name,value in [('mixed_a',41),('mixed_b',42)]:
     pg(f"CREATE DATABASE {name} OWNER {name}")
     pg(f"REVOKE CONNECT ON DATABASE {name} FROM PUBLIC; GRANT CONNECT ON DATABASE {name} TO {name}")
     pg(f"SET ROLE {name}; CREATE TABLE probe (id int PRIMARY KEY); INSERT INTO probe VALUES({value});",name)
-rsa=subprocess.check_output(['docker','exec',MYSQL,'cat','/var/lib/mysql/public_key.pem'],text=True).strip()
-assert rsa.startswith('-----BEGIN PUBLIC KEY-----') and rsa.endswith('-----END PUBLIC KEY-----')
+raw=subprocess.check_output(['docker','exec',MYSQL,'cat','/var/lib/mysql/public_key.pem']).decode().replace('\x00','').strip()
+match=re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END PUBLIC KEY-----',raw)
+assert match
+der=base64.b64decode(''.join(match.group(1).split()),validate=True)
+rsa=subprocess.check_output(['openssl','rsa','-pubin','-inform','DER','-pubout'],input=der,stderr=subprocess.DEVNULL).decode()
 SCRIPT=r'''<?php
 header('Content-Type: application/json');
 $name='__NAME__';
