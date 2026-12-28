@@ -759,7 +759,10 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    let async_reset=PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"));
+    // The first dynamic Isekai qualification deliberately retains the
+    // confirmed synchronous reset rather than using the static-pool async
+    // ownership path. The latter requires separate dynamic lifecycle tests.
+    let async_reset=!dynamic&&(PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")));
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}

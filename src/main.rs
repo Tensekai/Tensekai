@@ -1378,6 +1378,17 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         &&(handoff_sock.is_none()||(std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("TENSEKAI_SNAPSHOT_RESTART").as_deref()==Ok("1")));
     let production_width=isekai.map_or(32,|v|v.count);
     let production_snapshot=snapshot_input.is_some();
+    // Isolated CI qualification only. The normal registered-snapshot
+    // admission and its production override policy remain unchanged.
+    let dynamic_snapshot=match std::env::var_os("TENSEKAI_CI_DYNAMIC_DB_ISEKAI"){
+        None=>false,
+        Some(v) if v=="1"&&production_snapshot&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&local.ip().is_loopback()&&handoff_sock.is_none()&&app_ipc_sock.is_none()
+            &&!public_tls&&!public_http&&!pending_tls&&http3.is_none()
+            &&(std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1")||
+               std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1"))=>true,
+        Some(_)=>return Err("automatic Isekai qualification requires isolated registered snapshot".into()),
+    };
     if app_ipc_sock.is_some()&&!production_snapshot{return Err("internal app admission no longer qualified".into())}
     if production_snapshot&&(!core_transport||!php_enabled||
         !(1..=4).contains(&threads)||!(2..=32).contains(&production_width)||
@@ -1387,8 +1398,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("Snapshot profile requires the qualified isolated single-application buffered deployment".into())
     }
     if production_snapshot&&std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
-        k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
-        k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))){
+        (k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
+        k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))
+        &&!(dynamic_snapshot&&matches!(k,"TENSEKAI_CI_DYNAMIC_DB_ISEKAI"|"TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL"|"TENSEKAI_EXPERIMENTAL_DYNAMIC_PG")))){
         return Err("Snapshot profile rejects experimental runtime overrides".into())
     }
     let probe_owner=production_snapshot||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
@@ -1418,7 +1430,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("restore verification tuning requires the original owner CI benchmark".into())
     }
     let probe_mysql_scheduler=(production_snapshot||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some())
-        &&std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()==Ok("1");
+        &&(std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()==Ok("1")||
+            dynamic_snapshot&&std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1"));
     let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
         None=>false,
         Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1631,6 +1644,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::set_var("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT","1");
             if probe_mysql_scheduler{std::env::set_var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1");}
         }
+        if dynamic_snapshot&&std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1"){
+            for key in ["TENSEKAI_NATIVE_PHYSICAL","TENSEKAI_NATIVE_BATCH_RESET","TENSEKAI_NATIVE_MYSQL_SYNC_RESET","TENSEKAI_NATIVE_MYSQL_POLL_READ"]{
+                if std::env::var_os(key).is_some_and(|v|v!="1"){return Err(format!("automatic Isekai MySQL conflicting setting: {key}").into())}
+                std::env::set_var(key,"1");
+            }
+            if probe_mysql_scheduler{std::env::set_var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1");}
+        }
         if production_snapshot{
             libpq_pool::enable_product_snapshot_fifo();
             tensekai_runtime::mysql_wire::enable_product_snapshot_fifo();
@@ -1644,7 +1664,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let dynamic_pg=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1");
     let dynamic_mysql=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1");
     let dynamic_db=dynamic_pg||dynamic_mysql;
-    if dynamic_db&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
+    if dynamic_db&&!dynamic_snapshot&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
         return Err("automatic database pools are restricted to the standalone Classic experiment".into());
     }
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
@@ -1691,7 +1711,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
     let dynamic_generation=Arc::new(AtomicU64::new(0));
-    if dynamic_db{tensekai_runtime::db_scope::configure(dynamic_generation.clone())?;}
+    if dynamic_db{
+        let generation=if dynamic_snapshot{persistent.as_ref().ok_or("automatic snapshot generation unavailable")?.generation.clone()}else{dynamic_generation.clone()};
+        tensekai_runtime::db_scope::configure(generation)?;
+    }
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
         (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
         (None,_) if dynamic_db=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
@@ -1757,7 +1780,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         (Some(Arc::new(CiSnapshotBridge{generation:p.generation.clone(),qualified_generation,permit,benchmark_lock_control})),false)
         }
     }else{(None,false)};
-    let deploy_gate=if dynamic_db{
+    let deploy_gate=if dynamic_db&&!dynamic_snapshot{
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::for_observer(w.clone())))
     }else if deploy_control.is_some(){
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::new(w.clone())))

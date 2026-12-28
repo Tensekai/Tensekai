@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/db_scope.rs'
       - 'src/probe_scheduler.rs'
+      - 'src/main.rs'
+      - 'src/mysql_wire.rs'
+      - 'tests/dynamic-db-isekai-maseki.py'
       - '.github/workflows/dynamic-db-isekai-scope.yml'
   workflow_dispatch:
 permissions:
@@ -15,7 +18,7 @@ env:
 jobs:
   product:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,3 +49,29 @@ jobs:
           export PHP_CONFIG="$PWD/.build/isekai-scope/php/bin/php-config"
           cargo test --locked --release --features probe-owner-integration --lib db_scope::tests -- --nocapture
           cargo build --locked --release --features probe-owner-integration --bin tensekai-runtime
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: 7cb62ad14b353c2764dad33c631ca474dcc08667
+          path: _php_maseki
+          persist-credentials: false
+      - name: Start isolated authenticated MySQL and PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-plain-mysql --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+          docker run -d --name tensekai-plain-pg --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..90}; do docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+          docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1'
+          for i in {1..60}; do docker exec tensekai-plain-pg pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+      - name: Actual registered Isekai PHP Maseki with both automatic pools
+        run: |
+          set -euo pipefail
+          cp "$PWD/.build/isekai-scope/php/bin/php" target/release/php-cli
+          python3 -u tests/dynamic-db-isekai-maseki.py "$PWD/target/release" "$PWD/_php_maseki" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: automatic-isekai-functional-evidence
+          path: results
