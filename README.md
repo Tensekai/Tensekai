@@ -262,7 +262,7 @@ The exact candidate passed all functional, isolation, dependency, PHP-minor, Doc
 - [Quick start](docs/manual/quick-start.md)
 - [Madosho reference](docs/manual/madosho.md) · [TOML configuration reference](docs/manual/configuration.md)
 - [Performance and memory tuning](docs/manual/tuning.md) · [PHP and database pools](docs/manual/php-databases.md)
-- [Full manual](docs/manual/README.md) · [CLI](docs/manual/cli.md)
+- [Full manual](docs/manual/README.md) · [CLI](docs/manual/cli.md) · [Source tree guide](docs/SOURCE-LAYOUT.md)
 - [Roadmap](ROADMAP.md) · [Release candidates](https://github.com/Tensekai/Tensekai/releases)
 
 MIT licensed. Developed with AI assistance under project-owner supervision.
