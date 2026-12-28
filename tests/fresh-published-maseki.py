@@ -76,14 +76,15 @@ $kernel->terminate($request,$response);
 namespace App\Controller;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\Routing\Attribute\Route;
 final class ProbeController {
-    #[Route('/tensekai-probe', methods: ['GET'])]
     public function probe(Request $request): JsonResponse {
         return new JsonResponse(['identity'=>$request->headers->get('X-Fixture-Identity'), 'cookie'=>$request->cookies->get('fixture')]);
     }
 }
 """)
+    route=app/"config/routes/tensekai_probe.yaml"
+    route.parent.mkdir(parents=True,exist_ok=True)
+    route.write_text("tensekai_probe:\n  path: /tensekai-probe\n  controller: App\\Controller\\ProbeController::probe\n  methods: [GET]\n")
     run(php,"-n","bin/console","cache:clear","--no-warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","cache:warmup","--env=prod","--no-debug",cwd=app)
     run(php,"-n","bin/console","debug:router","--env=prod","--no-debug",cwd=app)
