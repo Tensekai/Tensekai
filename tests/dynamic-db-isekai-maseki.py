@@ -92,6 +92,14 @@ $handler=static function($app,Request $r):Response{
         $prior=$app->identity;$priorGlobal=$GLOBALS['tenant_private']??null;
         $app->identity=$name;$GLOBALS['tenant_private']=$name;
         try{
+            if($old&&$r->header('x-fixture-engine')==='mysql'){
+                $my=new PDO("mysql:host=tensekai-db.invalid;port=3306;dbname=$name;charset=utf8mb4",$name,$password,$opts);
+                return Response::json(['denied'=>false]);
+            }
+            if($old&&$r->header('x-fixture-engine')==='postgres'){
+                $pg=new PDO("pgsql:host=tensekai-db.invalid;port=5432;dbname=$name;sslmode=disable",$name,$password,$opts);
+                return Response::json(['denied'=>false]);
+            }
             $pg=new PDO("pgsql:host=tensekai-db.invalid;port=5432;dbname=$name;sslmode=disable",$name,$password,$opts);
             $my=new PDO("mysql:host=tensekai-db.invalid;port=3306;dbname=$name;charset=utf8mb4",$name,$password,$opts);
             $p=$pg->query("SELECT value,current_database(),current_user,current_setting('tensekai.tenant_nonce',true) FROM private_data")->fetch(PDO::FETCH_NUM);
@@ -222,8 +230,9 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
                     wait(p,'/version',b'version-2',proc)
                     for n in range(12):
                         tenant(0);tenant(1)
-                        st,b,_=call(p,'/tenant',headers={'X-Fixture-Tenant':'a','X-Fixture-Old':'yes'})
-                        assert st==200 and json.loads(b)=={'denied':True},(st,b)
+                        for engine in ('mysql','postgres'):
+                            st,b,_=call(p,'/tenant',headers={'X-Fixture-Tenant':'a','X-Fixture-Old':'yes','X-Fixture-Engine':engine})
+                            assert st==200 and json.loads(b)=={'denied':True},(engine,st,b)
                     print('ISEKAI_TENANT_IDENTITY_ROTATION_OK',flush=True)
             finally:
                 if proc.poll() is None:
