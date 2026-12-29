@@ -42,7 +42,7 @@ fn verify_extension(e:&Extension)->Result<()>{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config{process_state_dir:Option<PathBuf>,#[serde(default)] http3:bool,#[serde(default)] audit_log:bool,tls_notifications:Option<crate::tls_notifications::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,listen:SocketAddr,http_listen:Option<SocketAddr>,sites:Vec<Site>,#[serde(default)] tls:bool,#[serde(default)] public_tls:bool,#[serde(default)] public_http:bool,#[serde(default)] isolate_users:bool,#[serde(default)] restart_workers:bool,cgroup_parent:Option<PathBuf>,#[serde(default)] runtimes:HashMap<String,Runtime>,catalog_marker:Option<PathBuf>}
+struct Config{database_pools:Option<crate::db_budget::OperatorPolicy>,process_state_dir:Option<PathBuf>,#[serde(default)] http3:bool,#[serde(default)] audit_log:bool,tls_notifications:Option<crate::tls_notifications::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,listen:SocketAddr,http_listen:Option<SocketAddr>,sites:Vec<Site>,#[serde(default)] tls:bool,#[serde(default)] public_tls:bool,#[serde(default)] public_http:bool,#[serde(default)] isolate_users:bool,#[serde(default)] restart_workers:bool,cgroup_parent:Option<PathBuf>,#[serde(default)] runtimes:HashMap<String,Runtime>,catalog_marker:Option<PathBuf>}
 #[derive(Deserialize,Serialize,Clone,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
 struct Runtime{binary:PathBuf,php_version:String,#[serde(default,skip_serializing_if="Option::is_none")] cli:Option<CliPin>,#[serde(default,skip_serializing_if="Option::is_none")] isekai_owner:Option<IsekaiOwnerPin>,#[serde(default,skip_serializing_if="Option::is_none")] package:Option<RuntimePackagePin>,#[serde(default)] extensions:HashMap<String,Extension>}
@@ -321,7 +321,7 @@ pub fn check_runtime_package(args:&[String])->Result<()>{
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Site{#[serde(skip)] restart_snapshot:bool,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_madosho_rules:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
+struct Site{database_limits:Option<crate::db_budget::Capacity>,#[serde(skip)] database_env:HashMap<String,String>,#[serde(skip)] restart_snapshot:bool,#[serde(default)] processes:Vec<crate::process_fleet::Spec>,#[serde(skip)] quic_relay:Option<Arc<Relay>>,#[serde(skip)] quic_site:u32,hosts:Vec<String>,transport:Option<String>,#[serde(default)] initial_tls:bool,#[serde(default)] redirect_https:bool,acme_webroot:Option<PathBuf>,acme_email:Option<String>,acme_fallback:Option<crate::tls_failover::Policy>,#[serde(default)] acme_renewal:crate::acme_policy::Policy,#[serde(skip)] active_listener:Option<SocketAddr>,#[serde(skip)] secondary_http:Option<SocketAddr>,#[serde(default)] runtime:PathBuf,runtime_id:Option<String>,#[serde(skip)] expected_php:Option<String>,#[serde(skip)] public_tls:bool,#[serde(skip)] public_http:bool,config:PathBuf,#[serde(default)] env:HashMap<String,String>,uid:Option<u32>,gid:Option<u32>,limits:Option<cgroup::Limits>,deploy:Option<observer::DeployConfig>,#[serde(default)] persist_madosho_rules:bool,#[serde(default)] shared_downloads:bool,#[serde(default)] validate_portable_ini:bool}
 fn site_endpoint(site:&Site,listen:SocketAddr,tls:bool,http_listen:Option<SocketAddr>)->Result<(SocketAddr,bool)>{
     if site.initial_tls&&(!tls||http_listen.is_none()||site.transport.as_deref()!=Some("both")||site.acme_webroot.is_none()||site.redirect_https){return Err("initial_tls requires dual application transport with protected ACME webroot".into())}
     match (http_listen,site.transport.as_deref()){
@@ -587,8 +587,52 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         catalog_initial=Some(initial);
         catalog_watch=Some(watch);
     }
+    // Opt-in qualification of the actual Kami-controlled Classic path.
+    // No credentials in Kamisho and no per-tenant environment override.
+    if let Some(policy)=cfg.database_pools.as_ref(){
+        if !cfg.isolate_users||!root||!cfg.listen.ip().is_loopback()||cfg.public_http||cfg.public_tls||cfg.tls||cfg.http3{
+            return Err("automatic managed database qualification requires isolated root loopback Classic".into())
+        }
+        let reservations:Vec<_>=cfg.sites.iter().map(|site|crate::db_budget::Reservation{
+            per_generation:site.database_limits.unwrap_or_default(),
+            overlapping_generations:site.deploy.is_some(),
+        }).collect();
+        policy.plan(&reservations)?;
+        if let Some(mysql)=policy.mysql.as_ref(){
+            if !mysql.rsa_public_key.is_absolute(){return Err("database RSA public key requires an absolute protected path".into())}
+            protected(&mysql.rsa_public_key,false)?;
+            let pem=read_toml(&mysql.rsa_public_key)?;
+            if pem.len()>8192||!pem.starts_with("-----BEGIN PUBLIC KEY-----"){return Err("invalid database RSA public key".into())}
+        }
+    }else if cfg.sites.iter().any(|site|site.database_limits.is_some()){
+        return Err("database limits require operator pool policy".into())
+    }
     // Validate the entire configuration before starting any worker.
     for mut site in cfg.sites{
+        if let Some(cap)=site.database_limits{
+            let policy=cfg.database_pools.as_ref().ok_or("missing operator database policy")?;
+            if cap.mysql>0||cap.postgres>0{
+                if site.deploy.as_ref().is_some_and(|d|d.require_k128){return Err("automatic managed database qualification is Classic only".into())}
+                if site.env.keys().any(|k|k.starts_with("TENSEKAI_DB_POOL")||k.starts_with("TENSEKAI_MYSQL_POOL")||k.starts_with("TENSEKAI_PG_POOL")||k.starts_with("TENSEKAI_NATIVE_")||k.starts_with("TENSEKAI_PROXY_")){
+                    return Err("automatic pool cannot mix configured native profiles".into())
+                }
+                site.database_env.insert("TENSEKAI_MANAGED_CLASSIC_DB".into(),"1".into());
+                if cap.mysql>0{
+                    let mysql=policy.mysql.as_ref().ok_or("missing MySQL operator policy")?;
+                    site.database_env.insert("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL".into(),"1".into());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_MYSQL_UPSTREAM".into(),mysql.upstream.to_string());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_MYSQL_MAX".into(),cap.mysql.to_string());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_MYSQL_RSA_PUBLIC_KEY".into(),read_toml(&mysql.rsa_public_key)?);
+                }
+                if cap.postgres>0{
+                    let pg=policy.postgres.as_ref().ok_or("missing PostgreSQL operator policy")?;
+                    site.database_env.insert("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG".into(),"1".into());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_PG_UPSTREAM_HOST".into(),pg.upstream.ip().to_string());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_PG_UPSTREAM_PORT".into(),pg.upstream.port().to_string());
+                    site.database_env.insert("TENSEKAI_DYNAMIC_PG_MAX".into(),cap.postgres.to_string());
+                }
+            }
+        }
         site.restart_snapshot=cfg.restart_workers;
         site.quic_relay=quic_relay.clone();site.quic_site=sites.len() as u32+1;
         let (address,uses_tls)=site_endpoint(&site,cfg.listen,cfg.tls,cfg.http_listen)?;
@@ -1138,7 +1182,7 @@ fn launch(site:&Site,config:&Path,catalog:&Catalog,stop:&AtomicBool,group:Option
         let identity=site.uid.zip(site.gid);
         let mut cmd=Command::new(&runtime);
         cmd.arg("--handoff-fd").arg(fd.to_string()).arg("--config").arg(config)
-            .env_clear().envs(&site.env).env("TENSEKAI_HANDOFF_READY_ACK","1");
+            .env_clear().envs(&site.env).envs(&site.database_env).env("TENSEKAI_HANDOFF_READY_ACK","1");
         if site.restart_snapshot{cmd.env("TENSEKAI_SNAPSHOT_RESTART","1");}
         if site.deploy.as_ref().is_some_and(|d|d.require_k128){cmd.env("TENSEKAI_REQUIRE_K128_DEPLOY","1");}
         if site.public_tls{cmd.env("TENSEKAI_PUBLIC_TLS_HANDOFF","1");}
