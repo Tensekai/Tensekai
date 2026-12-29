@@ -1,7 +1,7 @@
 name: Exact integrated release candidate qualification
 on:
   push:
-    branches: [integration/release-final-qualification]
+    branches: [integration/release-final-qualification, integration/release-next]
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,15 +63,15 @@ jobs:
     needs: canonical
     uses: ./.github/workflows/final-apt-qualification.yml
     with:
-      core_tag: 'v0.3.0-rc.3'
+      core_tag: 'v0.3.1-rc.1'
   appimage:
     needs: canonical
     uses: ./.github/workflows/final-appimage-qualification.yml
     with:
-      core_tag: 'v0.3.0-rc.3'
+      core_tag: 'v0.3.1-rc.1'
   native-packages:
     needs: native-pgo
     uses: ./.github/workflows/native-distro-final-packages.yml
     with:
       candidate_sha: ${{ github.sha }}
-      core_tag: 'v0.3.0-rc.3'
+      core_tag: 'v0.3.1-rc.1'

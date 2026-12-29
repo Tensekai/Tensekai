@@ -1,7 +1,7 @@
 name: Isekai direct versus native database pools
 on:
   push:
-    branches: [experiment/native-database-endpoints-isekai]
+    branches: [experiment/native-database-endpoints-isekai, integration/release-next]
     paths:
       - 'tests/dynamic-db-isekai-direct.py'
       - '.github/workflows/dynamic-db-isekai-direct.yml'

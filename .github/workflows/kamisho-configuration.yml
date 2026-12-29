@@ -1,7 +1,7 @@
 name: Kamisho canonical configuration
 on:
   push:
-    branches: [experiment/kamisho-config]
+    branches: [experiment/kamisho-config, integration/release-next]
   workflow_dispatch:
 permissions:
   contents: read

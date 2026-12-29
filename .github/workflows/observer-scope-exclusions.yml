@@ -1,7 +1,7 @@
 name: Observer standalone path and runtime exclusion contract
 on:
   push:
-    branches: [experiment/observer-scope-exclusions]
+    branches: [experiment/observer-scope-exclusions, integration/release-next]
     paths:
       - 'src/observer_scope.rs'
       - 'src/persistent_watch.rs'

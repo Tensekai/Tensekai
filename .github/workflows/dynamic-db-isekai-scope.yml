@@ -1,7 +1,7 @@
 name: Isekai automatic database frame scope
 on:
   push:
-    branches: [experiment/native-database-endpoints-isekai]
+    branches: [experiment/native-database-endpoints-isekai, integration/release-next]
     paths:
       - 'src/db_scope.rs'
       - 'src/libpq_dynamic.rs'

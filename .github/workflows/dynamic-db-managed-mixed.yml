@@ -1,7 +1,7 @@
 name: Managed automatic database Classic and single-Isekai qualification
 on:
   push:
-    branches: [experiment/native-database-endpoints-managed-mixed]
+    branches: [experiment/native-database-endpoints-managed-mixed, integration/release-next]
   workflow_dispatch:
 permissions:
   contents: read

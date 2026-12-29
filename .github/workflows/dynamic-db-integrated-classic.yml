@@ -1,7 +1,7 @@
 name: Integrated automatic database pools and Classic opt-out
 on:
   push:
-    branches: [experiment/native-database-endpoints-integrated]
+    branches: [experiment/native-database-endpoints-integrated, integration/release-next]
     paths:
       - 'src/libpq_dynamic.rs'
       - 'native/libpq_probe.c'

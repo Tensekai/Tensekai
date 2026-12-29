@@ -1,7 +1,7 @@
 name: Managed automatic database Classic qualification
 on:
   push:
-    branches: [experiment/native-database-endpoints-managed-classic]
+    branches: [experiment/native-database-endpoints-managed-classic, integration/release-next]
   workflow_dispatch:
 permissions:
   contents: read
