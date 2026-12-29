@@ -556,17 +556,18 @@ thread_local!{
 struct DynamicRegistry{
     upstream:SocketAddr,rsa_key:PublicKey,secret:aws_lc_rs::hmac::Key,
     physical_budget:Arc<Semaphore>,max:usize,state:Mutex<DynamicState>,
-    batch:bool,poll_read:bool,sync_reset:bool,
+    batch:bool,poll_read:bool,sync_reset:bool,async_reset:bool,
 }
 impl DynamicRegistry{
     fn new(upstream:SocketAddr,rsa_key:PublicKey,max:usize,batch:bool,poll_read:bool,sync_reset:bool)->Result<Self>{
+        let async_reset=std::env::var("TENSEKAI_CI_DYNAMIC_DB_ISEKAI").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
         let mut seed=[0u8;32];
         getrandom::getrandom(&mut seed).map_err(|_|config_error())?;
         let secret=aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256,&seed);
         seed.zeroize();
         Ok(Self{upstream,rsa_key,secret,physical_budget:Arc::new(Semaphore::new(max)),max,
             state:Mutex::new(DynamicState{generation:0,entries:std::collections::HashMap::new()}),
-            batch,poll_read,sync_reset})
+            batch,poll_read,sync_reset,async_reset})
     }
     // The key is a process-local lookup only; not proof of authentication.
     // Length framing ensures different credential tuples cannot alias.
@@ -656,7 +657,7 @@ impl DynamicRegistry{
             max:self.max,rsa_key:Some(self.rsa_key.clone())});
         let mut pool=Pool::with_batch(settings,self.batch);
         pool.idle_timeout=Some(Duration::from_secs(60));
-        pool.poll_read=self.poll_read;pool.sync_reset=self.sync_reset;
+        pool.poll_read=self.poll_read;pool.sync_reset=self.sync_reset;pool.async_reset=self.async_reset&&self.batch;
         pool.dynamic_budget=Some(self.physical_budget.clone());
         pool.dynamic_registry=Some(Arc::downgrade(self));
         let pool=Arc::new(pool);
@@ -759,9 +760,9 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    // The first dynamic Isekai qualification deliberately retains the
-    // confirmed synchronous reset rather than using the static-pool async
-    // ownership path. The latter requires separate dynamic lifecycle tests.
+    // Static configuration remains unchanged. Dynamic registered Isekai
+    // entries independently enable the existing native acknowledged async
+    // reset path only within the experimental CI-only snapshot gate.
     let async_reset=!dynamic&&(PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")));
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
@@ -843,8 +844,10 @@ pub fn stop_native(){
         }
         if let Some(registry)=s.dynamic.as_ref(){
             if let Ok(state)=registry.state.lock(){
-                let (mut created,mut reused,mut resets)=(0,0,0);
-                for pool in state.entries.values(){created+=pool.created.load(Ordering::Relaxed);reused+=pool.reused.load(Ordering::Relaxed);resets+=pool.reset.load(Ordering::Relaxed);pool.retire();}
+                let (mut created,mut reused,mut resets,mut submitted,mut completed)=(0,0,0,0,0);
+                for pool in state.entries.values(){created+=pool.created.load(Ordering::Relaxed);reused+=pool.reused.load(Ordering::Relaxed);resets+=pool.reset.load(Ordering::Relaxed);submitted+=pool.async_reset_submitted.load(Ordering::Relaxed);completed+=pool.async_reset_completed.load(Ordering::Relaxed);pool.retire();}
+                println!("MYSQL_DYNAMIC_ASYNC_RESET submitted={} completed={} drained={}",submitted,completed,drained);
+                assert_eq!(submitted,completed,"dynamic MySQL native reset queue not drained");
                 println!("MYSQL_DYNAMIC_CLASSIC_STATS partitions={} created={} reused={} reset={} drained={}",state.entries.len(),created,reused,resets,drained);
             }
         }

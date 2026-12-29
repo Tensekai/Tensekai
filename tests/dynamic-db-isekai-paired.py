@@ -103,6 +103,10 @@ def run(mode,label,delay,concurrency,template):
                         resets=[l for l in evidence.splitlines() if 'PG_DYNAMIC_ASYNC_RESET' in l]
                         assert resets and any(int(re.search(r'submitted=(\d+)',l)[1])>0 and re.search(r'submitted=(\d+)',l)[1]==re.search(r'completed=(\d+)',l)[1] and 'pending=0 inflight=0 waiters=0' in l for l in resets),resets
                         print('ISEKAI_DB_ASYNC_RESET_EVIDENCE',label,resets,flush=True)
+                    if engine=='mysql' and mode=='automatic':
+                        resets=[l for l in evidence.splitlines() if 'MYSQL_DYNAMIC_ASYNC_RESET' in l]
+                        assert resets and any(int(re.search(r'submitted=(\d+)',l)[1])>0 and re.search(r'submitted=(\d+)',l)[1]==re.search(r'completed=(\d+)',l)[1] and 'drained=true' in l for l in resets),resets
+                        print('ISEKAI_DB_ASYNC_RESET_EVIDENCE',label,resets,flush=True)
 modes=('pristine','configured','automatic')
 rows=[]
 with tempfile.TemporaryDirectory(prefix='tensekai-ise-paired-vendor-') as tmp:
