@@ -4,6 +4,7 @@ on:
     branches: [experiment/native-database-endpoints-isekai, integration/release-next]
     paths:
       - 'tests/dynamic-db-isekai-direct.py'
+      - 'native/libpq_probe.c'
       - '.github/workflows/dynamic-db-isekai-direct.yml'
   workflow_dispatch:
 permissions:

@@ -75,3 +75,15 @@ jobs:
     with:
       candidate_sha: ${{ github.sha }}
       core_tag: 'v0.3.1-rc.1'
+  native-debian:
+    needs: native-pgo
+    uses: ./.github/workflows/release-debian-native.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      core_tag: 'v0.3.1-rc.1'
+  native-enterprise:
+    needs: native-pgo
+    uses: ./.github/workflows/release-enterprise-native.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      core_tag: 'v0.3.1-rc.1'

@@ -20,6 +20,8 @@ fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"
 [[ "$fingerprint" =~ ^[0-9A-F]{40}$ ]]
 gpg --batch --armor --export "$fingerprint" > "$root/ci-public.asc"
 pacman-key --gpgdir "$root/trust" --init
+# Import the official distro keyring for ordinary dependency resolution.
+pacman-key --gpgdir "$root/trust" --populate archlinux
 pacman-key --gpgdir "$root/trust" --add "$root/ci-public.asc"
 pacman-key --gpgdir "$root/trust" --lsign-key "$fingerprint"
 cat > "$root/pacman.conf" <<EOF
@@ -29,7 +31,14 @@ GPGDir = $root/trust
 CacheDir = $root/cache
 SigLevel = Required DatabaseRequired TrustedOnly
 LocalFileSigLevel = Required TrustedOnly
+[core]
+SigLevel = Required DatabaseOptional TrustedOnly
+Include = /etc/pacman.d/mirrorlist
+[extra]
+SigLevel = Required DatabaseOptional TrustedOnly
+Include = /etc/pacman.d/mirrorlist
 [tensekai-ci]
+SigLevel = Required DatabaseRequired TrustedOnly
 Server = file://$root/repo
 EOF
 pac() { pacman --config "$root/pacman.conf" --noconfirm "$@"; }

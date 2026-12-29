@@ -1,0 +1,177 @@
+name: Exact release candidate enterprise RPM and signed repository lifecycle
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: true
+      core_tag:
+        type: string
+        required: true
+      php_version:
+        type: string
+        default: '8.5.14'
+permissions:
+  contents: read
+  actions: read
+env:
+  CORE: ${{ inputs.candidate_sha }}
+  CORE_TAG: ${{ inputs.core_tag }}
+  PHP_VERSION: ${{ inputs.php_version }}
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: almalinux9
+            image: almalinux:9
+            builder: Alma9.PGO.Dockerfile
+            el9: 'yes'
+            stream: 'no'
+          - distro: almalinux10
+            image: almalinux:10
+            builder: Alma10.PGO.Dockerfile
+            el9: 'no'
+            stream: 'no'
+          - distro: centos-stream9
+            image: quay.io/centos/centos:stream9
+            builder: CentOS9.PGO.Dockerfile
+            el9: 'yes'
+            stream: 'yes'
+          - distro: centos-stream10
+            image: quay.io/centos/centos:stream10
+            builder: CentOS10.PGO.Dockerfile
+            el9: 'no'
+            stream: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-${{ matrix.distro }}
+          path: frozen
+      - name: Verify native PGO artifact and package without changing binaries
+        env:
+          BUILDER: ${{ matrix.builder }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist results
+          tar -xzf "$source" -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          test "$CORE" = "$GITHUB_SHA"
+          jq -e --arg sha "$CORE" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+          # Same native builder dependencies; wrk was for PGO only, already executed.
+          sed '/^RUN git init \/tmp\/wrk-src/,$d' "packaging/native-distro/$BUILDER" | docker build --pull -f - -t "tk-rpm-builder:$DISTRO" packaging/native-distro
+          docker run --rm --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD:/work" --workdir /work -e HOME=/tmp -e TENSEKAI_CORE_RELEASE_TAG="$CORE_TAG" -e PHP_VERSION "tk-rpm-builder:$DISTRO" bash -c 'set -euo pipefail; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$PHP_VERSION"; manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256); bash scripts/package-native-distro.sh rpm 1 "$manifest"; bash scripts/package-native-distro.sh rpm 2 "$manifest"; rpm -qpR dist/*.rpm'
+      - name: Fresh native DNF transaction and actual PHP runtime
+        env:
+          DISTRO: ${{ matrix.distro }}
+          IMAGE: ${{ matrix.image }}
+          EL9: ${{ matrix.el9 }}
+          STREAM: ${{ matrix.stream }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find dist -maxdepth 1 -name '*.rpm' -type f | sort)
+          test "${#files[@]}" = 2
+          sha256sum "${files[@]}"
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_TEST_EXPECTED_PHP_VERSION="$PHP_VERSION" -e EL9 -e STREAM "$IMAGE" bash -c '
+            set -euo pipefail
+            dnf -y install dnf-plugins-core python3 util-linux
+            dnf config-manager --set-enabled crb
+            dnf -y install epel-release
+            if [[ "$EL9" == yes ]]; then
+              if [[ "$STREAM" == yes ]]; then dnf -y install epel-next-release; fi
+              dnf -y install https://download.postgresql.org/pub/repos/yum/reporpms/EL-9-x86_64/pgdg-redhat-repo-latest.noarch.rpm
+              if [[ "$STREAM" == yes ]]; then
+                dnf config-manager --set-disabled "pgdg*"
+                dnf config-manager --save --setopt=pgdg-common.baseurl=https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-9.9-x86_64
+                dnf config-manager --set-enabled pgdg-common
+              fi
+            fi
+            python3 -u tests/native-distro-package.py rpm "/work/$1" "/work/$2"
+          ' bash "${files[0]}" "${files[1]}" | tee results/transaction.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enterprise-rpm-${{ matrix.distro }}
+          path: |
+            dist/*.rpm
+            results
+          if-no-files-found: warn
+  signed:
+    needs: lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: almalinux9
+            image: almalinux:9
+            builder: Alma9.PGO.Dockerfile
+            el9: 'yes'
+            stream: 'no'
+          - distro: almalinux10
+            image: almalinux:10
+            builder: Alma10.PGO.Dockerfile
+            el9: 'no'
+            stream: 'no'
+          - distro: centos-stream9
+            image: quay.io/centos/centos:stream9
+            builder: CentOS9.PGO.Dockerfile
+            el9: 'yes'
+            stream: 'yes'
+          - distro: centos-stream10
+            image: quay.io/centos/centos:stream10
+            builder: CentOS10.PGO.Dockerfile
+            el9: 'no'
+            stream: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: enterprise-rpm-${{ matrix.distro }}
+          path: frozen
+      - name: Fresh signed native DNF repository transaction
+        env:
+          IMAGE: ${{ matrix.image }}
+          EL9: ${{ matrix.el9 }}
+          STREAM: ${{ matrix.stream }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          mapfile -t files < <(find frozen -name '*.rpm' -type f | sort)
+          test "${#files[@]}" = 2
+          sha256sum "${files[@]}"
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_EXPECTED_PHP_VERSION="$PHP_VERSION" -e EL9 -e STREAM -e CORE "$IMAGE" bash -c '
+            set -euo pipefail
+            dnf -y install dnf-plugins-core python3 util-linux createrepo_c rpm-sign gnupg2
+            dnf config-manager --set-enabled crb
+            dnf -y install epel-release
+            if [[ "$EL9" == yes ]]; then
+              if [[ "$STREAM" == yes ]]; then dnf -y install epel-next-release; fi
+              dnf -y install https://download.postgresql.org/pub/repos/yum/reporpms/EL-9-x86_64/pgdg-redhat-repo-latest.noarch.rpm
+              if [[ "$STREAM" == yes ]]; then
+                dnf config-manager --set-disabled "pgdg*"
+                dnf config-manager --save --setopt=pgdg-common.baseurl=https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-9.9-x86_64
+                dnf config-manager --set-enabled pgdg-common
+              fi
+            fi
+            bash /work/tests/enterprise-signed-rpm.sh "/work/$1" "/work/$2" "$CORE"
+          ' bash "${files[0]}" "${files[1]}" | tee results/signed-rpm.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enterprise-signed-rpm-${{ matrix.distro }}
+          path: results
+          if-no-files-found: warn

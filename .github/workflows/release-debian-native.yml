@@ -1,0 +1,111 @@
+name: Exact release candidate native Debian and Ubuntu signed lifecycle
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: true
+      core_tag:
+        type: string
+        required: true
+      php_version:
+        type: string
+        default: '8.5.14'
+permissions:
+  contents: read
+  actions: read
+env:
+  CORE: ${{ inputs.candidate_sha }}
+  CORE_TAG: ${{ inputs.core_tag }}
+  PHP_VERSION: ${{ inputs.php_version }}
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: debian12
+            version: '12'
+            suite: bookworm
+            image: debian:12
+            builder: Debian12.PGO.Dockerfile
+          - distro: debian13
+            version: '13'
+            suite: trixie
+            image: debian:13
+            builder: Debian13.PGO.Dockerfile
+          - distro: ubuntu24
+            version: '24.04'
+            suite: noble
+            image: ubuntu:24.04
+            builder: Ubuntu24.PGO.Dockerfile
+          - distro: ubuntu26
+            version: '26.04'
+            suite: resolute
+            image: ubuntu:26.04
+            builder: Ubuntu26.PGO.Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-${{ matrix.distro }}
+          path: frozen
+      - name: Verify exact native ABI artifact and build packages
+        env:
+          VERSION: ${{ matrix.version }}
+          IMAGE: ${{ matrix.image }}
+          BUILDER: ${{ matrix.builder }}
+        run: |
+          set -euo pipefail
+          source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist results
+          tar -xzf "$source" -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          test "$CORE" = "$GITHUB_SHA"
+          jq -e --arg sha "$CORE" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+          DEB_V1=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision 1 --php-version "$PHP_VERSION" | jq -er .debian)
+          DEB_V2=$(python3 scripts/core-release-version.py "$CORE_TAG" --revision 2 --php-version "$PHP_VERSION" | jq -er .debian)
+          export DEB_V1 DEB_V2
+          printf 'DEB_V1=%s\nDEB_V2=%s\n' "$DEB_V1" "$DEB_V2" >> "$GITHUB_ENV"
+          docker build --pull -f "packaging/native-distro/$BUILDER" -t "tk-debian-builder:$VERSION" packaging/native-distro
+          docker run --rm --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD:/work" --workdir /work -e HOME=/tmp -e DEB_V1 -e DEB_V2 -e PHP_VERSION "tk-debian-builder:$VERSION" bash -c 'set -euo pipefail; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$PHP_VERSION"; manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256); bash scripts/package-deb.sh "$DEB_V1" "$manifest"; bash scripts/package-deb.sh "$DEB_V2" "$manifest"'
+          dpkg-deb -f "dist/tensekai_${DEB_V2}_amd64.deb" Depends | tee results/depends.txt
+      - name: Fresh native base install, upgrade, PHP and retention
+        env:
+          VERSION: ${{ matrix.version }}
+          IMAGE: ${{ matrix.image }}
+          BUILDER: ${{ matrix.builder }}
+        run: |
+          set -euo pipefail
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_TEST_EXPECTED_PHP_VERSION="$PHP_VERSION" -e DEB_V1 -e DEB_V2 "$IMAGE" bash -c 'set -euo pipefail; export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y --no-install-recommends python3 util-linux ca-certificates; python3 -u tests/debian-native-package.py apt "/work/dist/tensekai_${DEB_V1}_amd64.deb" "/work/dist/tensekai_${DEB_V2}_amd64.deb"' | tee results/transaction.txt
+      - name: Independently verify signed local APT repository lifecycle on fresh base
+        env:
+          VERSION: ${{ matrix.version }}
+          IMAGE: ${{ matrix.image }}
+          BUILDER: ${{ matrix.builder }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y apt-utils gnupg
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key 'Tensekai CI only Debian package test' rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="$PWD/test-repo"
+          bash scripts/package-apt-repository.sh "$snapshot" "$SUITE" "$fp" "dist/tensekai_${DEB_V1}_amd64.deb" "dist/tensekai_${DEB_V2}_amd64.deb"
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --volume "$snapshot:/test-repo:ro" --workdir /work -e TENSEKAI_APT_SUITE="$SUITE" -e DEB_V1 -e DEB_V2 -e PHP_VERSION "$IMAGE" bash /work/tests/release-debian-apt-lifecycle.sh | tee results/signed-apt.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-debian-package-${{ matrix.distro }}
+          path: |
+            dist/*.deb
+            results
+          if-no-files-found: warn

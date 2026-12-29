@@ -388,19 +388,29 @@ static PGconn *dynamic_connect(const char *info,int *selected){
     if(!dynamic_pool||!info)return NULL;
     PQconninfoOption *opts=PQconninfoParse(info,NULL);
     if(!opts)return NULL;
-    const char *host=option(opts,"host");
+    /* libpq returns one canonical entry per option. Collect the populated
+     * entries and enforce the existing allow-list in one pass, rather than
+     * walking the full option table once per field and then again. */
+    const char *host=NULL,*port=NULL,*ssl=NULL,*user=NULL,*db=NULL,*pw=NULL,*ct=NULL,*encoding=NULL;
+    int allowed=1;
+    for(PQconninfoOption *p=opts;p->keyword;p++){
+        if(!p->val)continue;
+        if(!strcmp(p->keyword,"host"))host=p->val;
+        else if(!strcmp(p->keyword,"port"))port=p->val;
+        else if(!strcmp(p->keyword,"sslmode"))ssl=p->val;
+        else if(!strcmp(p->keyword,"user"))user=p->val;
+        else if(!strcmp(p->keyword,"dbname"))db=p->val;
+        else if(!strcmp(p->keyword,"password"))pw=p->val;
+        else if(!strcmp(p->keyword,"connect_timeout"))ct=p->val;
+        else if(!strcmp(p->keyword,"client_encoding"))encoding=p->val;
+        else allowed=0;
+    }
     if(!host||strcmp(host,"tensekai-db.invalid")){PQconninfoFree(opts);return NULL;}
     *selected=1;
-    const char *port=option(opts,"port"),*ssl=option(opts,"sslmode"),*user=option(opts,"user"),
-        *db=option(opts,"dbname"),*pw=option(opts,"password"),*ct=option(opts,"connect_timeout"),*encoding=option(opts,"client_encoding");
-    int valid=(!port||!strcmp(port,"5432"))&&ssl&&!strcmp(ssl,"disable")&&
+    int valid=allowed&&(!port||!strcmp(port,"5432"))&&ssl&&!strcmp(ssl,"disable")&&
         user&&*user&&strlen(user)<=128&&db&&*db&&strlen(db)<=128&&pw&&*pw&&strlen(pw)<=1024&&
         decimal(ct,2,10)&&(!encoding||utf8_option(encoding))&&compatible_environment()&&
         (!pr_isekai_cooperative_acquire()||dynamic_isekai);
-    for(PQconninfoOption *p=opts;p->keyword;p++)if(p->val&&
-        strcmp(p->keyword,"client_encoding")&&strcmp(p->keyword,"host")&&strcmp(p->keyword,"port")&&
-        strcmp(p->keyword,"sslmode")&&strcmp(p->keyword,"user")&&strcmp(p->keyword,"dbname")&&
-        strcmp(p->keyword,"password")&&strcmp(p->keyword,"connect_timeout"))valid=0;
     if(!valid){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_unsupported_connection=1");}
     const char *keys[9]={"host","port","dbname","user","password","sslmode","connect_timeout",NULL,NULL};
     const char *values[9]={dynamic_host,dynamic_port,db,user,pw,"disable",ct,NULL,NULL};
