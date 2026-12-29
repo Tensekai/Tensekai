@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Disposable real root-launched Kami satellites; no public listeners."""
-import concurrent.futures, http.client, json, os, pathlib, shutil, signal, stat, subprocess as sp, sys, tempfile, time
+import concurrent.futures, http.client, json, os, pathlib, re, shutil, signal, stat, subprocess as sp, sys, tempfile, time
 runtime, kami, out = map(lambda s: pathlib.Path(s).resolve(), sys.argv[1:4])
 out.mkdir(parents=True, exist_ok=True)
 assert os.geteuid() == 0
 port=18397
-pem=sp.check_output(['docker','exec','tensekai-plain-mysql','cat','/var/lib/mysql/public_key.pem'],text=True)
+pem=sp.check_output(['docker','exec','tensekai-plain-mysql','cat','/var/lib/mysql/public_key.pem'],text=True).replace('\x00','').strip()
+assert re.fullmatch(r'-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+?\s*-----END PUBLIC KEY-----',pem)
+pem+='\n'
 php=r"""<?php
 header('Content-Type: application/json');
 $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
