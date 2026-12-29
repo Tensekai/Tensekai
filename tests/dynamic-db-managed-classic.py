@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disposable real root-launched Kami satellites; no public listeners."""
-import concurrent.futures, http.client, json, os, pathlib, shutil, signal, subprocess as sp, sys, tempfile, time
+import concurrent.futures, http.client, json, os, pathlib, shutil, signal, stat, subprocess as sp, sys, tempfile, time
 runtime, kami, out = map(lambda s: pathlib.Path(s).resolve(), sys.argv[1:4])
 out.mkdir(parents=True, exist_ok=True)
 assert os.geteuid() == 0
@@ -32,7 +32,19 @@ def fetch(host):
         assert d['site']==host and d['pg'][1:]==['tensekai_ci','tensekai_ci'] and d['my'][1:]==['tensekai_ci','tensekai_ci'],d
         return d
     finally:c.close()
-with tempfile.TemporaryDirectory(prefix='tensekai-managed-ci-',dir='/opt') as td:
+def protected_parent(path):
+    # Hosted runner /opt may be owned/writable by runner. Never relax the
+    # actual Kami root-owned-path rule just to make a fixture pass.
+    for part in (path,*path.parents):
+        st=part.lstat()
+        if st.st_uid!=0 or not stat.S_ISDIR(st.st_mode) or st.st_mode&0o022 or not st.st_mode&0o001:
+            return False
+    return True
+parents=[pathlib.Path(x) for x in ('/srv','/var/lib','/usr/local/share','/opt') if pathlib.Path(x).is_dir()]
+parent=next((x for x in parents if protected_parent(x)),None)
+assert parent is not None,[(str(x),oct(x.stat().st_mode),x.stat().st_uid) for x in parents]
+print('MANAGED_CLASSIC_FIXTURE_PARENT',parent,flush=True)
+with tempfile.TemporaryDirectory(prefix='tensekai-managed-ci-',dir=parent) as td:
     base=pathlib.Path(td);base.chmod(0o755)
     binary=base/'runtime';shutil.copy2(runtime,binary);binary.chmod(0o755)
     key=base/'mysql-public.pem';write(key,pem)
