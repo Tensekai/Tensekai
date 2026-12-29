@@ -648,7 +648,7 @@ impl DynamicRegistry{
                 if !Self::exact(pool,u,p,db){return Err(auth_error())}
                 Self::remember(scope,key);return Ok(pool.clone())
             }
-            if state.entries.len()>=64{return Err(timed_out())}
+            if state.entries.len()>=512{return Err(timed_out())}
         }
         // Bound pending physical authentication by the instance budget; do
         // not cache failed credentials or hold the registry lock across I/O.
@@ -675,7 +675,7 @@ impl DynamicRegistry{
             if !Self::exact(winner,u,p,db){return Err(auth_error())}
             Self::remember(scope,key);return Ok(winner.clone())
         }
-        if state.entries.len()>=64{pool.retire();return Err(timed_out())}
+        if state.entries.len()>=512{pool.retire();return Err(timed_out())}
         // New settings were authenticated upstream using these exact fields.
         if !Self::exact(&pool,u,p,db){pool.retire();return Err(auth_error())}
         state.entries.insert(key,pool.clone());Self::remember(scope,key);Ok(pool)
@@ -685,6 +685,7 @@ impl DynamicRegistry{
 // No local TCP/Unix listener. Direct native authentication is the normal
 // experimental native path; synthetic handshake is explicit legacy mode.
 struct NativeService {
+    admission_limit:u32,
     runtime:tokio::runtime::Runtime,
     pools:Vec<(Vec<u8>,Arc<Pool>)>,
     multi:bool,
@@ -774,7 +775,7 @@ pub fn start_native_from_env()->Result<()> {
         if !physical||!direct_handshake||mysqli_scoped||owner_reset||async_reset{return Err(config_error())}
         let upstream:SocketAddr=cfg::value("TENSEKAI_DYNAMIC_MYSQL_UPSTREAM")?.parse().map_err(|_|config_error())?;
         if !upstream.ip().is_loopback()||upstream.port()==0{return Err(config_error())}
-        let max=cfg::number("TENSEKAI_DYNAMIC_MYSQL_MAX",1,64,Some(64))?;
+        let max=cfg::number("TENSEKAI_DYNAMIC_MYSQL_MAX",1,256,Some(151))?;
         let pem=cfg::value("TENSEKAI_DYNAMIC_MYSQL_RSA_PUBLIC_KEY")?;
         let key=PublicKey::from_public_key_pem(&pem).or_else(|_|PublicKey::from_pkcs1_pem(&pem)).map_err(|_|config_error())?;
         if !(256..=512).contains(&key.size()){return Err(config_error())}
@@ -785,7 +786,7 @@ pub fn start_native_from_env()->Result<()> {
     if let Some(registry)=dynamic.as_ref(){
         let registry=registry.clone();
         keepalive_tasks.push(runtime.spawn(async move{loop{tokio::time::sleep(Duration::from_secs(1)).await;registry.sweep();}}));
-        println!("MYSQL_DYNAMIC_CLASSIC_READY");
+        println!("MYSQL_DYNAMIC_CLASSIC_READY max={}",dynamic.as_ref().expect("dynamic registry").max);
     }
     for (settings,ttl,keepalive) in configs{
         let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.async_reset=async_reset&&physical&&batch;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
@@ -808,7 +809,8 @@ pub fn start_native_from_env()->Result<()> {
     if multi{let reaper=pools.iter().map(|(_,p)|p.clone()).collect::<Vec<_>>();runtime.spawn(async move{loop{tokio::time::sleep(Duration::from_secs(1)).await;for p in &reaper{p.expire_idle();}}});}
     let mut guard=NATIVE.write().map_err(|_|invalid())?;
     if guard.is_some(){return Err(config_error())}
-    *guard=Some(NativeService{runtime,pools,multi,mysqli_scoped,admission:Arc::new(Semaphore::new(128)),ids:AtomicU32::new(1),direct_handshake,physical,keepalive_tasks,dynamic});
+    let admission_limit=dynamic.as_ref().map_or(128,|r|r.max.max(128)) as u32;
+    *guard=Some(NativeService{runtime,pools,multi,mysqli_scoped,admission_limit,admission:Arc::new(Semaphore::new(admission_limit as usize)),ids:AtomicU32::new(1),direct_handshake,physical,keepalive_tasks,dynamic});
     Ok(())
 }
 pub fn stop_native(){
@@ -826,7 +828,7 @@ pub fn stop_native(){
         });
         eprintln!("MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted={} finished={} active={} drained={}",NATIVE_PENDING_SUBMITTED.load(Ordering::Relaxed),NATIVE_PENDING_FINISHED.load(Ordering::Relaxed),NATIVE_PENDING_ACTIVE.load(Ordering::Acquire),pending_drained);
         // Wait for final acknowledged resets, then destroy all sockets.
-        let drained=pending_drained&&matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(128)).await}),Ok(Ok(_)));
+        let drained=pending_drained&&matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(s.admission_limit)).await}),Ok(Ok(_)));
         for (i,(_,pool)) in s.pools.iter().enumerate(){
         if s.multi{println!("MYSQL_NATIVE_PROFILE index={} expired={}",i+1,pool.expired.load(Ordering::Relaxed));}
         println!("MYSQL_NATIVE_IDLE_DEAD index={} discarded={}",i+1,pool.idle_dead.load(Ordering::Relaxed));

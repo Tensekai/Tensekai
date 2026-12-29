@@ -182,7 +182,7 @@ static void configure_pool(void){
         const char *host=getenv("TENSEKAI_DYNAMIC_PG_UPSTREAM_HOST"),*port=getenv("TENSEKAI_DYNAMIC_PG_UPSTREAM_PORT"),*max=getenv("TENSEKAI_DYNAMIC_PG_MAX");
         if(!max)max="64";
         if(strcmp(flag,"1")||getenv("TENSEKAI_PG_POOL_COUNT")||getenv("TENSEKAI_PG_POOL_DSN")||getenv("TENSEKAI_PG_POOL_SIZE")
-           ||!host||(strcmp(host,"127.0.0.1")&&strcmp(host,"::1"))||!decimal(port,1,65535)||!decimal(max,1,64)
+           ||!host||(strcmp(host,"127.0.0.1")&&strcmp(host,"::1"))||!decimal(port,1,65535)||!decimal(max,1,256)
            ||!compatible_environment()||!PQisthreadsafe()||!pr_pg_dynamic_enable((size_t)strtol(max,NULL,10))){
             pool_config_ok=0;return;
         }
@@ -190,7 +190,7 @@ static void configure_pool(void){
         snprintf(dynamic_port,sizeof(dynamic_port),"%ld",strtol(port,NULL,10));
         const char *snapshot=getenv("TENSEKAI_CI_DYNAMIC_DB_ISEKAI"),*ci=getenv("GITHUB_ACTIONS");
         dynamic_isekai=snapshot&&!strcmp(snapshot,"1")&&ci&&!strcmp(ci,"true");
-        dynamic_pool=1;fprintf(stderr,"PG_DYNAMIC_CLASSIC_READY\n");return;
+        dynamic_pool=1;fprintf(stderr,"PG_DYNAMIC_CLASSIC_READY max=%s\n",max);return;
     }
     const char *count=getenv("TENSEKAI_PG_POOL_COUNT");
     if(count){

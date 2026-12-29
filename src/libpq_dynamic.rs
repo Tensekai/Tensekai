@@ -101,7 +101,7 @@ fn close(conn:Conn){if conn!=0{unsafe{pr_pg_close_physical(conn)}}}
 fn dec(s:&mut State,n:usize){s.used=s.used.checked_sub(n).unwrap_or_else(||std::process::abort());}
 pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
 #[no_mangle] pub extern "C" fn pr_pg_dynamic_enable(max:usize)->i32{
-    if !(1..=64).contains(&max){return 0}
+    if !(1..=256).contains(&max){return 0}
     let mut seed=[0u8;32];
     if getrandom::getrandom(&mut seed).is_err(){return 0}
     let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
@@ -164,9 +164,9 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     if !db_scope::still_current(scope){return 0}
     align(&mut s,scope.generation);
     let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
-        if s.entries.len()>=64{expire(&mut s);}
+        if s.entries.len()>=512{expire(&mut s);}
         if s.used>=r.max{evict_other_idle(&mut s,None);remove_empty(&mut s);}
-        if s.entries.len()>=64||s.next>=i32::MAX as usize{return 0}
+        if s.entries.len()>=512||s.next>=i32::MAX as usize{return 0}
         if s.used>=r.max{return if r.async_mode{3}else{0}}
         let id=s.next;s.next+=1;
         s.keys.insert(lookup,id);
