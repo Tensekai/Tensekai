@@ -2,6 +2,8 @@
 
 [Manual index](README.md) · Sources: src/config.rs, master/src/supervisor.rs, master/src/cgroup.rs, master/src/observer.rs, master/src/acme_policy.rs, src/edge.rs. Unknown keys rejected by the current schemas. Use exact names; no speculative keys. Paths resolved relative to the containing config unless noted. Inline tables must be on one line in the currently used TOML parser.
 
+**Kamisho (神書)** names the protected server-wide Kami configuration. The published v0.3.0 packages use `/etc/tensekai/master.toml`. This is distinct from each worker's TOML configuration, each application's private `Madosho` (no extension), and optional `Madosho.rules` HTTP rules. Follow the filenames of the installed package.
+
 ## Worker / standalone TOML
 
 | Key | Type and default | Rules |

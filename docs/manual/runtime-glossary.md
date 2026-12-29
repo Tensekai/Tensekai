@@ -8,7 +8,9 @@ See [How Tensekai works](runtime-architecture.md) for a visual walkthrough. Use 
 | Isekai | 異世界 | An isolated PHP execution context: a private PHP/Zend context and its Fiber. Each Isekai is preinitialized. An ordinary synchronous request can use the direct path without creating a new Fiber; I/O waits use cooperative suspension when supported. |
 | Tensei | 転生 | Reincarnation/renewal of execution state: admit a request into an Isekai, execute it, restore the verified neutral baseline before admitting the next. This does not replay a request or repeat its external effects. Mandatory restore always runs. |
 | Kami | 神 | Management supervisor: site/satellite lifecycle, isolated application supervision, runtime catalog, worker generation and controlled restart. |
+| Kamisho | 神書 | Kami’s protected server-wide TOML configuration: satellites, runtime catalog and deployment policy. The published v0.3.0 packages name it `/etc/tensekai/master.toml`; use the matching release’s filename. |
 | Madosho | 魔導書 | Case-sensitive application configuration file, no extension, in the appropriate private root. Declares Isekai, optional observer files, Kage and explicitly declared stream routes. |
+| Madosho.rules | — | Optional separate HTTP rewrite and cache rules file; not a Madosho runtime declaration. |
 | Kage | 影 | Shadow restoration source: safely share proven identical read-only baseline pages while writable Zend heaps and request state remain private. This is not a shared mutable bootstrap. The full Blueprint experiment is not production-qualified. |
 | Maseki | 魔石 | The official Composer adapters, supplying the neutral application bootstrap and per-request dispatch contract for a framework. Each package lives in its own repository. Laravel, Symfony and framework-free PHP Maseki are published at v0.3.0; consult the tested version and admission matrix. |
 

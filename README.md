@@ -131,7 +131,9 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | **Isekai** (異世界) | An isolated PHP execution context, with its own context and Fiber |
 | **Tensei** (転生) | Request admission, execution and renewal of the Isekai |
 | **Kami** (神) | The supervisor that manages sites and application lifecycles |
-| **Madosho** (魔導書) | The private application configuration file |
+| **Kamisho** (神書) | Kami’s protected server-wide TOML configuration (`master.toml` in the published v0.3.0 packages) |
+| **Madosho** (魔導書) | The private application configuration file, with no extension |
+| **Madosho.rules** | Optional HTTP rewrite and cache rules for an application |
 | **Maseki** (魔石) | Official PHP application adapters, the magic stones that connect frameworks to Isekai |
 | **Kage** (影) | Read-only shared shadow restoration pages, with writable state kept private |
 | **Kage+** | Startup-only sealed zero-source sharing and verified-zero reclamation; default in the frozen candidate, with unchanged per-request isolation |
