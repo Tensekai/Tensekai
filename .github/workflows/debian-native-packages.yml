@@ -1,0 +1,77 @@
+name: Native Debian 12 and 13 package transaction qualification
+on:
+  push:
+    branches: [experiment/debian-native-packages]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: debian12
+            version: '12'
+            suite: bookworm
+          - distro: debian13
+            version: '13'
+            suite: trixie
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pgo-${{ matrix.distro }}
+          path: frozen
+          repository: Tensekai/Tensekai
+          run-id: 52470737410
+          github-token: ${{ github.token }}
+      - name: Verify previously qualified exact native ABI artifact and build packages
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          source=$(find frozen -name tensekai-linux-x86_64.tar.gz -type f)
+          test -f "$source"
+          (cd "$(dirname "$source")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist results
+          tar -xzf "$source" -C dist
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          jq -e '.release=="f1a5c7b29cc7a367cc3d7d086351266d9d184100"' dist/tensekai-linux-x86_64/release-manifest.json
+          docker build --pull -f "packaging/native-distro/Debian${VERSION}.PGO.Dockerfile" -t "tk-debian-builder:$VERSION" packaging/native-distro
+          docker run --rm --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD:/work" --workdir /work -e HOME=/tmp "tk-debian-builder:$VERSION" bash -c 'set -euo pipefail; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = 8.5.14; manifest=$(cut -d" " -f1 dist/tensekai-linux-x86_64/release-manifest.sha256); bash scripts/package-deb.sh 0.0.1 "$manifest"; bash scripts/package-deb.sh 0.0.2 "$manifest"'
+          dpkg-deb -f dist/tensekai_0.0.2_amd64.deb Depends | tee results/depends.txt
+      - name: Fresh native base install, upgrade, PHP and retention
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --workdir /work -e TENSEKAI_DISPOSABLE_CI=1 -e TENSEKAI_TEST_EXPECTED_PHP_VERSION=8.5.14 "debian:$VERSION" bash -c 'set -euo pipefail; export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y --no-install-recommends python3 util-linux ca-certificates; python3 -u tests/debian-native-package.py apt /work/dist/tensekai_0.0.1_amd64.deb /work/dist/tensekai_0.0.2_amd64.deb' | tee results/transaction.txt
+      - name: Independently verify signed local APT repository lifecycle on fresh base
+        env:
+          VERSION: ${{ matrix.version }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y apt-utils gnupg
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key 'Tensekai CI only Debian package test' rsa3072 sign 1d
+          fp=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          snapshot="$PWD/test-repo"
+          bash scripts/package-apt-repository.sh "$snapshot" "$SUITE" "$fp" dist/tensekai_0.0.1_amd64.deb dist/tensekai_0.0.2_amd64.deb
+          docker run --rm --security-opt no-new-privileges --volume "$PWD:/work:ro" --volume "$snapshot:/test-repo:ro" --workdir /work -e TENSEKAI_APT_SUITE="$SUITE" "debian:$VERSION" bash /work/tests/debian-native-apt-lifecycle.sh | tee results/signed-apt.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-debian-package-${{ matrix.distro }}
+          path: |
+            dist/*.deb
+            results
+          if-no-files-found: warn
