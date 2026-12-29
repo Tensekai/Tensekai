@@ -69,6 +69,9 @@ extern int pr_pg_dynamic_new_done(size_t,uintptr_t);
 extern void pr_pg_dynamic_reused(void);
 extern int pr_pg_dynamic_begin_release(uintptr_t);
 extern void pr_pg_dynamic_return(size_t,uintptr_t,int);
+extern int pr_pg_dynamic_enqueue_reset(size_t,uintptr_t);
+extern int pr_pg_dynamic_waiter_register(uint64_t *);
+extern void pr_pg_dynamic_waiter_cancel(uint64_t);
 extern int pr_pg_checkout(size_t,uintptr_t *);
 extern int pr_pg_checkout_cooperative(size_t,uintptr_t *);
 extern void pr_pg_note_saturated(size_t);
@@ -402,9 +405,20 @@ static PGconn *dynamic_connect(const char *info,int *selected){
     const char *keys[9]={"host","port","dbname","user","password","sslmode","connect_timeout",NULL,NULL};
     const char *values[9]={dynamic_host,dynamic_port,db,user,pw,"disable",ct,NULL,NULL};
     if(encoding){keys[7]="client_encoding";values[7]="UTF8";}
-    for(int attempt=0;attempt<65;attempt++){
+    int64_t wait_deadline=monotonic_ms()+3000;
+    for(int attempt=0;attempt<257;attempt++){
         size_t id=0;uintptr_t ptr=0;
         int kind=pr_pg_dynamic_checkout(user,pw,db,ct,encoding?"UTF8":"",&id,&ptr);
+        if(kind==3){
+            if(!dynamic_isekai||!pr_isekai_cooperative_acquire()){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
+            uint64_t ticket=0;int fd=pr_pg_dynamic_waiter_register(&ticket);
+            int64_t now=monotonic_ms();
+            if(fd<0){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
+            int woke=now>=0&&now<wait_deadline&&pr_isekai_wait_fd(fd,(uint64_t)(wait_deadline-now),PR_WAIT_READ)==1;
+            pr_pg_dynamic_waiter_cancel(ticket);
+            if(!woke){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
+            continue;
+        }
         if(!kind){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
         if(kind==1){
             int cooperative=dynamic_isekai&&pr_isekai_cooperative_acquire();
@@ -523,6 +537,9 @@ static int reset_physical(uintptr_t ptr,int close_on_error){
     return clean;
 }
 int pr_pg_reset_physical(uintptr_t ptr){return reset_physical(ptr,1);}
+/* Dynamic registry owns the live handle and closes it only after the
+ * releasing record has been removed, including reset failure. */
+int pr_pg_dynamic_reset_physical(uintptr_t ptr){return reset_physical(ptr,0);}
 void __real_PQfinish(PGconn *);
 void __wrap_PQfinish(PGconn *conn) {
     COUNT(finish_calls);
@@ -533,7 +550,13 @@ void __wrap_PQfinish(PGconn *conn) {
             size_t id=(size_t)(dynamic_owned<0?-dynamic_owned:dynamic_owned);
             uintptr_t original=(uintptr_t)conn;
             if(dynamic_owned<0){pr_pg_dynamic_return(id,original,0);}
-            else{int clean=reset_physical(original,0);pr_pg_dynamic_return(id,original,clean);}
+            else{
+                if(dynamic_isekai&&async_reset_candidate){
+                    __real_PQsetNoticeProcessor(conn,quiet_notice,NULL);
+                    if(pr_pg_dynamic_enqueue_reset(id,original))return;
+                }
+                int clean=reset_physical(original,0);pr_pg_dynamic_return(id,original,clean);
+            }
             return;
         }
     }

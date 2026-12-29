@@ -1,6 +1,6 @@
-//! Separate Classic-only dynamic libpq registry. All physical connections
+//! Dynamic libpq registry with exclusively owned native sessions. All physical connections
 //! are established by libpq with the caller's actual credentials.
-use std::{collections::HashMap,ffi::{c_char,CStr},sync::{Mutex,OnceLock},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},ffi::{c_char,CStr},os::fd::{AsRawFd,FromRawFd,OwnedFd},sync::{Condvar,Mutex,OnceLock},thread::{self,JoinHandle},time::{Duration,Instant}};
 use aws_lc_rs::hmac;
 use zeroize::Zeroize;
 use tensekai_runtime::db_scope;
@@ -13,10 +13,90 @@ impl Entry{fn empty(&self)->bool{self.idle.is_empty()&&self.active.is_empty()&&s
 struct State{
     generation:u64,next:usize,used:usize,keys:HashMap<Key,usize>,entries:HashMap<usize,Entry>,
     created:u64,reused:u64,resets:u64,discarded:u64,
+    reset_pending:VecDeque<(usize,Conn)>,reset_inflight:usize,reset_stop:bool,async_submitted:u64,async_completed:u64,
+    waiters:HashMap<u64,OwnedFd>,next_waiter:u64,
 }
-struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>}
+struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>,async_mode:bool,ready:Condvar}
 static REGISTRY:OnceLock<Registry>=OnceLock::new();
-extern "C"{fn pr_pg_close_physical(conn:usize);}
+static RESETTERS:Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+extern "C"{fn pr_pg_close_physical(conn:usize);fn pr_pg_dynamic_reset_physical(conn:usize)->i32;}
+fn wake_waiters(s:&State){
+    let one: u64=1;
+    for fd in s.waiters.values(){
+        loop{
+            let n=unsafe{libc::write(fd.as_raw_fd(),(&one as *const u64).cast(),8)};
+            if n==8{break}
+            let e=std::io::Error::last_os_error();
+            if e.kind()==std::io::ErrorKind::Interrupted{continue}
+            if e.kind()==std::io::ErrorKind::WouldBlock{break}
+            std::process::abort()
+        }
+    }
+}
+pub(crate) fn start_resetters()->std::io::Result<()>{
+    let Some(r)=REGISTRY.get()else{return Ok(())};
+    if !r.async_mode{return Ok(())}
+    let mut handles=RESETTERS.lock().expect("dynamic PG resetters");
+    if !handles.is_empty(){return Err(std::io::Error::other("dynamic PG resetters already started"))}
+    for i in 0..r.max.min(16){
+        match thread::Builder::new().name(format!("tensekai-pg-dynamic-reset-{i}")).spawn(move||{
+            loop{
+                let (id,conn)={
+                    let mut s=r.state.lock().expect("dynamic PG reset state");
+                    loop{
+                        if let Some(job)=s.reset_pending.pop_front(){s.reset_inflight+=1;break job}
+                        if s.reset_stop{return}
+                        s=r.ready.wait(s).expect("dynamic PG reset state");
+                    }
+                };
+                // Only native state crosses the queue, with capacity reserved.
+                // The C helper leaves the handle live even after reset failure.
+                let clean=unsafe{pr_pg_dynamic_reset_physical(conn)};
+                pr_pg_dynamic_return(id,conn,clean);
+                let mut s=r.state.lock().expect("dynamic PG reset completion");
+                s.reset_inflight-=1;s.async_completed+=1;
+            }
+        }){
+            Ok(t)=>handles.push(t),
+            Err(e)=>{drop(handles);stop_resetters();return Err(e)}
+        }
+    }
+    Ok(())
+}
+pub(crate) fn stop_resetters(){
+    if let Some(r)=REGISTRY.get(){
+        {let mut s=r.state.lock().expect("dynamic PG reset shutdown");s.reset_stop=true;r.ready.notify_all();wake_waiters(&s);}
+        for t in RESETTERS.lock().expect("dynamic PG resetters").drain(..){if t.join().is_err(){std::process::abort()}}
+    }
+}
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_enqueue_reset(id:usize,conn:usize)->i32{
+    let Some(r)=REGISTRY.get()else{return 0};
+    if !r.async_mode{return 0}
+    let Ok(mut s)=r.state.lock()else{return 0};
+    if s.reset_stop{return 0}
+    if !s.entries.get(&id).is_some_and(|e|e.releasing.contains_key(&conn))||
+        s.reset_pending.iter().any(|&(_,v)|v==conn)||s.reset_pending.len()>=r.max{std::process::abort()}
+    s.reset_pending.push_back((id,conn));s.async_submitted+=1;r.ready.notify_one();1
+}
+#[no_mangle] pub unsafe extern "C" fn pr_pg_dynamic_waiter_register(ticket:*mut u64)->i32{
+    if ticket.is_null(){return -1}
+    let Some(r)=REGISTRY.get()else{return -1};let Some(scope)=db_scope::current()else{return -1};
+    if !r.async_mode{return -1}
+    let Ok(mut s)=r.state.lock()else{return -1};
+    if s.reset_stop||!db_scope::still_current(scope)||s.waiters.len()>=256{return -1}
+    let raw=unsafe{libc::eventfd(0,libc::EFD_CLOEXEC|libc::EFD_NONBLOCK)};
+    if raw<0{return -1}
+    let fd=unsafe{OwnedFd::from_raw_fd(raw)};
+    s.next_waiter=s.next_waiter.checked_add(1).expect("dynamic PG waiter tickets");
+    let t=s.next_waiter;s.waiters.insert(t,fd);
+    // Recheck under the lock to avoid losing a reset completion that
+    // occurred after saturated checkout but before eventfd registration.
+    if s.used<r.max||s.entries.values().any(|e|!e.idle.is_empty())||s.generation!=scope.generation{wake_waiters(&s)}
+    unsafe{*ticket=t};raw
+}
+#[no_mangle] pub extern "C" fn pr_pg_dynamic_waiter_cancel(ticket:u64){
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){s.waiters.remove(&ticket);}}
+}
 fn close(conn:Conn){if conn!=0{unsafe{pr_pg_close_physical(conn)}}}
 fn dec(s:&mut State,n:usize){s.used=s.used.checked_sub(n).unwrap_or_else(||std::process::abort());}
 pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
@@ -25,8 +105,10 @@ pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
     let mut seed=[0u8;32];
     if getrandom::getrandom(&mut seed).is_err(){return 0}
     let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
-    i32::from(REGISTRY.set(Registry{secret,max,state:Mutex::new(State{
+    let async_mode=std::env::var("TENSEKAI_CI_DYNAMIC_DB_ISEKAI").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+    i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),state:Mutex::new(State{
         generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,reused:0,resets:0,discarded:0,
+        reset_pending:VecDeque::new(),reset_inflight:0,reset_stop:false,async_submitted:0,async_completed:0,waiters:HashMap::new(),next_waiter:0,
     })}).is_ok())
 }
 fn remove_empty(s:&mut State){
@@ -40,7 +122,7 @@ fn align(s:&mut State,generation:u64){
         e.retired=true;
         for v in e.idle.drain(..){close(v.conn);n+=1;}
     }
-    dec(s,n);s.keys.clear();s.generation=generation;remove_empty(s);
+    dec(s,n);s.keys.clear();s.generation=generation;remove_empty(s);wake_waiters(s);
 }
 fn expire(s:&mut State){
     let mut n=0;
@@ -50,7 +132,7 @@ fn expire(s:&mut State){
             if retired||v.birth.elapsed()>=Duration::from_secs(300)||v.since.elapsed()>=Duration::from_secs(60){close(v.conn);n+=1;false}else{true}
         });
     }
-    dec(s,n);remove_empty(s);
+    dec(s,n);remove_empty(s);if n>0{wake_waiters(s)}
 }
 // Capacity transfer only: close the oldest reset idle connection from
 // another identity, then release its physical slot. No session is transferred.
@@ -84,7 +166,8 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
         if s.entries.len()>=64{expire(&mut s);}
         if s.used>=r.max{evict_other_idle(&mut s,None);remove_empty(&mut s);}
-        if s.entries.len()>=64||s.next>=i32::MAX as usize||s.used>=r.max{return 0}
+        if s.entries.len()>=64||s.next>=i32::MAX as usize{return 0}
+        if s.used>=r.max{return if r.async_mode{3}else{0}}
         let id=s.next;s.next+=1;
         s.keys.insert(lookup,id);
         s.entries.insert(id,Entry{key:lookup,generation:scope.generation,retired:false,idle:Vec::new(),active:HashMap::new(),releasing:HashMap::new(),pending:0});
@@ -98,7 +181,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
         unsafe{*id_out=id;*conn_out=v.conn};return 2
     }
     if s.used>=r.max{evict_other_idle(&mut s,Some(id));}
-    if s.used>=r.max{remove_empty(&mut s);return 0}
+    if s.used>=r.max{remove_empty(&mut s);return if r.async_mode{3}else{0}}
     s.entries.get_mut(&id).expect("PG entry").pending+=1;s.used+=1;
     unsafe{*id_out=id;*conn_out=0};1
 }
@@ -110,7 +193,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     let Some(e)=s.entries.get_mut(&id)else{close(conn);std::process::abort()};
     e.pending=e.pending.checked_sub(1).unwrap_or_else(||std::process::abort());
     if conn==0||e.retired||e.generation!=db_scope::observer_generation(){
-        close(conn);dec(&mut s,1);s.discarded+=1;remove_empty(&mut s);return 0
+        close(conn);dec(&mut s,1);s.discarded+=1;remove_empty(&mut s);wake_waiters(&s);return 0
     }
     e.active.insert(conn,Active{birth:Instant::now(),tainted:false});s.created+=1;1
 }
@@ -152,12 +235,16 @@ pub(crate) fn wait_lease(conn:usize)->Option<i32>{
         close(original);dec(&mut s,1);s.discarded+=1;
         remove_empty(&mut s);
     }
+    wake_waiters(&s);
 }
 pub(crate) fn shutdown(){
+    stop_resetters();
     if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){
         let used=s.used;
         align(&mut s,0);
         println!("PG_DYNAMIC_CLASSIC_STATS physical_at_shutdown={} created={} reused={} reset={} discarded={} drained={}",used,s.created,s.reused,s.resets,s.discarded,s.used==0);
+        println!("PG_DYNAMIC_ASYNC_RESET submitted={} completed={} pending={} inflight={} waiters={}",s.async_submitted,s.async_completed,s.reset_pending.len(),s.reset_inflight,s.waiters.len());
+        assert_eq!(s.async_submitted,s.async_completed);assert!(s.reset_pending.is_empty()&&s.reset_inflight==0&&s.waiters.is_empty());
         assert_eq!(s.used,0,"automatic PG physical sessions not drained");
     }}
 }

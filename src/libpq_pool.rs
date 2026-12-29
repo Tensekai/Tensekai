@@ -268,6 +268,7 @@ pub fn start_reaper()->std::io::Result<()>{
     STOP.store(false,Ordering::Release);
     start_resetters(&pools)?;
     if crate::libpq_dynamic::enabled(){
+        crate::libpq_dynamic::start_resetters()?;
         let reaper=thread::Builder::new().name("tensekai-pg-dynamic-idle".into()).spawn(move||{
             while !STOP.load(Ordering::Acquire){thread::park_timeout(Duration::from_secs(1));if !STOP.load(Ordering::Acquire){crate::libpq_dynamic::sweep();}}
         })?;

@@ -98,6 +98,11 @@ def run(mode,label,delay,concurrency,template):
                     marker=('MYSQL_DYNAMIC_CLASSIC_STATS' if mode=='automatic' else 'MYSQL_NATIVE_STATS') if engine=='mysql' else ('PG_DYNAMIC_CLASSIC_STATS' if mode=='automatic' else 'POSTGRES_LIBPQ_POOL_STATS')
                     lines=[l for l in evidence.splitlines() if marker in l]
                     assert lines and any(int(re.search(r'reused=(\d+)',l)[1])>0 and 'drained=true' in l for l in lines),lines
+                    print('ISEKAI_DB_LEASE_EVIDENCE',label,lines,flush=True)
+                    if engine=='postgres' and mode=='automatic':
+                        resets=[l for l in evidence.splitlines() if 'PG_DYNAMIC_ASYNC_RESET' in l]
+                        assert resets and any(int(re.search(r'submitted=(\d+)',l)[1])>0 and re.search(r'submitted=(\d+)',l)[1]==re.search(r'completed=(\d+)',l)[1] and 'pending=0 inflight=0 waiters=0' in l for l in resets),resets
+                        print('ISEKAI_DB_ASYNC_RESET_EVIDENCE',label,resets,flush=True)
 modes=('pristine','configured','automatic')
 rows=[]
 with tempfile.TemporaryDirectory(prefix='tensekai-ise-paired-vendor-') as tmp:
