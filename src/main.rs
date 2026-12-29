@@ -1664,8 +1664,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let dynamic_pg=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1");
     let dynamic_mysql=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1");
     let dynamic_db=dynamic_pg||dynamic_mysql;
-    if dynamic_db&&!dynamic_snapshot&&(!php_enabled||!local.ip().is_loopback()||handoff_sock.is_some()||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
-        return Err("automatic database pools are restricted to the standalone Classic experiment".into());
+    // A root-created supervisor socketpair is the kernel-authenticated
+    // boundary; arbitrary environment variables alone never admit this arm.
+    let managed_classic_db=match std::env::var_os("TENSEKAI_MANAGED_CLASSIC_DB"){
+        None=>false,
+        Some(v) if v=="1"&&dynamic_db&&handoff_sock.is_some()&&app_ipc_sock.is_none()
+            &&unsafe{libc::geteuid()}!=0&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")
+            &&!public_tls&&!public_http&&!pending_tls&&http3.is_none()=>{
+            use std::os::fd::AsRawFd;
+            let mut peer=libc::ucred{pid:0,uid:u32::MAX,gid:u32::MAX};
+            let mut len=std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let fd=handoff_sock.as_ref().expect("managed Classic socket").as_raw_fd();
+            if unsafe{libc::getsockopt(fd,libc::SOL_SOCKET,libc::SO_PEERCRED,(&mut peer as *mut libc::ucred).cast(),&mut len)}!=0||
+                len as usize!=std::mem::size_of::<libc::ucred>()||peer.uid!=0||peer.pid<=1{
+                return Err("automatic managed database pool requires root supervisor peer".into())
+            }
+            true
+        },
+        Some(_)=>return Err("automatic managed database requires isolated Classic qualification".into()),
+    };
+    std::env::remove_var("TENSEKAI_MANAGED_CLASSIC_DB");
+    if dynamic_db&&!dynamic_snapshot&&(!php_enabled||!local.ip().is_loopback()||(handoff_sock.is_some()&&!managed_classic_db)||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
+        return Err("automatic database pools require the qualified isolated runtime path".into());
     }
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
