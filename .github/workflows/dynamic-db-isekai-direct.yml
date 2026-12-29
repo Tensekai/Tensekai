@@ -1,0 +1,79 @@
+name: Isekai direct versus native database pools
+on:
+  push:
+    branches: [experiment/native-database-endpoints-isekai]
+    paths:
+      - 'tests/dynamic-db-isekai-direct.py'
+      - '.github/workflows/dynamic-db-isekai-direct.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TENSEKAI_PHP_VERSION: '8.5.14'
+  TENSEKAI_PHP_SHA256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+jobs:
+  product:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [mysql, postgres]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the actual product-patched PHP SDK
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          bash scripts/ci-noble-libpq.sh
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev
+          ROOT="$PWD"
+          mkdir -p .build/isekai-scope
+          cd .build/isekai-scope
+          curl -fL --retry 3 "https://www.php.net/distributions/php-$TENSEKAI_PHP_VERSION.tar.xz" -o php.tar.xz
+          printf '%s  php.tar.xz\n' "$TENSEKAI_PHP_SHA256" | sha256sum -c -
+          tar -xf php.tar.xz
+          cd "php-$TENSEKAI_PHP_VERSION"
+          python3 "$ROOT/engine/isekai-tsrm/patch.py" "$PWD"
+          python3 "$ROOT/engine/isekai-memory/patch.py" "$PWD"
+          python3 "$ROOT/scripts/patch-mysqlnd-handle.py" "$PWD"
+          PREFIX="$ROOT/.build/isekai-scope/php"
+          ./configure --prefix="$PREFIX" --enable-zts --enable-embed=static --disable-cgi --without-pear --with-config-file-path="$PREFIX/etc" --with-config-file-scan-dir="$PREFIX/etc/conf.d" --with-openssl --with-curl --with-zlib --enable-mbstring --enable-bcmath --enable-intl --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --with-pdo-pgsql --with-pgsql --with-zip --enable-gd --with-jpeg --with-freetype --with-sodium --enable-exif --enable-sockets
+          make -j"$(nproc)" > "$RUNNER_TEMP/php-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/php-build.log"; exit 1; }
+          make install
+      - name: Build same candidate runtime for all modes
+        run: |
+          set -euo pipefail
+          export PHP_CONFIG="$PWD/.build/isekai-scope/php/bin/php-config"
+          cargo build --locked --release --features probe-owner-integration --bin tensekai-runtime
+          cp "$PWD/.build/isekai-scope/php/bin/php" target/release/php-cli
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+          mkdir -p results
+          { uname -a; lscpu; free -m; git rev-parse HEAD; } > results/provenance.txt
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: 7cb62ad14b353c2764dad33c631ca474dcc08667
+          path: _php_maseki
+          persist-credentials: false
+      - name: Start isolated authenticated MySQL and PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-plain-mysql --network host -e MYSQL_ROOT_PASSWORD=tensekai-runtime-ci-root-only -e MYSQL_DATABASE=tensekai_ci -e MYSQL_USER=tensekai_ci -e MYSQL_PASSWORD=tensekai-runtime-ci-test-only mysql:8.4 --bind-address=127.0.0.1 --port=13306 --mysqlx=OFF
+          docker run -d --name tensekai-plain-pg --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          for i in {1..90}; do docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1' && break; sleep 1; done
+          docker exec tensekai-plain-mysql mysql -N -B -h127.0.0.1 -P13306 -utensekai_ci -ptensekai-runtime-ci-test-only tensekai_ci -e 'SELECT 1'
+          for i in {1..60}; do docker exec tensekai-plain-pg pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          if docker exec -e PGPASSWORD=deliberately-wrong tensekai-plain-pg psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'; then exit 1; fi
+      - name: Paired real Isekai benchmark
+        run: |
+          set -euo pipefail
+          DRAINED_HTTP="$RUNNER_TEMP/drained-http" python3 -u tests/dynamic-db-isekai-direct.py "$PWD/target/release" "$PWD/_php_maseki" "$PWD/results" "${{ matrix.engine }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: automatic-isekai-direct-${{ matrix.engine }}
+          path: results
