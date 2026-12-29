@@ -29,6 +29,24 @@ env.update(GITHUB_ACTIONS='true',TENSEKAI_CI_DYNAMIC_DB_ISEKAI='1',
     TENSEKAI_DYNAMIC_MYSQL_RSA_PUBLIC_KEY=pem,TENSEKAI_DYNAMIC_MYSQL_MAX='32',
     TENSEKAI_EXPERIMENTAL_DYNAMIC_PG='1',TENSEKAI_DYNAMIC_PG_UPSTREAM_HOST='127.0.0.1',
     TENSEKAI_DYNAMIC_PG_UPSTREAM_PORT='15432',TENSEKAI_DYNAMIC_PG_MAX='32')
+def mysql_admin(sql):
+    return sp.check_output(['docker','exec','-e','MYSQL_PWD=tensekai-runtime-ci-root-only','tensekai-plain-mysql','mysql','-uroot','-N','-B','-e',sql],text=True,timeout=20).strip()
+def pg_admin(sql,db='postgres'):
+    return sp.check_output(['docker','exec','-e','PGPASSWORD=tensekai-runtime-ci-test-only','tensekai-plain-pg','psql','-w','-h127.0.0.1','-p15432','-Utensekai_ci','-d',db,'-v','ON_ERROR_STOP=1','-Atq','-c',sql],text=True,timeout=20).strip()
+for name,value in [('tenant_a',41),('tenant_b',42)]:
+    password='fixture-'+name+'-only'
+    mysql_admin(f"CREATE DATABASE {name}; CREATE USER '{name}'@'%' IDENTIFIED WITH caching_sha2_password BY '{password}'; GRANT ALL ON {name}.* TO '{name}'@'%'; CREATE TABLE {name}.private_data (value int PRIMARY KEY); INSERT INTO {name}.private_data VALUES({value});")
+    pg_admin(f"CREATE ROLE {name} LOGIN PASSWORD '{password}'")
+    pg_admin(f"CREATE DATABASE {name} OWNER {name}")
+    pg_admin(f"REVOKE CONNECT ON DATABASE {name} FROM PUBLIC; GRANT CONNECT ON DATABASE {name} TO {name}")
+    pg_admin(f"SET ROLE {name}; CREATE TABLE private_data(value int PRIMARY KEY); INSERT INTO private_data VALUES({value});",name)
+def credentials(app,rotated=False):
+    path=app/'tenant-credentials.next'
+    a='fixture-rotated-a-only' if rotated else 'fixture-tenant_a-only'
+    path.write_text("<?php return ['tenant_a'=>'"+a+"','tenant_b'=>'fixture-tenant_b-only'];")
+    os.replace(path,app/'tenant-credentials.php')
+def pss_kib(pid):
+    return int(next(l for l in pathlib.Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines() if l.startswith('Pss:')).split()[1])
 FRONT=r"""<?php
 declare(strict_types=1);
 use Tensekai\Adapters\Php\Php;
@@ -62,6 +80,31 @@ $handler=static function($app,Request $r):Response{
             }
             echo "data: last\n\n";flush();
         },[['Content-Type','text/event-stream']]);
+    }
+    if($r->path()==='/tenant'){
+        $name=$r->header('x-fixture-tenant')==='b'?'tenant_b':'tenant_a';
+        $creds=require dirname(__DIR__).'/tenant-credentials.php';
+        $password=$creds[$name];
+        // Only the disposable CI fixture uses this deliberately old password.
+        $old=$r->header('x-fixture-old')==='yes';
+        if($old)$password='fixture-tenant_a-only';
+        $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
+        $prior=$app->identity;$priorGlobal=$GLOBALS['tenant_private']??null;
+        $app->identity=$name;$GLOBALS['tenant_private']=$name;
+        try{
+            $pg=new PDO("pgsql:host=tensekai-db.invalid;port=5432;dbname=$name;sslmode=disable",$name,$password,$opts);
+            $my=new PDO("mysql:host=tensekai-db.invalid;port=3306;dbname=$name;charset=utf8mb4",$name,$password,$opts);
+            $p=$pg->query("SELECT value,current_database(),current_user,current_setting('tensekai.tenant_nonce',true) FROM private_data")->fetch(PDO::FETCH_NUM);
+            $m=$my->query("SELECT value,DATABASE(),SUBSTRING_INDEX(CURRENT_USER(),'@',1),@tensekai_tenant_nonce FROM private_data")->fetch(PDO::FETCH_NUM);
+            if(($p[3]!==null&&$p[3]!==false&&$p[3]!=='')||$m[3]!==null)throw new RuntimeException('Connection state leaked');
+            $pg->query("SELECT set_config('tensekai.tenant_nonce','fixture-private',false)")->fetchColumn();
+            $my->exec("SET @tensekai_tenant_nonce='fixture-private'");
+            return Response::json(['pg'=>[(int)$p[0],$p[1],$p[2]],'mysql'=>[(int)$m[0],$m[1],$m[2]],'previous'=>$prior,'previous_global'=>$priorGlobal]);
+        }catch(PDOException $e){
+            if($old)return Response::json(['denied'=>true]);
+            error_log('TENANT_FIXTURE_SQLSTATE='.(string)$e->getCode());
+            return Response::json(['database_error'=>true],500);
+        }finally{unset($pg,$my);}
     }
     if($r->path()==='/sql'){
         $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
@@ -112,6 +155,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
     for mode in ('isekai',):
         app=root/mode;shutil.copytree(template,app);(app/'public').mkdir()
         front=app/'public/index.php';front.write_text(FRONT)
+        credentials(app)
         (app/'Madosho').write_text('isekai='+('true\nstreaming_routes=["/stream"]\n' if mode=='isekai' else 'false\n'))
         ini=root/(mode+'.ini');ini.write_text('display_errors=0\nlog_errors=1\nvariables_order=GPCS\nrequest_order=GP\nopcache.enable=1\nopcache.enable_cli=1\nopcache.jit=tracing\nopcache.jit_buffer_size=64M\n')
         if opcache.is_file():ini.write_text('zend_extension='+json.dumps(str(opcache))+'\n'+ini.read_text())
@@ -149,11 +193,38 @@ with tempfile.TemporaryDirectory(prefix='tensekai-php-maseki-',dir=os.environ['R
                     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:list(pool.map(sql,range(64)))
                 else:
                     for n in range(4):sql(n)
+                def tenant(i):
+                    name,value,letter=('tenant_a',41,'a') if i%2==0 else ('tenant_b',42,'b')
+                    st,b,h=call(p,'/tenant',headers={'X-Fixture-Tenant':letter})
+                    expected={'pg':[value,name,name],'mysql':[value,name,name],'previous':None,'previous_global':None}
+                    assert st==200 and json.loads(b)==expected,(st,b,expected)
+                    assert 'x-tensei-world' in h
+                with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+                    list(pool.map(tenant,range(512)))
+                    plateau=[]
+                    for batch in range(3):
+                        list(pool.map(tenant,range(2048)))
+                        time.sleep(.2)
+                        plateau.append(pss_kib(proc.pid))
+                print('ISEKAI_TENANT_MEMORY',json.dumps({'responses':6656,'pss_kib':plateau}),flush=True)
+                # Warm allocator/pool pages may vary; reject sustained growth
+                # above 16 MiB over the backed-to-back measured windows.
+                assert plateau[-1]-plateau[0]<=16*1024,plateau
+                assert int(mysql_admin("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER IN ('tenant_a','tenant_b','tensekai_ci')"))<=32
+                assert int(pg_admin("SELECT COUNT(*) FROM pg_stat_activity WHERE usename IN ('tenant_a','tenant_b','tensekai_ci') AND pid<>pg_backend_pid()"))<=32
                 assert call(p,'/probe')[:2]==(200,b'ok')
                 if mode=='isekai':
                     assert call(p,'/version')[:2]==(200,b'version-1')
+                    mysql_admin("ALTER USER 'tenant_a'@'%' IDENTIFIED WITH caching_sha2_password BY 'fixture-rotated-a-only'")
+                    pg_admin("ALTER ROLE tenant_a PASSWORD 'fixture-rotated-a-only'")
+                    credentials(app,True)
                     temp=app/'public/index.php.next';temp.write_text(FRONT.replace('version-1','version-2'));os.replace(temp,front)
                     wait(p,'/version',b'version-2',proc)
+                    for n in range(12):
+                        tenant(0);tenant(1)
+                        st,b,_=call(p,'/tenant',headers={'X-Fixture-Tenant':'a','X-Fixture-Old':'yes'})
+                        assert st==200 and json.loads(b)=={'denied':True},(st,b)
+                    print('ISEKAI_TENANT_IDENTITY_ROTATION_OK',flush=True)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
