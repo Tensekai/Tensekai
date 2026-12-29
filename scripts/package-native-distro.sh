@@ -45,6 +45,11 @@ if [[ "$backend" == rpm ]]; then
     mkdir -p "$top"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
     tar -C "$payload" -czf "$top/SOURCES/payload.tar.gz" .
     spec="$top/SPECS/tensekai.spec"
+    # EL9 distro libpq lacks the required pipeline entry points; depend on the qualified PGDG library.
+    extra_requires=""
+    if ( . /etc/os-release; [[ "${VERSION_ID%%.*}" == 9 && ( "$ID" == almalinux || "$ID" == centos || "$ID" == rocky ) ]] ); then
+        extra_requires="Requires: libpq5"
+    fi
     cat > "$spec" <<EOF
 Name: tensekai
 Version: $rpm_version
@@ -54,6 +59,7 @@ License: MIT AND $php_license_id
 BuildArch: x86_64
 Source0: payload.tar.gz
 Requires: systemd, coreutils, shadow-utils, hostname
+$extra_requires
 %global debug_package %{nil}
 %global _build_id_links none
 # Exact independently checked release executables must not be rewritten.
