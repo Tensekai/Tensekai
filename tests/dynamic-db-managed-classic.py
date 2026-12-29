@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-managed-ci-',dir=parent) as td
     invalid=base/'invalid.toml';write(invalid,text.replace('physical_limit=4','physical_limit=3',1),mode=0o600)
     bad=sp.run([str(kami),'--config',str(invalid)],capture_output=True,timeout=15)
     assert bad.returncode and b'database capacity reservation exceeds operator policy' in bad.stderr,bad.stderr
-    override=base/'override.toml';write(override,text.replace('TENSEKAI_TEST_SITE="one.test"','TENSEKAI_TEST_SITE="one.test"\nTENSEKAI_MANAGED_CLASSIC_DB="1"'),mode=0o600)
+    override=base/'override.toml';write(override,text.replace('TENSEKAI_TEST_SITE="one.test"','TENSEKAI_TEST_SITE="one.test"\nTENSEKAI_MANAGED_DB="1"'),mode=0o600)
     bad=sp.run([str(kami),'--config',str(override)],capture_output=True,timeout=15)
     assert bad.returncode and b'invalid worker env key' in bad.stderr,bad.stderr
     log=out/'kami.log'

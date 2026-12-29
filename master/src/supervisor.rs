@@ -587,11 +587,11 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         catalog_initial=Some(initial);
         catalog_watch=Some(watch);
     }
-    // Opt-in qualification of the actual Kami-controlled Classic path.
+    // Opt-in qualification of the actual isolated Kami-controlled local path.
     // No credentials in Kamisho and no per-tenant environment override.
     if let Some(policy)=cfg.database_pools.as_ref(){
         if !cfg.isolate_users||!root||!cfg.listen.ip().is_loopback()||cfg.public_http||cfg.public_tls||cfg.tls||cfg.http3{
-            return Err("automatic managed database qualification requires isolated root loopback Classic".into())
+            return Err("automatic managed database qualification requires isolated root loopback".into())
         }
         let reservations:Vec<_>=cfg.sites.iter().map(|site|crate::db_budget::Reservation{
             per_generation:site.database_limits.unwrap_or_default(),
@@ -612,11 +612,11 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
         if let Some(cap)=site.database_limits{
             let policy=cfg.database_pools.as_ref().ok_or("missing operator database policy")?;
             if cap.mysql>0||cap.postgres>0{
-                if site.deploy.as_ref().is_some_and(|d|d.require_k128){return Err("automatic managed database qualification is Classic only".into())}
+                if site.deploy.as_ref().is_some_and(|d|d.require_k128){return Err("automatic managed database qualification excludes staged K128 deployments".into())}
                 if site.env.keys().any(|k|k.starts_with("TENSEKAI_DB_POOL")||k.starts_with("TENSEKAI_MYSQL_POOL")||k.starts_with("TENSEKAI_PG_POOL")||k.starts_with("TENSEKAI_NATIVE_")||k.starts_with("TENSEKAI_PROXY_")){
                     return Err("automatic pool cannot mix configured native profiles".into())
                 }
-                site.database_env.insert("TENSEKAI_MANAGED_CLASSIC_DB".into(),"1".into());
+                site.database_env.insert("TENSEKAI_MANAGED_DB".into(),"1".into());
                 if cap.mysql>0{
                     let mysql=policy.mysql.as_ref().ok_or("missing MySQL operator policy")?;
                     site.database_env.insert("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL".into(),"1".into());
@@ -2824,7 +2824,7 @@ mod worker_env_namespace_tests{
     #[test] fn operator_namespace_does_not_admit_privileged_selectors(){
         for key in ["TENSEKAI_CI_PROBE_OWNER","TENSEKAI_PROBE_FIBER_SLOTS","TENSEKAI_CORE_PROFILE",
             "TENSEKAI_NATIVE_RESOURCE_OVERRIDE","TENSEKAI_SNAPSHOT_RESTART","TENSEKAI_REQUIRE_K128_DEPLOY",
-            "TENSEKAI_MADOSHO_RULES_STATE_FD","TENSEKAI_HANDOFF_READY_ACK","TENSEKAI_EXPECTED_PHP_VERSION",
+            "TENSEKAI_MADOSHO_RULES_STATE_FD","TENSEKAI_HANDOFF_READY_ACK","TENSEKAI_EXPECTED_PHP_VERSION","TENSEKAI_MANAGED_DB",
             "TENSEKAI_EXPERIMENTAL_FIXED32","TENSEKAI_PG_POOL_01_MAX","TENSEKAI_PG_POOL_17_MAX",
             "TENSEKAI_PG_POOL_1_UNKNOWN",concat!("PH","RUNNER","_PG_POOL_COUNT")]{
             assert!(!approved_worker_env(key),"unexpected operator admission {key}");
