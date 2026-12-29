@@ -1688,6 +1688,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if dynamic_db&&!dynamic_snapshot&&(!php_enabled||!local.ip().is_loopback()||(handoff_sock.is_some()&&!managed_db)||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
         return Err("automatic database pools require the qualified isolated runtime path".into());
     }
+    tensekai_runtime::db_scope::configure_cooperative_mode(dynamic_snapshot)?;
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
     let threads=if php_enabled{threads}else{0};

@@ -3,6 +3,16 @@
 use std::{cell::Cell,io,sync::{Arc,OnceLock,atomic::{AtomicU64,Ordering}}};
 
 static GENERATION:OnceLock<Arc<AtomicU64>>=OnceLock::new();
+// Set once by runtime startup, after its existing admission policy has
+// validated the managed supervisor or the restricted standalone CI profile.
+// Native drivers consume the same process-local decision, not env flags.
+static COOPERATIVE_MODE:OnceLock<bool>=OnceLock::new();
+pub fn configure_cooperative_mode(enabled:bool)->io::Result<()>{
+    COOPERATIVE_MODE.set(enabled).map_err(|_|io::Error::other("database cooperative mode already configured"))
+}
+pub fn cooperative_mode()->bool{COOPERATIVE_MODE.get().copied().unwrap_or(false)}
+#[no_mangle]
+pub extern "C" fn pr_db_scope_cooperative_mode()->i32{i32::from(cooperative_mode())}
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub struct Scope { pub app:[u8;32], pub generation:u64 }
 thread_local!{static CURRENT:Cell<Option<Scope>>=const{Cell::new(None)};}

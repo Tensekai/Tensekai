@@ -560,7 +560,7 @@ struct DynamicRegistry{
 }
 impl DynamicRegistry{
     fn new(upstream:SocketAddr,rsa_key:PublicKey,max:usize,batch:bool,poll_read:bool,sync_reset:bool)->Result<Self>{
-        let async_reset=std::env::var("TENSEKAI_CI_DYNAMIC_DB_ISEKAI").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
+        let async_reset=crate::db_scope::cooperative_mode();
         let mut seed=[0u8;32];
         getrandom::getrandom(&mut seed).map_err(|_|config_error())?;
         let secret=aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256,&seed);

@@ -128,6 +128,7 @@ static void probe_pg_released(PGconn *conn){
 static pthread_once_t pool_once=PTHREAD_ONCE_INIT;
 static PQconninfoOption *pool_options[16];
 static size_t pool_count;
+extern int pr_db_scope_cooperative_mode(void);
 static int dynamic_pool,dynamic_isekai;
 static char dynamic_host[16],dynamic_port[6];
 static int pool_config_ok=1;
@@ -188,8 +189,7 @@ static void configure_pool(void){
         }
         snprintf(dynamic_host,sizeof(dynamic_host),"%s",host);
         snprintf(dynamic_port,sizeof(dynamic_port),"%ld",strtol(port,NULL,10));
-        const char *snapshot=getenv("TENSEKAI_CI_DYNAMIC_DB_ISEKAI"),*ci=getenv("GITHUB_ACTIONS");
-        dynamic_isekai=snapshot&&!strcmp(snapshot,"1")&&ci&&!strcmp(ci,"true");
+        dynamic_isekai=pr_db_scope_cooperative_mode();
         dynamic_pool=1;fprintf(stderr,"PG_DYNAMIC_CLASSIC_READY max=%s\n",max);return;
     }
     const char *count=getenv("TENSEKAI_PG_POOL_COUNT");
