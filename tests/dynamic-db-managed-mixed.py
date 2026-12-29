@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-managed-ci-',dir=parent) as td
                 os.chown(q,uid,gid);q.chmod(0o750 if q.is_dir() else 0o640)
         ini=base/f'{host}.ini';write(ini,'display_errors=0\nlog_errors=1\n',gid,0o640)
         inflight=16 if n==0 else 128
-        cfg=base/f'{host}.toml';write(cfg,f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight={inflight}\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app))}\npublic="public"\n[php]\nini={json.dumps(str(ini))}\nentrypoints=["/index.php"]\n'+('[php.isekai]\ncount=32\nprewarm=32\nadaptive=false\n' if n==1 else ''),gid,0o640)
+        cfg=base/f'{host}.toml';write(cfg,f'[server]\nlisten="127.0.0.1:{port}"\nphp_threads=4\nmax_inflight={inflight}\nhosts=["{host}"]\n[application]\nroot={json.dumps(str(app))}\npublic="public"\n[php]\nini={json.dumps(str(ini))}\nentrypoints=["/index.php"]\n',gid,0o640)
         text+=f'[[sites]]\nhosts=["{host}"]\nruntime={json.dumps(str(binary))}\nconfig={json.dumps(str(cfg))}\nuid={uid}\ngid={gid}\n[sites.database_limits]\nmysql=2\npostgres=2\n[sites.env]\nTENSEKAI_TEST_SITE="{host}"\n'
     config=base/'kamisho.toml';write(config,text,mode=0o600)
     invalid=base/'invalid.toml';write(invalid,text.replace('physical_limit=4','physical_limit=3',1),mode=0o600)
