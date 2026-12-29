@@ -14,9 +14,9 @@ struct State{
     generation:u64,next:usize,used:usize,keys:HashMap<Key,usize>,entries:HashMap<usize,Entry>,
     created:u64,resets:u64,discarded:u64,
     reset_pending:VecDeque<(usize,Conn)>,reset_inflight:usize,reset_stop:bool,async_submitted:u64,async_completed:u64,
-    waiters:HashMap<u64,OwnedFd>,next_waiter:u64,
+    waiters:HashMap<u64,OwnedFd>,next_waiter:u64,classic_waiters:usize,
 }
-struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>,async_mode:bool,ready:Condvar,reused:AtomicU64}
+struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>,async_mode:bool,ready:Condvar,capacity:Condvar,reused:AtomicU64}
 static REGISTRY:OnceLock<Registry>=OnceLock::new();
 static RESETTERS:Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 extern "C"{fn pr_pg_close_physical(conn:usize);fn pr_pg_dynamic_reset_physical(conn:usize)->i32;}
@@ -65,7 +65,7 @@ pub(crate) fn start_resetters()->std::io::Result<()>{
 }
 pub(crate) fn stop_resetters(){
     if let Some(r)=REGISTRY.get(){
-        {let mut s=r.state.lock().expect("dynamic PG reset shutdown");s.reset_stop=true;r.ready.notify_all();wake_waiters(&s);}
+        {let mut s=r.state.lock().expect("dynamic PG reset shutdown");s.reset_stop=true;r.ready.notify_all();r.capacity.notify_all();wake_waiters(&s);}
         for t in RESETTERS.lock().expect("dynamic PG resetters").drain(..){if t.join().is_err(){std::process::abort()}}
     }
 }
@@ -106,9 +106,9 @@ pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
     if getrandom::getrandom(&mut seed).is_err(){return 0}
     let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
     let async_mode=std::env::var("TENSEKAI_CI_DYNAMIC_DB_ISEKAI").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
-    i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),reused:AtomicU64::new(0),state:Mutex::new(State{
+    i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),capacity:Condvar::new(),reused:AtomicU64::new(0),state:Mutex::new(State{
         generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,resets:0,discarded:0,
-        reset_pending:VecDeque::new(),reset_inflight:0,reset_stop:false,async_submitted:0,async_completed:0,waiters:HashMap::new(),next_waiter:0,
+        reset_pending:VecDeque::new(),reset_inflight:0,reset_stop:false,async_submitted:0,async_completed:0,waiters:HashMap::new(),next_waiter:0,classic_waiters:0,
     })}).is_ok())
 }
 fn remove_empty(s:&mut State){
@@ -146,13 +146,28 @@ fn evict_other_idle(s:&mut State,requesting:Option<usize>)->bool{
     true
 }
 pub(crate) fn sweep(){
-    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){align(&mut s,db_scope::observer_generation());expire(&mut s);}}
+    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){let before=(s.generation,s.used);align(&mut s,db_scope::observer_generation());expire(&mut s);if before!=(s.generation,s.used)&&s.classic_waiters!=0{r.capacity.notify_all();}}}
 }
 fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     let mut h=hmac::Context::with_key(&r.secret);h.update(b"tensekai.pg.classic.v1");
     h.update(&scope.app);h.update(&scope.generation.to_be_bytes());
     for v in fields{h.update(&(v.len() as u64).to_be_bytes());h.update(v);}
     let mut key=[0;32];key.copy_from_slice(h.sign().as_ref());key
+}
+fn classic_capacity_wait<'a>(r:&'a Registry,mut s:std::sync::MutexGuard<'a,State>,deadline:&mut Option<Instant>,timeout:&[u8])->Option<std::sync::MutexGuard<'a,State>>{
+    // The lock prevents a missed wake between detecting saturation and
+    // blocking. A bounded number of sleepers avoids unbounded queue memory.
+    if s.classic_waiters>=256{return None}
+    let end=*deadline.get_or_insert_with(||{
+        let seconds=std::str::from_utf8(timeout).ok().and_then(|x|x.parse::<u64>().ok()).unwrap_or(3).clamp(1,3);
+        Instant::now()+Duration::from_secs(seconds)
+    });
+    let remaining=end.checked_duration_since(Instant::now())?;
+    if remaining.is_zero(){return None}
+    s.classic_waiters+=1;
+    let (mut next,wait)=r.capacity.wait_timeout(s,remaining).ok()?;
+    next.classic_waiters=next.classic_waiters.checked_sub(1).expect("dynamic PG classic waiters");
+    if wait.timed_out(){None}else{Some(next)}
 }
 #[no_mangle] pub unsafe extern "C" fn pr_pg_dynamic_checkout(user:*const c_char,password:*const c_char,db:*const c_char,timeout:*const c_char,encoding:*const c_char,id_out:*mut usize,conn_out:*mut usize)->i32{
     if [user,password,db,timeout,encoding].iter().any(|p|p.is_null())||id_out.is_null()||conn_out.is_null(){return 0}
@@ -161,29 +176,48 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     if fields[0].is_empty()||fields[1].is_empty()||fields[2].is_empty()||fields[0].len()>128||fields[1].len()>1024||fields[2].len()>128||fields[3].len()>2||fields[4].len()>4{return 0}
     let lookup=key(r,scope,&fields);
     let Ok(mut s)=r.state.lock()else{return 0};
-    if !db_scope::still_current(scope){return 0}
-    align(&mut s,scope.generation);
-    let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
-        if s.entries.len()>=512{expire(&mut s);}
-        if s.used>=r.max{evict_other_idle(&mut s,None);remove_empty(&mut s);}
-        if s.entries.len()>=512||s.next>=i32::MAX as usize{return 0}
-        if s.used>=r.max{return if r.async_mode{3}else{0}}
-        let id=s.next;s.next+=1;
-        s.keys.insert(lookup,id);
-        s.entries.insert(id,Entry{key:lookup,generation:scope.generation,retired:false,idle:Vec::new(),active:HashMap::new(),releasing:HashMap::new(),pending:0});
-        id
-    };
-    loop{
-        let idle=s.entries.get_mut(&id).and_then(|e|e.idle.pop());
-        let Some(v)=idle else{break};
-        if v.birth.elapsed()>=Duration::from_secs(300)||v.since.elapsed()>=Duration::from_secs(60){close(v.conn);dec(&mut s,1);continue}
-        s.entries.get_mut(&id).expect("PG entry").active.insert(v.conn,Active{birth:v.birth,tainted:false});
-        unsafe{*id_out=id;*conn_out=v.conn};return 2
+    // Classic owners block only when the native physical budget is actually
+    // exhausted. The asynchronous Isekai eventfd scheduler is unchanged.
+    // Bound queue time by the existing 3s cooperative limit and caller's timeout.
+    // No extra kernel operation, clock read or alternate auth on warm checkout.
+    let mut deadline=None;
+    'checkout: loop{
+        if s.reset_stop||!db_scope::still_current(scope){return 0}
+        if s.generation!=scope.generation{
+            align(&mut s,scope.generation);
+            if s.classic_waiters!=0{r.capacity.notify_all();}
+        }
+        let id=if let Some(id)=s.keys.get(&lookup).copied(){id}else{
+            if s.entries.len()>=512{expire(&mut s);}
+            if s.used>=r.max{evict_other_idle(&mut s,None);remove_empty(&mut s);}
+            if s.entries.len()>=512||s.next>=i32::MAX as usize{return 0}
+            if s.used>=r.max{
+                if r.async_mode{return 3}
+                let Some(next)=classic_capacity_wait(r,s,&mut deadline,fields[3])else{return 0};
+                s=next;continue 'checkout
+            }
+            let id=s.next;s.next+=1;
+            s.keys.insert(lookup,id);
+            s.entries.insert(id,Entry{key:lookup,generation:scope.generation,retired:false,idle:Vec::new(),active:HashMap::new(),releasing:HashMap::new(),pending:0});
+            id
+        };
+        loop{
+            let idle=s.entries.get_mut(&id).and_then(|e|e.idle.pop());
+            let Some(v)=idle else{break};
+            if v.birth.elapsed()>=Duration::from_secs(300)||v.since.elapsed()>=Duration::from_secs(60){close(v.conn);dec(&mut s,1);continue}
+            s.entries.get_mut(&id).expect("PG entry").active.insert(v.conn,Active{birth:v.birth,tainted:false});
+            unsafe{*id_out=id;*conn_out=v.conn};return 2
+        }
+        if s.used>=r.max{evict_other_idle(&mut s,Some(id));}
+        if s.used>=r.max{
+            remove_empty(&mut s);
+            if r.async_mode{return 3}
+            let Some(next)=classic_capacity_wait(r,s,&mut deadline,fields[3])else{return 0};
+            s=next;continue 'checkout
+        }
+        s.entries.get_mut(&id).expect("PG entry").pending+=1;s.used+=1;
+        unsafe{*id_out=id;*conn_out=0};return 1
     }
-    if s.used>=r.max{evict_other_idle(&mut s,Some(id));}
-    if s.used>=r.max{remove_empty(&mut s);return if r.async_mode{3}else{0}}
-    s.entries.get_mut(&id).expect("PG entry").pending+=1;s.used+=1;
-    unsafe{*id_out=id;*conn_out=0};1
 }
 // Success is called only after libpq reports a real password-authenticated
 // upstream connection. No unverified idle connection is published.
@@ -193,7 +227,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     let Some(e)=s.entries.get_mut(&id)else{close(conn);std::process::abort()};
     e.pending=e.pending.checked_sub(1).unwrap_or_else(||std::process::abort());
     if conn==0||e.retired||e.generation!=db_scope::observer_generation(){
-        close(conn);dec(&mut s,1);s.discarded+=1;remove_empty(&mut s);wake_waiters(&s);return 0
+        close(conn);dec(&mut s,1);s.discarded+=1;remove_empty(&mut s);wake_waiters(&s);if s.classic_waiters!=0{r.capacity.notify_all();}return 0
     }
     e.active.insert(conn,Active{birth:Instant::now(),tainted:false});s.created+=1;1
 }
@@ -228,6 +262,7 @@ pub(crate) fn wait_lease(conn:usize)->Option<i32>{
     let Some(r)=REGISTRY.get()else{close(original);return};
     let Ok(mut s)=r.state.lock()else{close(original);return};
     return_locked(&mut s,id,original,clean);
+    if s.classic_waiters!=0{r.capacity.notify_all();}
 }
 // Single publication lock: reset completion accounting and the acknowledged
 // idle/discard transition are committed together.
@@ -249,7 +284,7 @@ pub(crate) fn shutdown(){
         align(&mut s,0);
         println!("PG_DYNAMIC_CLASSIC_STATS physical_at_shutdown={} created={} reused={} reset={} discarded={} drained={}",used,s.created,r.reused.load(Ordering::Relaxed),s.resets,s.discarded,s.used==0);
         println!("PG_DYNAMIC_ASYNC_RESET submitted={} completed={} pending={} inflight={} waiters={}",s.async_submitted,s.async_completed,s.reset_pending.len(),s.reset_inflight,s.waiters.len());
-        assert_eq!(s.async_submitted,s.async_completed);assert!(s.reset_pending.is_empty()&&s.reset_inflight==0&&s.waiters.is_empty());
+        assert_eq!(s.async_submitted,s.async_completed);assert!(s.reset_pending.is_empty()&&s.reset_inflight==0&&s.waiters.is_empty()&&s.classic_waiters==0);
         assert_eq!(s.used,0,"automatic PG physical sessions not drained");
     }}
 }
