@@ -38,6 +38,7 @@ pub fn validate(config:&Path,worker:&toml::Value)->io::Result<()>{
         let settings=crate::observer_scope::settings(&d)?;
         if depth==0 {
             if settings.isekai!=Some(true){return Err(invalid("K128 root needs Madosho isekai=true"))}
+            if !settings.exclude.is_empty()||settings.extra.iter().any(|p|p.is_absolute()){return Err(invalid("managed observer path options are not qualified"))}
             // Extra files can be outside the app only within the protected
             // observer scope. Validate existing ancestors even for absent files.
             for extra in &settings.extra{

@@ -23,12 +23,15 @@ fn invalid(message: &'static str) -> io::Error {
 struct Observer {
     #[serde(default)]
     extra_files: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
 }
 
 // Reject aliases before normalizing: duplicate names must not silently merge.
 fn extra_path(s: &str) -> io::Result<PathBuf> {
-    if s.is_empty() || s.len() > 1024 || s.split('/').count() > 32
-        || s.split('/').any(|part| matches!(part, "" | "." | ".." | MADOSHO | ".tensekai-generation"))
+    let components=s.strip_prefix('/').unwrap_or(s);
+    if s.is_empty() || s.len() > 1024 || components.split('/').count() > 32
+        || components.split('/').any(|part| matches!(part, "" | "." | ".." | MADOSHO | ".tensekai-generation"))
         || s.bytes().any(|b| b.is_ascii_control() || b == b'\\')
     {
         return Err(invalid("invalid observer extra file"));
@@ -43,6 +46,7 @@ pub(crate) struct Settings {
     pub kage_plus: Option<bool>,
     pub streaming_routes: Vec<String>,
     pub extra: Vec<PathBuf>,
+    pub exclude: Vec<PathBuf>,
 }
 
 pub(crate) fn parse(source: &str) -> io::Result<Settings> {
@@ -83,10 +87,13 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
     let observer = value.get("observer").cloned().map(|v| {
         v.try_into::<Observer>().map_err(|_| invalid("invalid observer section"))
     }).transpose()?;
-    let mut extra = observer.map_or_else(Vec::new, |obs| obs.extra_files);
+    let (mut extra,mut exclude)=observer.map_or_else(||(Vec::new(),Vec::new()),|obs|(obs.extra_files,obs.exclude));
     if extra.len() > EXTRA_LIMIT || (isekai != Some(true) && !extra.is_empty()) {
         return Err(invalid("observer.extra_files requires isekai=true and at most 64 files"));
     }
+    if exclude.len()>EXTRA_LIMIT || (isekai.is_none()&&!exclude.is_empty()){return Err(invalid("observer.exclude requires an explicit mode and at most 64 paths"))}
+    exclude.sort_unstable();
+    if exclude.windows(2).any(|p|p[0]==p[1]){return Err(invalid("duplicate observer exclusion"))}
     extra.sort_unstable();
     if extra.windows(2).any(|p| p[0] == p[1]) {
         return Err(invalid("duplicate observer extra file"));
@@ -97,6 +104,7 @@ pub(crate) fn parse(source: &str) -> io::Result<Settings> {
         kage_plus,
         streaming_routes,
         extra: extra.iter().map(|s| extra_path(s)).collect::<io::Result<_>>()?,
+        exclude: exclude.iter().map(|s| extra_path(s)).collect::<io::Result<_>>()?,
     })
 }
 
@@ -150,6 +158,23 @@ pub(crate) fn settings(directory: &File) -> io::Result<Settings> {
     parse(&content)
 }
 
+// Absolute spellings are reduced to relative paths against the pinned
+// authorized directory. All later opens still use openat + O_NOFOLLOW;
+// accepting an absolute spelling grants no new filesystem authority.
+pub(crate) fn normalize_paths(root:&File,paths:&[PathBuf])->io::Result<Vec<PathBuf>>{
+    let mut result=Vec::with_capacity(paths.len());
+    let root_path=std::fs::read_link(format!("/proc/self/fd/{}",root.as_raw_fd()))?;
+    for path in paths{
+        let rel=if path.is_absolute(){path.strip_prefix(&root_path).map_err(|_|invalid("observer path outside authorized root"))?}else{path.as_path()};
+        if rel.as_os_str().is_empty()||!rel.components().all(|p|matches!(p,Component::Normal(_))){
+            return Err(invalid("invalid relative observer path"))
+        }
+        result.push(rel.to_owned());
+    }
+    result.sort_unstable();
+    if result.windows(2).any(|p|p[0]==p[1]){return Err(invalid("duplicate normalized observer path"))}
+    Ok(result)
+}
 pub(crate) fn subdir(root: &File, relative: &Path) -> io::Result<File> {
     let mut current = root.try_clone()?;
     for p in relative.components() {
@@ -160,7 +185,7 @@ pub(crate) fn subdir(root: &File, relative: &Path) -> io::Result<File> {
 }
 
 fn extra_stamp(scope: &File, app: &Path, path: &Path, check_boundaries: bool) -> io::Result<ExtraStamp> {
-    if app.as_os_str().is_empty() || path.starts_with(app) {
+    if path.is_absolute()||!path.components().all(|p|matches!(p,Component::Normal(_)))||app.as_os_str().is_empty() || path.starts_with(app) {
         return Err(invalid("extra file must be outside the application in an authorized observer root"));
     }
     let mut parent = scope.try_clone()?;
@@ -232,7 +257,11 @@ mod tests {
         assert!(parse("rewrite = \"/local\"").unwrap().isekai.is_none());
         assert!(parse("isekai=false").unwrap().isekai==Some(false));
         assert!(extra_path("www//index.php").is_err());
-        assert!(extra_path("/www/index.php").is_err());
+        assert_eq!(extra_path("/www/index.php").unwrap(),PathBuf::from("/www/index.php"));
+        assert!(extra_path("/www/../other/index.php").is_err());
+        assert!(parse("isekai=true\n[observer]\nexclude=['storage/uploads','debug.txt']").is_ok());
+        assert!(parse("isekai=false\n[observer]\nexclude=['debug.txt']").is_ok());
+        assert!(parse("isekai=true\n[observer]\nexclude=['Madosho']").is_err());
         assert!(extra_path("www/api/Madosho").is_err());
         assert!(parse("isekai=true\n[observer]\nextra_files=[\"www/a\",\"www/a\"]").is_err());
     }
