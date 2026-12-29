@@ -8,6 +8,9 @@ on:
       rust_toolchain:
         type: string
         required: true
+      artifact_suffix:
+        type: string
+        default: ''
       php_version:
         type: string
         default: '8.5.14'
@@ -29,6 +32,30 @@ jobs:
             dockerfile: packaging/native-distro/Fedora.PGO.Dockerfile
           - distro: arch
             dockerfile: packaging/native-distro/Arch.PGO.Dockerfile
+          - distro: ubuntu24
+            dockerfile: packaging/native-distro/Ubuntu24.PGO.Dockerfile
+            native_wrk: true
+          - distro: ubuntu26
+            dockerfile: packaging/native-distro/Ubuntu26.PGO.Dockerfile
+            native_wrk: true
+          - distro: debian12
+            dockerfile: packaging/native-distro/Debian12.PGO.Dockerfile
+            native_wrk: true
+          - distro: debian13
+            dockerfile: packaging/native-distro/Debian13.PGO.Dockerfile
+            native_wrk: true
+          - distro: almalinux9
+            dockerfile: packaging/native-distro/Alma9.PGO.Dockerfile
+            native_wrk: true
+          - distro: almalinux10
+            dockerfile: packaging/native-distro/Alma10.PGO.Dockerfile
+            native_wrk: true
+          - distro: centos-stream9
+            dockerfile: packaging/native-distro/CentOS9.PGO.Dockerfile
+            native_wrk: true
+          - distro: centos-stream10
+            dockerfile: packaging/native-distro/CentOS10.PGO.Dockerfile
+            native_wrk: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Tensekai/adapter-symfony
-          ref: cd224ecd3b0ef20dbfd625c4b37e335d88efbfef
+          ref: ${{ (startsWith(inputs.php_version, '8.1.') || startsWith(inputs.php_version, '8.2.') || startsWith(inputs.php_version, '8.3.') || startsWith(inputs.php_version, '8.4.')) && '848a8b0cb2ef27fcd39c4d67469482360a38351f' || 'cd224ecd3b0ef20dbfd625c4b37e335d88efbfef' }}
           path: _training_adapter
           persist-credentials: false
       - name: Independently verify source, compiler and exact locked inputs
@@ -47,10 +74,11 @@ jobs:
           PHP_SHA: ${{ inputs.php_sha256 }}
           DOCKERFILE: ${{ matrix.dockerfile }}
           DISTRO: ${{ matrix.distro }}
+          NATIVE_WRK: ${{ matrix.native_wrk == true }}
         run: |
           set -euo pipefail
           test "$CORE" = "$GITHUB_SHA"
-          [[ "$TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PHP_VERSION" =~ ^8\.5\.[0-9]+$ && "$PHP_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PHP_VERSION" =~ ^8\.[1-6]\.[0-9]+$ && "$PHP_SHA" =~ ^[0-9a-f]{64}$ ]]
           git ls-files --error-unmatch Cargo.lock master/Cargo.lock engine/isekai-memory/http/Cargo.lock
           bash -n scripts/probe-product-pgo.sh
           bash scripts/verify-php-upstream.sh "$PHP_VERSION" "$PHP_SHA" verified
@@ -63,14 +91,20 @@ jobs:
           sudo apt-get install -y wrk
           mkdir -p .ci-tools results
           cp -L "$(command -v composer)" .ci-tools/composer
-          cp -L "$(command -v wrk)" .ci-tools/wrk
-          chmod 0555 .ci-tools/composer .ci-tools/wrk
-          sha256sum .ci-tools/wrk > results/wrk-binary.txt
+          chmod 0555 .ci-tools/composer
+          if [[ "$NATIVE_WRK" == true ]]; then
+            load_tool=/usr/bin/wrk
+          else
+            cp -L "$(command -v wrk)" .ci-tools/wrk
+            chmod 0555 .ci-tools/wrk
+            sha256sum .ci-tools/wrk > results/wrk-binary.txt
+            load_tool=/opt/bench-tools/wrk
+          fi
           rustc +"$TOOLCHAIN" -Vv > results/rust-toolchain.txt
           sha256sum Cargo.lock master/Cargo.lock engine/isekai-memory/http/Cargo.lock > results/lock-digests.txt
           docker build --pull -f "$DOCKERFILE" -t "tensekai-native-pgo:$DISTRO" packaging/native-distro
           docker image inspect "tensekai-native-pgo:$DISTRO" > results/builder-image.json
-          docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD/.ci-tools:/opt/bench-tools:ro" --volume "$PWD/scripts/native-pgo-load-smoke.sh:/opt/native-pgo-load-smoke.sh:ro" --volume "$PWD/benchmarks/wrk.lua:/opt/bench-wrk.lua:ro" "tensekai-native-pgo:$DISTRO" bash /opt/native-pgo-load-smoke.sh /opt/bench-tools/wrk /opt/bench-wrk.lua | tee results/wrk-native-preflight.txt
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD/.ci-tools:/opt/bench-tools:ro" --volume "$PWD/scripts/native-pgo-load-smoke.sh:/opt/native-pgo-load-smoke.sh:ro" --volume "$PWD/benchmarks/wrk.lua:/opt/bench-wrk.lua:ro" "tensekai-native-pgo:$DISTRO" bash /opt/native-pgo-load-smoke.sh "$load_tool" /opt/bench-wrk.lua | tee results/wrk-native-preflight.txt
       - name: Use the previously qualified exact-engine local Isekai profile
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-pgo-${{ matrix.distro }}
+          name: native-pgo-${{ matrix.distro }}${{ inputs.artifact_suffix }}
           path: |
             dist/tensekai-linux-x86_64.tar.gz
             dist/tensekai-linux-x86_64.tar.gz.sha256

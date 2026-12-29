@@ -1,0 +1,2 @@
+FROM almalinux:10
+RUN dnf -y install dnf-plugins-core && dnf config-manager --set-enabled crb && dnf -y install epel-release && dnf -y install clang gcc gcc-c++ make autoconf bison re2c pkgconf-pkg-config openssl-devel libcurl-devel zlib-devel oniguruma-devel libicu-devel libxml2-devel libpq-devel libzip-devel libjpeg-turbo-devel libpng-devel freetype-devel libsodium-devel sqlite-devel git python3 xz tar cmake rpm-build rpm-sign systemd shadow-utils hostname util-linux file findutils diffutils patch wrk ca-certificates && dnf clean all

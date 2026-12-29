@@ -102,6 +102,16 @@ jobs:
           name: verified-php-upstream
           path: verified
           if-no-files-found: error
+  native-target-candidates:
+    needs: [discover, verify]
+    if: needs.discover.outputs.found == 'true'
+    uses: ./.github/workflows/native-distro-pgo.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      rust_toolchain: '1.100.1'
+      php_version: ${{ needs.discover.outputs.version }}
+      php_sha256: ${{ needs.discover.outputs.sha256 }}
+      artifact_suffix: '-php-${{ needs.discover.outputs.version }}'
   qualify-default:
     needs: [discover, verify]
     if: needs.discover.outputs.found == 'true' && needs.discover.outputs.minor == '8.5'

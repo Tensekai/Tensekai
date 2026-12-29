@@ -1,0 +1,2 @@
+FROM ubuntu:24.04
+RUN apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang gcc g++ make autoconf bison re2c pkg-config openssl libssl-dev libcurl4-openssl-dev zlib1g-dev libonig-dev libicu-dev libxml2-dev libpq-dev postgresql-client libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev git python3 xz-utils tar cmake pkg-config ca-certificates curl wrk systemd passwd hostname util-linux file findutils diffutils patch dpkg-dev && rm -rf /var/lib/apt/lists/*

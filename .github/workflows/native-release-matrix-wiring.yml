@@ -1,0 +1,31 @@
+name: Native release matrix wiring check
+on:
+  push:
+    branches: [experiment/native-linux-release-matrix]
+permissions:
+  contents: read
+jobs:
+  structure:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release matrix and distinct target paths
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,re
+          native=pathlib.Path('.github/workflows/native-distro-pgo.yml').read_text()
+          core=pathlib.Path('.github/workflows/native-linux-release-matrix.yml').read_text()
+          upstream=pathlib.Path('.github/workflows/php-upstream-release.yml').read_text()
+          targets=re.findall(r'^\s+- distro: (\S+)\s+dockerfile: (\S+)',native,re.M)
+          expected={'ubuntu24','ubuntu26','debian12','debian13','fedora44','arch','almalinux9','almalinux10','centos-stream9','centos-stream10'}
+          assert {x[0] for x in targets}==expected and len(targets)==10
+          assert len({x[1] for x in targets})==10 and all(pathlib.Path(p).is_file() for _,p in targets)
+          versions=re.findall(r"php: '(8\.[1-6]\.\d+)'\s+sha256: '([a-f0-9]{64})'",core)
+          policy=json.loads(pathlib.Path('packaging/php-release-policy.json').read_text())
+          assert {v for v,_ in versions}=={x['qualified_candidate_version'] for x in policy['minors'].values()}
+          assert len(versions)==6
+          assert 'artifact_suffix:' in native and 'native-target-candidates:' in upstream
+          print('NATIVE_RELEASE_MATRIX_OK',len(targets),len(versions),len(targets)*len(versions))
+          PY
