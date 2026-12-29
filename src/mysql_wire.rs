@@ -4,6 +4,7 @@
 //! the session and destroys its backend socket rather than guessing framing.
 use sha2::{Digest,Sha256};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
 use rsa::{PublicKey,pkcs8::DecodePublicKey,pkcs1::DecodeRsaPublicKey,traits::PublicKeyParts};
 use std::{io,net::SocketAddr,os::fd::AsRawFd,sync::{Arc,Mutex,RwLock,atomic::{AtomicBool,AtomicU32,AtomicU64,Ordering}},time::{Duration,Instant}};
 use tokio::{io::{AsyncRead,AsyncWrite,AsyncReadExt,AsyncWriteExt,BufReader,ReadBuf},net::{TcpListener,TcpStream},sync::{Semaphore,OwnedSemaphorePermit},task::JoinSet,time::timeout};
@@ -63,7 +64,7 @@ pub struct BackendMeta {
     status:u16,
     version:[u8;128],
 }
-struct Backend{io:BufReader<TcpStream>,meta:BackendMeta,last_probe:Option<Instant>}
+struct Backend{io:BufReader<TcpStream>,meta:BackendMeta,last_probe:Option<Instant>,birth:Instant,physical_budget:Option<OwnedSemaphorePermit>}
 impl Backend {
     // A reset idle MySQL session has no legitimate unsolicited bytes.
     // Never consume pending data or send a network probe on PHP checkout.
@@ -117,6 +118,7 @@ fn greeting(id:u32,nonce:&[u8;20])->Vec<u8>{
     b.push(21);b.extend([0;10]);b.extend(&nonce[8..]);b.push(0);b.extend(PLUGIN);b.push(0);b
 }
 struct Settings{listen:SocketAddr,upstream:SocketAddr,user:Vec<u8>,db:Vec<u8>,password:Vec<u8>,upstream_password:Vec<u8>,max:usize,rsa_key:Option<PublicKey>}
+impl Drop for Settings{fn drop(&mut self){self.password.zeroize();self.upstream_password.zeroize();}}
 impl Settings{
     fn from_env(native:bool)->Result<Self>{
         if !native && std::env::var("TENSEKAI_EXPERIMENTAL_MYSQL_PROXY").as_deref()!=Ok("1"){return Err(config_error())}
@@ -185,7 +187,7 @@ async fn backend_connect(s:&Settings)->Result<Backend>{
         _=>return Err(auth_error())
     }
     let p=read(&mut back,&mut seq).await?;meta.status=ok_status(p.body())?;
-    Ok(Backend{io:back,meta,last_probe:None})
+    Ok(Backend{io:back,meta,last_probe:None,birth:Instant::now(),physical_budget:None})
 }
 async fn backend_ok(s:&mut Backend,command:&[u8],scratch:&mut Packet)->Result<()>{
     let mut seq=0;
@@ -257,14 +259,15 @@ impl Profile{
 }
 fn mark(p:Option<&Meter>)->Option<Instant>{p.map(|_|Instant::now())}
 fn finish(p:Option<&Meter>,start:Option<Instant>){if let (Some(m),Some(t))=(p,start){m.add(t.elapsed())}}
-struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64,async_reset:bool,async_reset_submitted:AtomicU64,async_reset_completed:AtomicU64}
+struct Pool{profile:Profile,settings:Arc<Settings>,idle:Mutex<Vec<(Backend,Instant)>>,idle_timeout:Option<Duration>,keepalive:Option<crate::db_profiles::KeepAlive>,probe_ok:AtomicU64,probe_failed:AtomicU64,probe_reconnected:AtomicU64,expired:AtomicU64,idle_dead:AtomicU64,slots:Arc<Semaphore>,created:AtomicU64,reused:AtomicU64,reset:AtomicU64,discarded:AtomicU64,direct_auth:AtomicU64,batch_frames:Option<Vec<u8>>,batch_resets:AtomicU64,ready_leases:AtomicU64,slow_leases:AtomicU64,physical_leases:AtomicU64,poll_read:bool,sync_reset:bool,owner_reset:bool,owner_resets:AtomicU64,skip_unused_reset:bool,unused_returns:AtomicU64,async_reset:bool,async_reset_submitted:AtomicU64,async_reset_completed:AtomicU64,dynamic_budget:Option<Arc<Semaphore>>,dynamic_registry:Option<std::sync::Weak<DynamicRegistry>>,retired:AtomicBool}
 impl Pool{
     fn new(settings:Arc<Settings>)->Self{Self::with_batch(settings,false)}
     fn with_batch(settings:Arc<Settings>,batch:bool)->Self{
         let batch_frames=batch.then(||maintenance_frames(&settings.db));
-        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into()}
+        Self{profile:Profile::new(),idle_timeout:None,keepalive:None,probe_ok:0.into(),probe_failed:0.into(),probe_reconnected:0.into(),expired:0.into(),idle_dead:0.into(),slots:Arc::new(Semaphore::new(settings.max)),settings,idle:Mutex::new(Vec::new()),created:0.into(),reused:0.into(),reset:0.into(),discarded:0.into(),direct_auth:0.into(),batch_frames,batch_resets:0.into(),ready_leases:0.into(),slow_leases:0.into(),physical_leases:0.into(),poll_read:false,sync_reset:false,owner_reset:false,owner_resets:0.into(),skip_unused_reset:false,unused_returns:0.into(),async_reset:false,async_reset_submitted:0.into(),async_reset_completed:0.into(),dynamic_budget:None,dynamic_registry:None,retired:AtomicBool::new(false)}
     }
     fn take_idle(&self)->Result<Option<Backend>>{
+        if self.dynamic_budget.is_some()&&self.retired.load(Ordering::Acquire){return Err(config_error())}
         loop{
             // Pop under the lock, then inspect the exclusively owned socket
             // without blocking other owners or acknowledged reset publication.
@@ -275,7 +278,7 @@ impl Pool{
                     &&idle.len()>=self.keepalive.map_or(0,|p|p.warm);
                 (backend,expired)
             };
-            if expired{drop(backend);self.expired.fetch_add(1,Ordering::Relaxed);continue}
+            if expired||(self.dynamic_budget.is_some()&&backend.birth.elapsed()>=Duration::from_secs(300)){drop(backend);self.expired.fetch_add(1,Ordering::Relaxed);continue}
             if !backend.idle_healthy(){drop(backend);self.idle_dead.fetch_add(1,Ordering::Relaxed);continue}
             self.reused.fetch_add(1,Ordering::Relaxed);return Ok(Some(backend))
         }
@@ -362,9 +365,31 @@ impl Pool{
         Ok((slot,back))
     }
     async fn connect_new(&self)->Result<Backend>{
-        let s=backend_connect(&self.settings).await?;
+        if self.dynamic_budget.is_some()&&self.retired.load(Ordering::Acquire){return Err(config_error())}
+        let physical_budget=if let Some(budget)=self.dynamic_budget.as_ref(){
+            let deadline=tokio::time::Instant::now()+Duration::from_secs(5);
+            loop{
+                if self.retired.load(Ordering::Acquire){return Err(config_error())}
+                if let Ok(permit)=budget.clone().try_acquire_owned(){break Some(permit)}
+                // A peer may have returned a connection for our own identity
+                // since acquire_slow checked. Never take an unreset session.
+                if let Some(back)=self.take_idle()?{return Ok(back)}
+                if let Some(registry)=self.dynamic_registry.as_ref().and_then(|v|v.upgrade()){
+                    if let Some(permit)=registry.evict_other_idle(self)?{break Some(permit)}
+                }
+                if tokio::time::Instant::now()>=deadline{return Err(timed_out())}
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }else{None};
+        let mut s=backend_connect(&self.settings).await?;
+        s.physical_budget=physical_budget;
+        if self.dynamic_budget.is_some()&&self.retired.load(Ordering::Acquire){return Err(config_error())}
         if self.batch_frames.is_some()&&!s.meta.version.starts_with(b"8.4."){return Err(config_error())}
         self.created.fetch_add(1,Ordering::Relaxed);Ok(s)
+    }
+    fn retire(&self){
+        self.retired.store(true,Ordering::Release);
+        if let Ok(mut idle)=self.idle.lock(){idle.clear();}
     }
     async fn checkout(&self)->Result<Backend>{
         if let Some(s)=self.take_idle()?{return Ok(s)}
@@ -390,6 +415,7 @@ impl Pool{
     // implementations share the same return, accounting and failure policy.
     fn return_unused(&self,mut s:Backend){
         if let Ok(mut idle)=self.idle.lock(){
+            if self.dynamic_budget.is_some()&&self.retired.load(Ordering::Acquire){self.discarded.fetch_add(1,Ordering::Relaxed);return}
             s.last_probe=None;idle.push((s,Instant::now()));
             self.unused_returns.fetch_add(1,Ordering::Relaxed);return
         }
@@ -397,6 +423,7 @@ impl Pool{
     }
     fn return_reset(&self,mut s:Backend){
         if let Ok(mut idle)=self.idle.lock(){
+            if self.dynamic_budget.is_some()&&self.retired.load(Ordering::Acquire){self.discarded.fetch_add(1,Ordering::Relaxed);return}
             s.last_probe=None;idle.push((s,Instant::now()));
             if self.batch_frames.is_some(){self.batch_resets.fetch_add(1,Ordering::Relaxed);}
             self.reset.fetch_add(1,Ordering::Relaxed);return
@@ -508,9 +535,157 @@ pub async fn run_from_env()->Result<()>{
 // handle. Rust owns every backend socket; no Zend pointer is sent to an actor.
 // The existing restricted wire state machine remains the authority for
 // authentication, result framing, COM_QUIT and confirmed reset.
+// Classic-only experiment: a private logical host, no listener and no
+// application-supplied upstream. A partition is visible only after real
+// upstream authentication and the existing confirmed session reset.
+const DYNAMIC_ALIAS:&[u8]=b"tcp://tensekai-db.invalid:3306";
+const DYNAMIC_PROFILE:usize=usize::MAX;
+struct DynamicState{
+    generation:u64,
+    entries:std::collections::HashMap<[u8;32],Arc<Pool>>,
+}
+// Cache one lookup hint per Classic worker, never a connection or credential.
+// The registry remains authoritative (including generation and retirement).
+#[derive(Clone,Copy)]
+struct DynamicLookupHint{
+    scope:crate::db_scope::Scope,key:[u8;32],
+}
+thread_local!{
+    static DYNAMIC_LOOKUP_HINT:std::cell::Cell<Option<DynamicLookupHint>>=const{std::cell::Cell::new(None)};
+}
+struct DynamicRegistry{
+    upstream:SocketAddr,rsa_key:PublicKey,secret:aws_lc_rs::hmac::Key,
+    physical_budget:Arc<Semaphore>,max:usize,state:Mutex<DynamicState>,
+    batch:bool,poll_read:bool,sync_reset:bool,async_reset:bool,
+}
+impl DynamicRegistry{
+    fn new(upstream:SocketAddr,rsa_key:PublicKey,max:usize,batch:bool,poll_read:bool,sync_reset:bool)->Result<Self>{
+        let async_reset=crate::db_scope::cooperative_mode();
+        let mut seed=[0u8;32];
+        getrandom::getrandom(&mut seed).map_err(|_|config_error())?;
+        let secret=aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256,&seed);
+        seed.zeroize();
+        Ok(Self{upstream,rsa_key,secret,physical_budget:Arc::new(Semaphore::new(max)),max,
+            state:Mutex::new(DynamicState{generation:0,entries:std::collections::HashMap::new()}),
+            batch,poll_read,sync_reset,async_reset})
+    }
+    // The key is a process-local lookup only; not proof of authentication.
+    // Length framing ensures different credential tuples cannot alias.
+    fn key(&self,scope:crate::db_scope::Scope,u:&[u8],p:&[u8],db:&[u8])->[u8;32]{
+        let mut h=aws_lc_rs::hmac::Context::with_key(&self.secret);
+        h.update(b"tensekai.mysql.classic.v1");
+        h.update(&scope.app);
+        h.update(&scope.generation.to_be_bytes());
+        for v in [u,p,db]{h.update(&(v.len() as u64).to_be_bytes());h.update(v);}
+        let t=h.sign();let mut key=[0u8;32];key.copy_from_slice(t.as_ref());key
+    }
+    fn align(state:&mut DynamicState,generation:u64){
+        if state.generation!=generation{
+            for pool in state.entries.values(){pool.retire();}
+            state.entries.clear();state.generation=generation;
+        }
+    }
+    fn sweep(&self){
+        if let Ok(mut state)=self.state.lock(){
+            Self::align(&mut state,crate::db_scope::observer_generation());
+            state.entries.retain(|_,pool|{
+                pool.expire_idle();
+                Arc::strong_count(pool)>1||pool.idle.lock().map(|v|!v.is_empty()).unwrap_or(false)
+            });
+        }
+    }
+    // Slow path only. Close an already-reset idle connection from another
+    // identity before reserving its capacity; never transfer its session.
+    // Lock order is registry -> idle, identical to retirement/sweep.
+    fn evict_other_idle(&self,requesting:&Pool)->Result<Option<OwnedSemaphorePermit>>{
+        let state=self.state.lock().map_err(|_|invalid())?;
+        if let Ok(permit)=self.physical_budget.clone().try_acquire_owned(){return Ok(Some(permit))}
+        let mut candidate:Option<(&Arc<Pool>,Instant)>=None;
+        for pool in state.entries.values(){
+            if std::ptr::eq(pool.as_ref(),requesting){continue}
+            let idle=pool.idle.lock().map_err(|_|invalid())?;
+            if let Some(oldest)=idle.iter().map(|(_,at)|*at).min(){
+                if candidate.as_ref().is_none_or(|(_,at)|oldest<*at){candidate=Some((pool,oldest));}
+            }
+        }
+        if let Some((pool,_))=candidate{
+            let mut idle=pool.idle.lock().map_err(|_|invalid())?;
+            if let Some(index)=idle.iter().enumerate().min_by_key(|(_,(_,at))|*at).map(|(i,_)|i){
+                let (back,_)=idle.swap_remove(index);
+                drop(back);pool.expired.fetch_add(1,Ordering::Relaxed);
+            }
+        }
+        Ok(self.physical_budget.clone().try_acquire_owned().ok())
+    }
+    fn remember(scope:crate::db_scope::Scope,key:[u8;32]){
+        DYNAMIC_LOOKUP_HINT.with(|slot|slot.set(Some(DynamicLookupHint{scope,key})));
+    }
+    fn exact(pool:&Pool,u:&[u8],p:&[u8],db:&[u8])->bool{
+        bool::from(pool.settings.user.as_slice().ct_eq(u)
+            &pool.settings.password.as_slice().ct_eq(p)
+            &pool.settings.db.as_slice().ct_eq(db))
+    }
+    fn resolve(self:&Arc<Self>,scope:crate::db_scope::Scope,u:&[u8],p:&[u8],db:&[u8],rt:&tokio::runtime::Handle)->Result<Arc<Pool>>{
+        if !crate::db_scope::still_current(scope)||u.is_empty()||p.is_empty()||db.is_empty()
+            ||u.contains(&0)||p.contains(&0)||db.contains(&0)||p.len()+1>self.rsa_key.size()-42{return Err(auth_error())}
+        // The common case is the same entrypoint and credentials on this
+        // worker. Avoid recomputing HMAC, but never bypass the authoritative
+        // registry or the exact constant-time credential comparison.
+        if let Some(hint)=DYNAMIC_LOOKUP_HINT.with(std::cell::Cell::get).filter(|h|h.scope==scope){
+            let mut state=self.state.lock().map_err(|_|invalid())?;
+            if !crate::db_scope::still_current(scope){return Err(auth_error())}
+            Self::align(&mut state,scope.generation);
+            if let Some(pool)=state.entries.get(&hint.key){
+                if Self::exact(pool,u,p,db){return Ok(pool.clone())}
+            }
+        }
+        let key=self.key(scope,u,p,db);
+        {
+            let mut state=self.state.lock().map_err(|_|invalid())?;
+            if !crate::db_scope::still_current(scope){return Err(auth_error())}
+            Self::align(&mut state,scope.generation);
+            if let Some(pool)=state.entries.get(&key){
+                if !Self::exact(pool,u,p,db){return Err(auth_error())}
+                Self::remember(scope,key);return Ok(pool.clone())
+            }
+            if state.entries.len()>=512{return Err(timed_out())}
+        }
+        // Bound pending physical authentication by the instance budget; do
+        // not cache failed credentials or hold the registry lock across I/O.
+        let settings=Arc::new(Settings{listen:self.upstream,upstream:self.upstream,
+            user:u.to_vec(),db:db.to_vec(),password:p.to_vec(),upstream_password:p.to_vec(),
+            max:self.max,rsa_key:Some(self.rsa_key.clone())});
+        let mut pool=Pool::with_batch(settings,self.batch);
+        pool.idle_timeout=Some(Duration::from_secs(60));
+        pool.poll_read=self.poll_read;pool.sync_reset=self.sync_reset;pool.async_reset=self.async_reset&&self.batch;
+        pool.dynamic_budget=Some(self.physical_budget.clone());
+        pool.dynamic_registry=Some(Arc::downgrade(self));
+        let pool=Arc::new(pool);
+        rt.block_on(async{
+            let first=timeout(Duration::from_secs(5),pool.connect_new()).await.map_err(|_|timed_out())??;
+            pool.recycle(first,None).await;
+            if pool.idle.lock().map_err(|_|invalid())?.is_empty(){return Err(invalid())}
+            Ok::<(),io::Error>(())
+        })?;
+        let mut state=self.state.lock().map_err(|_|invalid())?;
+        if !crate::db_scope::still_current(scope){pool.retire();return Err(auth_error())}
+        Self::align(&mut state,scope.generation);
+        if let Some(winner)=state.entries.get(&key){
+            pool.retire();
+            if !Self::exact(winner,u,p,db){return Err(auth_error())}
+            Self::remember(scope,key);return Ok(winner.clone())
+        }
+        if state.entries.len()>=512{pool.retire();return Err(timed_out())}
+        // New settings were authenticated upstream using these exact fields.
+        if !Self::exact(&pool,u,p,db){pool.retire();return Err(auth_error())}
+        state.entries.insert(key,pool.clone());Self::remember(scope,key);Ok(pool)
+    }
+}
+
 // No local TCP/Unix listener. Direct native authentication is the normal
 // experimental native path; synthetic handshake is explicit legacy mode.
 struct NativeService {
+    admission_limit:u32,
     runtime:tokio::runtime::Runtime,
     pools:Vec<(Vec<u8>,Arc<Pool>)>,
     multi:bool,
@@ -520,6 +695,7 @@ struct NativeService {
     direct_handshake:bool,
     physical:bool,
     keepalive_tasks:Vec<tokio::task::JoinHandle<()>>,
+    dynamic:Option<Arc<DynamicRegistry>>,
 }
 static NATIVE:RwLock<Option<NativeService>>=RwLock::new(None);
 // A synchronous checkout must never wait for a sibling suspended PHP
@@ -538,6 +714,10 @@ struct NativeStream {
 pub fn start_native_from_env()->Result<()> {
     use crate::db_profiles as cfg;
     let multi=cfg::multi();
+    let dynamic=match std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL"){
+        Ok(v) if v=="1"=>true,Err(std::env::VarError::NotPresent)=>false,_=>return Err(config_error()),
+    };
+    if dynamic&&(multi||std::env::var_os("TENSEKAI_NATIVE_MYSQL").is_some()){return Err(config_error())}
     let mysqli_scoped=match std::env::var("TENSEKAI_NATIVE_MYSQLI_SCOPED"){
         Ok(v) if v=="1"=>true,Ok(v) if v=="0"=>false,
         Err(std::env::VarError::NotPresent)=>false,_=>return Err(config_error()),
@@ -545,7 +725,7 @@ pub fn start_native_from_env()->Result<()> {
     // Explicit single-profile scope only: null-schema mysqli must never
     // select an ambiguous database or implicitly enable a pool.
     if mysqli_scoped&&(multi||std::env::var("TENSEKAI_NATIVE_MYSQL").as_deref()!=Ok("1")){return Err(config_error())}
-    if !multi&&std::env::var("TENSEKAI_NATIVE_MYSQL").as_deref()!=Ok("1"){return Ok(())}
+    if !dynamic&&!multi&&std::env::var("TENSEKAI_NATIVE_MYSQL").as_deref()!=Ok("1"){return Ok(())}
     let mut configs=Vec::new();
     if multi{
         cfg::validate()?;
@@ -562,8 +742,8 @@ pub fn start_native_from_env()->Result<()> {
             }).transpose()?;
             configs.push((Arc::new(Settings{listen:upstream,upstream,user,db,password:password.clone(),upstream_password:password,max,rsa_key}),Some(cfg::idle("MYSQL",i)?),cfg::mysql_keepalive(Some(i),max)?));
         }
-    }else{let settings=Arc::new(Settings::from_env(true)?);let keepalive=cfg::mysql_keepalive(None,settings.max)?;configs.push((settings,None,keepalive));}
-    if configs.is_empty(){return Ok(())}
+    }else if !dynamic{let settings=Arc::new(Settings::from_env(true)?);let keepalive=cfg::mysql_keepalive(None,settings.max)?;configs.push((settings,None,keepalive));}
+    if configs.is_empty()&&!dynamic{return Ok(())}
     for (settings,_,_) in &configs{if !bool::from(settings.password.as_slice().ct_eq(settings.upstream_password.as_slice())){return Err(config_error())}}
     let runtime=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let batch=std::env::var("TENSEKAI_NATIVE_BATCH_RESET").as_deref()==Ok("1");
@@ -581,15 +761,33 @@ pub fn start_native_from_env()->Result<()> {
     // qualified. An explicit diagnostic control can still select the old path.
     let owner_default=sync_reset&&poll_read&&physical&&batch&&std::env::var("TENSEKAI_CORE_PROFILE").as_deref()==Ok("isekai-v1");
     let owner_reset=cfg::number("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT",0,1,Some(owner_default as usize))?==1;
-    let async_reset=PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"));
+    // Static configuration remains unchanged. Dynamic registered Isekai
+    // entries independently enable the existing native acknowledged async
+    // reset path only within the experimental CI-only snapshot gate.
+    let async_reset=!dynamic&&(PRODUCT_SNAPSHOT_FIFO.load(std::sync::atomic::Ordering::Acquire)||(std::env::var("TENSEKAI_CI_ASYNC_SQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")));
     if owner_reset&&(!sync_reset||!poll_read||!physical||!batch){return Err(config_error())}
     if sync_reset&&(!physical||!batch){return Err(config_error())}
     if poll_read&&!physical{return Err(config_error())}
     if physical&&!direct_handshake{return Err(config_error())}
     if mysqli_scoped&&(!physical||!batch||!direct_handshake){return Err(config_error())}
     if multi&&!direct_handshake{return Err(config_error())}
+    let dynamic=if dynamic{
+        if !physical||!direct_handshake||mysqli_scoped||owner_reset||async_reset{return Err(config_error())}
+        let upstream:SocketAddr=cfg::value("TENSEKAI_DYNAMIC_MYSQL_UPSTREAM")?.parse().map_err(|_|config_error())?;
+        if !upstream.ip().is_loopback()||upstream.port()==0{return Err(config_error())}
+        let max=cfg::number("TENSEKAI_DYNAMIC_MYSQL_MAX",1,256,Some(151))?;
+        let pem=cfg::value("TENSEKAI_DYNAMIC_MYSQL_RSA_PUBLIC_KEY")?;
+        let key=PublicKey::from_public_key_pem(&pem).or_else(|_|PublicKey::from_pkcs1_pem(&pem)).map_err(|_|config_error())?;
+        if !(256..=512).contains(&key.size()){return Err(config_error())}
+        Some(Arc::new(DynamicRegistry::new(upstream,key,max,batch,poll_read,sync_reset)?))
+    }else{None};
     let mut pools=Vec::new();
     let mut keepalive_tasks=Vec::new();
+    if let Some(registry)=dynamic.as_ref(){
+        let registry=registry.clone();
+        keepalive_tasks.push(runtime.spawn(async move{loop{tokio::time::sleep(Duration::from_secs(1)).await;registry.sweep();}}));
+        println!("MYSQL_DYNAMIC_CLASSIC_READY max={}",dynamic.as_ref().expect("dynamic registry").max);
+    }
     for (settings,ttl,keepalive) in configs{
         let scheme=format!("tcp://{}",settings.upstream).into_bytes();let mut pool=Pool::with_batch(settings.clone(),batch);pool.idle_timeout=ttl;pool.keepalive=keepalive;pool.poll_read=poll_read;pool.sync_reset=sync_reset;pool.owner_reset=owner_reset;pool.async_reset=async_reset&&physical&&batch;pool.skip_unused_reset=std::env::var("TENSEKAI_CI_UNUSED_MYSQL_RESET").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");let pool=Arc::new(pool);
         if !multi{runtime.block_on(async{
@@ -611,7 +809,8 @@ pub fn start_native_from_env()->Result<()> {
     if multi{let reaper=pools.iter().map(|(_,p)|p.clone()).collect::<Vec<_>>();runtime.spawn(async move{loop{tokio::time::sleep(Duration::from_secs(1)).await;for p in &reaper{p.expire_idle();}}});}
     let mut guard=NATIVE.write().map_err(|_|invalid())?;
     if guard.is_some(){return Err(config_error())}
-    *guard=Some(NativeService{runtime,pools,multi,mysqli_scoped,admission:Arc::new(Semaphore::new(128)),ids:AtomicU32::new(1),direct_handshake,physical,keepalive_tasks});
+    let admission_limit=dynamic.as_ref().map_or(128,|r|r.max.max(128)) as u32;
+    *guard=Some(NativeService{runtime,pools,multi,mysqli_scoped,admission_limit,admission:Arc::new(Semaphore::new(admission_limit as usize)),ids:AtomicU32::new(1),direct_handshake,physical,keepalive_tasks,dynamic});
     Ok(())
 }
 pub fn stop_native(){
@@ -629,7 +828,7 @@ pub fn stop_native(){
         });
         eprintln!("MYSQL_NATIVE_COOPERATIVE_ACQUIRE submitted={} finished={} active={} drained={}",NATIVE_PENDING_SUBMITTED.load(Ordering::Relaxed),NATIVE_PENDING_FINISHED.load(Ordering::Relaxed),NATIVE_PENDING_ACTIVE.load(Ordering::Acquire),pending_drained);
         // Wait for final acknowledged resets, then destroy all sockets.
-        let drained=pending_drained&&matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(128)).await}),Ok(Ok(_)));
+        let drained=pending_drained&&matches!(s.runtime.block_on(async{timeout(Duration::from_secs(10),s.admission.clone().acquire_many_owned(s.admission_limit)).await}),Ok(Ok(_)));
         for (i,(_,pool)) in s.pools.iter().enumerate(){
         if s.multi{println!("MYSQL_NATIVE_PROFILE index={} expired={}",i+1,pool.expired.load(Ordering::Relaxed));}
         println!("MYSQL_NATIVE_IDLE_DEAD index={} discarded={}",i+1,pool.idle_dead.load(Ordering::Relaxed));
@@ -644,6 +843,15 @@ pub fn stop_native(){
         println!("MYSQL_NATIVE_STATS created={} reused={} reset={} discarded={} drained={}",
             pool.created.load(Ordering::Relaxed),pool.reused.load(Ordering::Relaxed),
             pool.reset.load(Ordering::Relaxed),pool.discarded.load(Ordering::Relaxed),drained);
+        }
+        if let Some(registry)=s.dynamic.as_ref(){
+            if let Ok(state)=registry.state.lock(){
+                let (mut created,mut reused,mut resets,mut submitted,mut completed)=(0,0,0,0,0);
+                for pool in state.entries.values(){created+=pool.created.load(Ordering::Relaxed);reused+=pool.reused.load(Ordering::Relaxed);resets+=pool.reset.load(Ordering::Relaxed);submitted+=pool.async_reset_submitted.load(Ordering::Relaxed);completed+=pool.async_reset_completed.load(Ordering::Relaxed);pool.retire();}
+                println!("MYSQL_DYNAMIC_ASYNC_RESET submitted={} completed={} drained={}",submitted,completed,drained);
+                assert_eq!(submitted,completed,"dynamic MySQL native reset queue not drained");
+                println!("MYSQL_DYNAMIC_CLASSIC_STATS partitions={} created={} reused={} reset={} drained={}",state.entries.len(),created,reused,resets,drained);
+            }
         }
         s.runtime.shutdown_timeout(Duration::from_secs(5));
     }
@@ -697,6 +905,7 @@ pub unsafe extern "C" fn pr_mysql_native_select(scheme:*const u8,n:usize,user:*c
     std::panic::catch_unwind(||{
         let scheme=unsafe{std::slice::from_raw_parts(scheme,n)};
         let guard=NATIVE.read().ok()?;let s=guard.as_ref()?;
+        if s.dynamic.is_some()&&scheme==DYNAMIC_ALIAS{return Some(DYNAMIC_PROFILE-1)}
         if !s.multi{return s.pools.iter().position(|(k,_)|k.as_slice()==scheme)}
         if user.is_null()||db.is_null()||ul>64||dl>64{return None}
         let (u,d)=unsafe{(std::slice::from_raw_parts(user,ul),std::slice::from_raw_parts(db,dl))};
@@ -791,11 +1000,21 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
         unsafe{*error=1045};return std::ptr::null_mut()
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+        let u=unsafe{std::slice::from_raw_parts(user,user_len)};
+        let p=unsafe{std::slice::from_raw_parts(password,password_len)};
+        let d=if db_len==0{&[][..]}else{unsafe{std::slice::from_raw_parts(db,db_len)}};
         let (pool,rt,global,id,physical,mysqli_scoped)={
             let guard=NATIVE.read().ok()?;
             let s=guard.as_ref()?;
             if !s.direct_handshake{return None}
-            let pool=s.pools.get(profile_id.checked_sub(1)?)?.1.clone();
+            let pool=if profile_id==DYNAMIC_PROFILE{
+                let scope=crate::db_scope::current()?;
+                let registry=s.dynamic.as_ref()?;
+                match registry.resolve(scope,u,p,d,s.runtime.handle()){
+                    Ok(pool)=>pool,
+                    Err(e)=>{if e.kind()==io::ErrorKind::PermissionDenied{unsafe{*error=1045}}return None}
+                }
+            }else{s.pools.get(profile_id.checked_sub(1)?)?.1.clone()};
             // IDs here are used exclusively to sample diagnostics. Avoid a
             // shared atomic write on every unprofiled PDO checkout.
             let id=if pool.profile.enabled{s.ids.fetch_add(1,Ordering::Relaxed)}else{0};
@@ -803,14 +1022,15 @@ pub unsafe extern "C" fn pr_mysql_native_open_authenticated(
         };
         let sampled=pool.profile.enabled&&id%256==0;
         let start=if sampled{Some(Instant::now())}else{None};
-        let u=unsafe{std::slice::from_raw_parts(user,user_len)};
-        let p=unsafe{std::slice::from_raw_parts(password,password_len)};
-        let d=if db_len==0{&[][..]}else{unsafe{std::slice::from_raw_parts(db,db_len)}};
-        // Compare all three fields; do not fall back to direct TCP for
-        // a matching endpoint on authentication or pool failure.
-        let scoped=mysqli_scoped&&d.is_empty();
-        let valid=pool.settings.user.as_slice().ct_eq(u)&pool.settings.password.as_slice().ct_eq(p)&(pool.settings.db.as_slice().ct_eq(d)|subtle::Choice::from(scoped as u8));
-        if !bool::from(valid){unsafe{*error=1045};return None}
+        // DynamicRegistry::resolve already compares all three fields once
+        // against the authoritative authenticated entry on every return.
+        // Static profiles retain their original exact comparison, including
+        // the narrowly configured mysqli scope. Never fall back to TCP.
+        if profile_id!=DYNAMIC_PROFILE{
+            let scoped=mysqli_scoped&&d.is_empty();
+            let valid=pool.settings.user.as_slice().ct_eq(u)&pool.settings.password.as_slice().ct_eq(p)&(pool.settings.db.as_slice().ct_eq(d)|subtle::Choice::from(scoped as u8));
+            if !bool::from(valid){unsafe{*error=1045};return None}
+        }
         finish(if sampled{Some(&pool.profile.phases[0])}else{None},start);
         let start=if sampled{Some(Instant::now())}else{None};
         let profile=if sampled{Some(&pool.profile)}else{None};
@@ -1010,7 +1230,7 @@ mod tests{
         for fault in [0,1,2]{
             let socket=TcpStream::connect(addr).await.unwrap();
             let (mut peer,_)=listener.accept().await.unwrap();
-            let backend=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None};
+            let backend=Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None,birth:Instant::now(),physical_budget:None};
             match fault{
                 1=>{peer.shutdown().await.unwrap();},
                 2=>{peer.write_all(b"unsolicited bytes").await.unwrap();},
@@ -1041,7 +1261,7 @@ mod tests{
         let socket=TcpStream::connect(addr).await.unwrap();
         let (mut peer,_)=listener.accept().await.unwrap();
         let since=Instant::now()-Duration::from_secs(2);
-        pool.idle.lock().unwrap().push((Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None},since));
+        pool.idle.lock().unwrap().push((Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None,birth:Instant::now(),physical_budget:None},since));
         let task=tokio::spawn(pool.clone().keepalive_loop(policy));
         let mut seq=0;
         let cmd=timeout(Duration::from_secs(2),read(&mut peer,&mut seq)).await.unwrap().unwrap();
@@ -1068,7 +1288,7 @@ mod tests{
             password:b"test".to_vec(),upstream_password:b"test".to_vec(),max:1,rsa_key:None}));
         let socket=TcpStream::connect(addr).await.unwrap();
         let (mut peer,_)=listener.accept().await.unwrap();
-        pool.idle.lock().unwrap().push((Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None},Instant::now()));
+        pool.idle.lock().unwrap().push((Backend{io:BufReader::new(socket),meta:BackendMeta{thread_id:1,status:2,version:[0;128]},last_probe:None,birth:Instant::now(),physical_budget:None},Instant::now()));
         let policy=crate::db_profiles::KeepAlive{interval:Duration::from_secs(1),deadline:Duration::from_millis(50),warm:0};
         let ((),())=tokio::join!(pool.keepalive_tick(policy),async{
             let mut seq=0;assert_eq!(read(&mut peer,&mut seq).await.unwrap().body(),&[0x0e]);

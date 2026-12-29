@@ -20,6 +20,7 @@ mod http3_ingress;
 mod acme_files;
 mod edge;
 mod libpq_pool;
+mod libpq_dynamic;
 mod config;
 mod sapi_profile;
 mod persistent_watch;
@@ -142,7 +143,7 @@ struct Job {
     // Hold admission until the job completes or is discarded, even if HTTP times out.
     _admission: Arc<OwnedSemaphorePermit>,
 }
-struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf }
+struct Script { name:String, filename:String, native:CString, application_root:Option<String>, mode_path:PathBuf, db_scope_id:[u8;32] }
 struct App {
     #[cfg(feature="probe-owner-integration")]
     app_fleet:Option<Arc<app_fleet::Fleet>>,
@@ -206,6 +207,22 @@ fn execute(job:&Job, stream:&mut streaming::State, profile:Option<&mut sapi_prof
         body:job.body.as_ptr(),body_len:job.body.len(),vars:scratch.vars.as_ptr(),vars_len:scratch.vars.len(),profile:i32::from(profile.is_some()),proto_num:job.proto_num,stream:(stream as *mut streaming::State).cast(),diagnostic_mode:job.telemetry.as_ref().map_or(0,|(log,_)|log.diagnostic_mode())};
     let mut out=NativeResponse::default();
     let entered=profile.as_ref().map(|_|Instant::now());
+    let admitted_epoch=admission.as_ref().and_then(|a|{
+        let ticket=match a{
+            deploy_control::Admission::Current(ticket,_)|deploy_control::Admission::Refresh(ticket,_)=>*ticket,
+        };
+        deploy.and_then(|gate|gate.observer_epoch(ticket))
+    });
+    let db_scope=match admitted_epoch{
+        Some(epoch)=>match tensekai_runtime::db_scope::enter_at(job.script.db_scope_id,epoch){
+            Some(guard)=>Some(guard),
+            None=>{
+                scratch.bytes.fill(0);scratch.vars.clear();
+                return plain(StatusCode::SERVICE_UNAVAILABLE,"Deployment generation changed")
+            }
+        },
+        None=>tensekai_runtime::db_scope::enter(job.script.db_scope_id),
+    };
     let rc=if let Some(p)=persistent {
         let generation=match p.generation(){Ok(g)=>g,Err(_)=>{scratch.bytes.fill(0);if let Some((log,id))=&job.telemetry{log.runtime("persistent_generation_unavailable",Some(id));}return plain(StatusCode::SERVICE_UNAVAILABLE,"Persistent generation unavailable")}};
         if p.auto {
@@ -238,6 +255,7 @@ fn execute(job:&Job, stream:&mut streaming::State, profile:Option<&mut sapi_prof
             rc
         }
     };
+    drop(db_scope);
     drop(admission);
     let returned=profile.as_ref().map(|_|Instant::now());
     // No request credentials remain in the live reusable arena after FFI.
@@ -1180,7 +1198,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let filename=path.to_str().expect("validated UTF-8").to_owned();
         let (mode_path,application_root)=mount_scopes.get(&name).cloned()
             .unwrap_or_else(||("Madosho".into(),None));
-        (name.clone(),Arc::new(Script{name, native:c(&filename), filename,application_root,mode_path}))
+        use sha2::{Digest,Sha256};
+        let db_scope_id: [u8;32]=Sha256::digest(filename.as_bytes()).into();
+        (name.clone(),Arc::new(Script{name, native:c(&filename), filename,application_root,mode_path,db_scope_id}))
     }).collect();
     let default_script=scripts.get("/index.php").cloned();
     let mounts=routing::MountTable::from_entrypoints(scripts.iter().map(|(name,script)|(name.clone(),script.clone())));
@@ -1358,6 +1378,41 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         &&(handoff_sock.is_none()||(std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")&&std::env::var("TENSEKAI_SNAPSHOT_RESTART").as_deref()==Ok("1")));
     let production_width=isekai.map_or(32,|v|v.count);
     let production_snapshot=snapshot_input.is_some();
+    let dynamic_pg=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1");
+    let dynamic_mysql=std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1");
+    let dynamic_db=dynamic_pg||dynamic_mysql;
+    // A root-created supervisor socketpair is the kernel-authenticated
+    // boundary; arbitrary environment variables alone never admit this arm.
+    let managed_db=match std::env::var_os("TENSEKAI_MANAGED_DB"){
+        None=>false,
+        Some(v) if v=="1"&&dynamic_db&&handoff_sock.is_some()&&app_ipc_sock.is_none()
+            &&unsafe{libc::geteuid()}!=0&&std::env::var("TENSEKAI_HANDOFF_READY_ACK").as_deref()==Ok("1")
+            &&!public_tls&&!public_http&&!pending_tls&&http3.is_none()=>{
+            use std::os::fd::AsRawFd;
+            let mut peer=libc::ucred{pid:0,uid:u32::MAX,gid:u32::MAX};
+            let mut len=std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let fd=handoff_sock.as_ref().expect("managed database socket").as_raw_fd();
+            if unsafe{libc::getsockopt(fd,libc::SOL_SOCKET,libc::SO_PEERCRED,(&mut peer as *mut libc::ucred).cast(),&mut len)}!=0||
+                len as usize!=std::mem::size_of::<libc::ucred>()||peer.uid!=0||peer.pid<=1{
+                return Err("automatic managed database pool requires root supervisor peer".into())
+            }
+            true
+        },
+        Some(_)=>return Err("automatic managed database requires isolated supervisor qualification".into()),
+    };
+    std::env::remove_var("TENSEKAI_MANAGED_DB");
+    // Standalone CI and a single registered application under an authenticated
+    // local supervisor are the only permitted snapshot pool profiles.
+    // Public transports and multi-application fleets remain unqualified.
+    let dynamic_snapshot=match std::env::var_os("TENSEKAI_CI_DYNAMIC_DB_ISEKAI"){
+        None=>managed_db&&production_snapshot&&core_transport&&!has_app_fleet&&scripts.len()==1,
+        Some(v) if v=="1"&&!managed_db&&production_snapshot&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            &&local.ip().is_loopback()&&handoff_sock.is_none()&&app_ipc_sock.is_none()
+            &&!public_tls&&!public_http&&!pending_tls&&http3.is_none()
+            &&(std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1")||
+               std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_PG").as_deref()==Ok("1"))=>true,
+        Some(_)=>return Err("automatic Isekai qualification requires isolated registered snapshot".into()),
+    };
     if app_ipc_sock.is_some()&&!production_snapshot{return Err("internal app admission no longer qualified".into())}
     if production_snapshot&&(!core_transport||!php_enabled||
         !(1..=4).contains(&threads)||!(2..=32).contains(&production_width)||
@@ -1367,8 +1422,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("Snapshot profile requires the qualified isolated single-application buffered deployment".into())
     }
     if production_snapshot&&std::env::vars_os().any(|(k,_)|k.to_str().is_some_and(|k|
-        k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
-        k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))){
+        (k.starts_with("TENSEI_")||k.starts_with("TENSEKAI_CI_")||k.starts_with("TENSEKAI_PROBE_")||
+        k.starts_with("TENSEKAI_EXPERIMENTAL_")||k.starts_with("TENSEKAI_CORE_")||k.starts_with("TENSEKAI_HTTP_K128"))
+        &&!(dynamic_snapshot&&matches!(k,"TENSEKAI_CI_DYNAMIC_DB_ISEKAI"|"TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL"|"TENSEKAI_EXPERIMENTAL_DYNAMIC_PG")))){
         return Err("Snapshot profile rejects experimental runtime overrides".into())
     }
     let probe_owner=production_snapshot||match std::env::var_os("TENSEKAI_CI_PROBE_OWNER"){
@@ -1398,7 +1454,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return Err("restore verification tuning requires the original owner CI benchmark".into())
     }
     let probe_mysql_scheduler=(production_snapshot||std::env::var_os("TENSEKAI_PROBE_FIBER_SLOTS").is_some())
-        &&std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()==Ok("1");
+        &&(std::env::var("TENSEKAI_MYSQL_POOL_COUNT").as_deref()==Ok("1")||
+            dynamic_snapshot&&std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1"));
     let multi_scheduler=match std::env::var_os("TENSEKAI_CI_MULTI_OWNER_SCHEDULER"){
         None=>false,
         Some(v) if v=="1" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -1611,6 +1668,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             std::env::set_var("TENSEKAI_MYSQL_OWNER_RESET_EXPERIMENT","1");
             if probe_mysql_scheduler{std::env::set_var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1");}
         }
+        if dynamic_snapshot&&std::env::var("TENSEKAI_EXPERIMENTAL_DYNAMIC_MYSQL").as_deref()==Ok("1"){
+            for key in ["TENSEKAI_NATIVE_PHYSICAL","TENSEKAI_NATIVE_BATCH_RESET","TENSEKAI_NATIVE_MYSQL_SYNC_RESET","TENSEKAI_NATIVE_MYSQL_POLL_READ"]{
+                if std::env::var_os(key).is_some_and(|v|v!="1"){return Err(format!("automatic Isekai MySQL conflicting setting: {key}").into())}
+                std::env::set_var(key,"1");
+            }
+            if probe_mysql_scheduler{std::env::set_var("TENSEKAI_NATIVE_MYSQL_FIBER_WAIT","1");}
+        }
         if production_snapshot{
             libpq_pool::enable_product_snapshot_fifo();
             tensekai_runtime::mysql_wire::enable_product_snapshot_fifo();
@@ -1621,6 +1685,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     if fixed32_pg{libpq_pool::enable_fixed32_fail_fast();}
     if fixed32_mysql{tensekai_runtime::mysql_wire::enable_fixed32_fail_fast();}
+    if dynamic_db&&!dynamic_snapshot&&(!php_enabled||!local.ip().is_loopback()||(handoff_sock.is_some()&&!managed_db)||persistent.is_some()||inline_persistent||persistent_auto||experimental_fixed32||production_snapshot||probe_owner||has_app_fleet){
+        return Err("automatic database pools require the qualified isolated runtime path".into());
+    }
+    tensekai_runtime::db_scope::configure_cooperative_mode(dynamic_snapshot)?;
     if php_enabled{tensekai_runtime::db_profiles::validate()?;}
     if php_enabled && unsafe{pr_pg_pool_init()}==0{return Err("invalid experimental PostgreSQL pool configuration".into())}
     let threads=if php_enabled{threads}else{0};
@@ -1664,8 +1732,14 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         ghost_delivery::install(policy.clone())?;
     }
     let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
+    let dynamic_generation=Arc::new(AtomicU64::new(0));
+    if dynamic_db{
+        let generation=if dynamic_snapshot{persistent.as_ref().ok_or("automatic snapshot generation unavailable")?.generation.clone()}else{dynamic_generation.clone()};
+        tensekai_runtime::db_scope::configure(generation)?;
+    }
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
         (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
+        (None,_) if dynamic_db=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
         (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
         (None,None)=>None,
     };
@@ -1728,7 +1802,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         (Some(Arc::new(CiSnapshotBridge{generation:p.generation.clone(),qualified_generation,permit,benchmark_lock_control})),false)
         }
     }else{(None,false)};
-    let deploy_gate=if deploy_control.is_some(){
+    let deploy_gate=if dynamic_db&&!dynamic_snapshot{
+        persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::for_observer(w.clone())))
+    }else if deploy_control.is_some(){
         persistent_watcher.as_ref().map(|w|Arc::new(deploy_control::OpcodeGate::new(w.clone())))
     }else{None};
     let rt=tokio::runtime::Builder::new_multi_thread().enable_all().build()?;

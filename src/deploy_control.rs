@@ -82,6 +82,7 @@ pub(crate) struct OpcodeGate{
     lock:RwLock<()>,
     applied:AtomicU64,
     watcher:Arc<Watcher>,
+    follow_observer:bool,
 }
 #[allow(dead_code)] // Guards pin scope through PHP teardown.
 pub(crate) enum Admission<'a>{
@@ -90,15 +91,27 @@ pub(crate) enum Admission<'a>{
 }
 impl OpcodeGate{
     pub(crate) fn new(watcher:Arc<Watcher>)->Self{
-        Self{lock:RwLock::new(()),applied:AtomicU64::new(0),watcher}
+        Self{lock:RwLock::new(()),applied:AtomicU64::new(0),watcher,follow_observer:false}
+    }
+    // Dynamic Classic database admission must pin the actual observed
+    // generation, including filesystem changes, not only explicit refreshes.
+    pub(crate) fn for_observer(watcher:Arc<Watcher>)->Self{
+        Self{follow_observer:true,..Self::new(watcher)}
+    }
+    fn expected(&self)->Option<u64>{
+        if self.follow_observer{self.watcher.observer_generation().checked_sub(1)}
+        else{Some(self.watcher.refresh_ticket())}
+    }
+    pub(crate) fn observer_epoch(&self,ticket:u64)->Option<u64>{
+        if self.follow_observer{ticket.checked_add(1)}else{None}
     }
     pub(crate) fn enter(&self)->Option<Admission<'_>>{
         let reader=self.lock.try_read().ok()?;
-        let expected=self.watcher.refresh_ticket();
+        let expected=self.expected()?;
         if self.applied.load(Ordering::Acquire)==expected{return Some(Admission::Current(expected,reader))}
         drop(reader);
         let writer=self.lock.try_write().ok()?;
-        Some(Admission::Refresh(self.watcher.refresh_ticket(),writer))
+        Some(Admission::Refresh(self.expected()?,writer))
     }
     pub(crate) fn publish(&self,ticket:u64){self.applied.store(ticket,Ordering::Release);}
 }

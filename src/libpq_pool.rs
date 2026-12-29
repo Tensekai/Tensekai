@@ -261,12 +261,19 @@ fn start_resetters(pools:&[Arc<Pool>])->std::io::Result<()>{
     Ok(())
 }
 pub fn start_reaper()->std::io::Result<()>{
-    let pools=all();if pools.is_empty(){return Ok(())}
+    let pools=all();if pools.is_empty()&&!crate::libpq_dynamic::enabled(){return Ok(())}
     let indexed=tensekai_runtime::db_profiles::multi();
     let mut threads=REAPER.lock().map_err(|_|std::io::Error::other("PG reaper lock"))?;
     if !threads.is_empty(){return Err(std::io::Error::other("PG reaper already started"))}
     STOP.store(false,Ordering::Release);
     start_resetters(&pools)?;
+    if crate::libpq_dynamic::enabled(){
+        crate::libpq_dynamic::start_resetters()?;
+        let reaper=thread::Builder::new().name("tensekai-pg-dynamic-idle".into()).spawn(move||{
+            while !STOP.load(Ordering::Acquire){thread::park_timeout(Duration::from_secs(1));if !STOP.load(Ordering::Acquire){crate::libpq_dynamic::sweep();}}
+        })?;
+        threads.push(reaper);
+    }
     for (index,p) in pools.into_iter().enumerate(){
         if !indexed&&p.keepalive.is_none(){continue}
         let result=thread::Builder::new().name(format!("tensekai-pg-idle-{}",index+1)).spawn(move||{
@@ -332,6 +339,7 @@ pub fn start_reaper()->std::io::Result<()>{
 }
 #[no_mangle] pub extern "C" fn pr_pg_reused(id:usize){if let Some(p)=pool(id){if let Ok(mut s)=p.state.lock(){s.reused+=1;}}}
 #[no_mangle] pub extern "C" fn pr_pg_taint(conn:usize){
+    if crate::libpq_dynamic::taint(conn){return}
     if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.read(){
         for p in pools.iter(){if let Ok(mut s)=p.state.lock(){if let Some(v)=s.active.get_mut(&conn){*v=true;return}}}
     }}
@@ -339,6 +347,7 @@ pub fn start_reaper()->std::io::Result<()>{
 // This check does not pin the mutex through I/O. The active PGconn already
 // belongs exclusively to the calling request until PQfinish.
 #[no_mangle] pub extern "C" fn pr_pg_wait_lease(conn:usize)->i32{
+    if let Some(v)=crate::libpq_dynamic::wait_lease(conn){return v}
     if let Some(pools)=POOLS.get(){if let Ok(pools)=pools.read(){
         for p in pools.iter(){
             if let Ok(s)=p.state.lock(){if let Some(tainted)=s.active.get(&conn){
@@ -383,6 +392,7 @@ pub fn shutdown(){
     STOP.store(true,Ordering::Release);
     if let Ok(mut threads)=REAPER.lock(){for t in threads.iter(){t.thread().unpark();}for t in threads.drain(..){let _=t.join();}}
     stop_resetters();
+    crate::libpq_dynamic::shutdown();
     for (i,p) in all().iter().enumerate(){if let Ok(mut s)=p.state.lock(){
         assert!(s.waiters.is_empty(),"PG waiter queue was not drained");
         let idle=std::mem::take(&mut s.idle);
