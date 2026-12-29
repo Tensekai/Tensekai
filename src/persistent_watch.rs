@@ -48,9 +48,9 @@ fn inotify()->io::Result<File>{
 }
 #[derive(Clone)]
 enum Filter { Owned(PathBuf), Discovery(PathBuf), Name(OsString) }
-struct Watches { fd:File, filters:BTreeMap<i32,Vec<Filter>> }
+struct Watches { fd:File, filters:BTreeMap<i32,Vec<Filter>>, effective_excludes:Vec<PathBuf> }
 impl Watches {
-    fn new()->io::Result<Self>{Ok(Self{fd:inotify()?,filters:BTreeMap::new()})}
+    fn new()->io::Result<Self>{Ok(Self{fd:inotify()?,filters:BTreeMap::new(),effective_excludes:Vec::new()})}
     fn add(&mut self,dir:&File,filter:Filter)->io::Result<()>{
         let path=CString::new(format!("/proc/self/fd/{}",dir.as_raw_fd()))?;
         let mask=libc::IN_CLOSE_WRITE|libc::IN_MOVED_TO|libc::IN_MOVED_FROM|libc::IN_DELETE|
@@ -98,9 +98,9 @@ impl Watches {
                         let Some(filters)=self.filters.get(&ev.wd)else{dirty=true;continue};
                         dirty|=filters.iter().any(|filter|match filter{
                             Filter::Name(wanted)=>wanted.as_os_str()==name,
-                            Filter::Owned(relative)=>!ignored(&relative.join(name),excludes),
+                            Filter::Owned(relative)=>!ignored(&relative.join(name),excludes)&&!ignored(&relative.join(name),&self.effective_excludes),
                             Filter::Discovery(relative)=>name==OsStr::new("Madosho")||
-                                (ev.mask&libc::IN_ISDIR!=0&&!ignored(&relative.join(name),excludes)),
+                                (ev.mask&libc::IN_ISDIR!=0&&!ignored(&relative.join(name),excludes)&&!ignored(&relative.join(name),&self.effective_excludes)),
                         });
                     }
                     if offset!=n{return true}
@@ -150,15 +150,39 @@ fn wait_for_event(watches:&Watches,signal:&File,timeout:i32)->io::Result<()>{
 // Build a fresh watch set while scanning: changes to already visited
 // directories are queued in the new FD. Every scan is bounded. The root
 // belongs to this unprivileged satellite, not to the privileged master.
+#[cfg(test)]
 fn scan(scope:&File,app_relative:&Path,excludes:&[PathBuf],require_marker:bool,stale:impl Fn()->bool)->io::Result<(Snapshot,Watches,std::collections::BTreeSet<PathBuf>)>{
+    scan_protected(scope,app_relative,excludes,&[],require_marker,stale)
+}
+fn scan_protected(scope:&File,app_relative:&Path,excludes:&[PathBuf],protected:&[PathBuf],require_marker:bool,stale:impl Fn()->bool)->io::Result<(Snapshot,Watches,std::collections::BTreeSet<PathBuf>)>{
     let mut fd=Watches::new()?;
     fd.path(scope,app_relative,false)?;
     let project=crate::observer_scope::subdir(scope,app_relative)?;
     fd.add(&project,Filter::Owned(PathBuf::new()))?;
     let config=crate::observer_scope::settings(&project)?;
-    for path in &config.extra {fd.path(scope,path,true)?;}
+    let extra=crate::observer_scope::normalize_paths(scope,&config.extra)?;
+    let local_excludes=crate::observer_scope::normalize_paths(&project,&config.exclude)?;
+    // Runtime data may be ignored, never the declaration, mandatory
+    // generation marker, known framework source, or an approved entrypoint.
+    let reserved=["Madosho",".tensekai-generation","public/index.php","composer.json","composer.lock",".env","vendor","bootstrap","config","routes","app"];
+    for path in &local_excludes{
+        if reserved.iter().map(Path::new).chain(protected.iter().map(PathBuf::as_path)).any(|p|p.starts_with(path)||path.starts_with(p))||
+            path.extension().and_then(|x|x.to_str()).is_some_and(|x|["php","phtml","phar"].iter().any(|v|x.eq_ignore_ascii_case(v))){
+            return Err(io::Error::new(io::ErrorKind::InvalidData,"observer exclusion overlaps protected source"))
+        }
+    }
+    let mut effective=excludes.to_vec();
+    effective.extend(local_excludes);
+    // HTTP rules have a separate last-good live loader and must not
+    // request a bootstrap generation change in a standalone application.
+    effective.push(PathBuf::from("Madosho.rules"));
+    effective.sort_unstable();effective.dedup();
+    validate_excludes(&effective)?;
+    fd.effective_excludes=effective.clone();
+    let excludes=effective.as_slice();
+    for path in &extra {fd.path(scope,path,true)?;}
     let mut snapshot=Snapshot {
-        extra:crate::observer_scope::extras(scope,app_relative,&config.extra,true)?,
+        extra:crate::observer_scope::extras(scope,app_relative,&extra,true)?,
         ..Default::default()
     };
     let mut pending=vec![(PathBuf::new(),0usize)];
@@ -300,11 +324,15 @@ pub struct Watcher{
     refresh:Arc<RefreshFence>,
 }
 impl Watcher{
+    #[cfg(test)]
     pub fn start(root:PathBuf,scope_root:PathBuf,excludes:Vec<PathBuf>,generation:Arc<AtomicU64>,cache:Arc<crate::http_cache::Cache>,require_marker:bool)->io::Result<Self>{
+        Self::start_protected(root,scope_root,excludes,Vec::new(),generation,cache,require_marker)
+    }
+    pub fn start_protected(root:PathBuf,scope_root:PathBuf,excludes:Vec<PathBuf>,protected:Vec<PathBuf>,generation:Arc<AtomicU64>,cache:Arc<crate::http_cache::Cache>,require_marker:bool)->io::Result<Self>{
         validate_excludes(&excludes)?;
         let app_relative=root.strip_prefix(&scope_root).map_err(|_|error("invalid tenant observer root"))?.to_owned();
         let scope=File::open(scope_root)?;
-        let (mut current,mut fd,mut discovered)=scan(&scope,&app_relative,&excludes,require_marker,||false)?;
+        let (mut current,mut fd,mut discovered)=scan_protected(&scope,&app_relative,&excludes,&protected,require_marker,||false)?;
         let wakeup=eventfd()?;
         let wake_reader=wakeup.try_clone()?;
         generation.store(1,Ordering::Release);
@@ -336,7 +364,7 @@ impl Watcher{
                 }
                 if signal.load(Ordering::Acquire){break}
                 if fence.version()!=ticket{continue}
-                let result=scan(&scope,&app_relative,&excludes,require_marker,||signal.load(Ordering::Relaxed)||fence.version()!=ticket);
+                let result=scan_protected(&scope,&app_relative,&excludes,&protected,require_marker,||signal.load(Ordering::Relaxed)||fence.version()!=ticket);
                 if signal.load(Ordering::Acquire){break}
                 if fence.version()!=ticket{continue}
                 match result{
@@ -554,4 +582,44 @@ mod tests{
         }
         assert!(validate_excludes(&default_excludes()).is_ok());
     }
+    #[test]
+    fn runtime_writes_and_routing_rules_do_not_advance_standalone_generation(){
+        let scope=std::env::temp_dir().join(format!("tensekai-observer-exclusions-{}",std::process::id()));
+        fs::create_dir(&scope).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let _cleanup=Cleanup(scope.clone());
+        let app=scope.join("site");
+        fs::create_dir_all(app.join("storage/uploads")).unwrap();
+        fs::create_dir_all(app.join("public")).unwrap();
+        fs::create_dir_all(scope.join("www")).unwrap();
+        fs::write(app.join("public/index.php"),"<?php echo 1;").unwrap();
+        fs::write(scope.join("www/extra.php"),"<?php echo 2;").unwrap();
+        fs::write(app.join("Madosho.rules"),"# original").unwrap();
+        let config=format!("isekai=true\n[observer]\nextra_files=[{}]\nexclude=['storage/uploads',{}]\n",
+            serde_json::to_string(scope.join("www/extra.php").to_str().unwrap()).unwrap(),
+            serde_json::to_string(app.join("debug.txt").to_str().unwrap()).unwrap());
+        fs::write(app.join("Madosho"),&config).unwrap();
+        let generation=Arc::new(AtomicU64::new(0));
+        let cache=Arc::new(crate::http_cache::Cache::new(4096,4,512));
+        let watcher=Watcher::start_protected(app.clone(),scope.clone(),vec![],vec![PathBuf::from("public/index.php")],generation.clone(),cache,false).unwrap();
+        fs::write(app.join("storage/uploads/new.txt"),"upload").unwrap();
+        fs::write(app.join("debug.txt"),"debug").unwrap();
+        fs::write(app.join("Madosho.rules"),"# rules change").unwrap();
+        thread::sleep(Duration::from_millis(650));
+        assert_eq!(generation.load(Ordering::Acquire),1);
+        fs::write(scope.join("www/extra.php"),"<?php echo 3;").unwrap();
+        let start=std::time::Instant::now();
+        while generation.load(Ordering::Acquire)==1{
+            assert!(start.elapsed()<Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(generation.load(Ordering::Acquire),2);
+        drop(watcher);
+        fs::write(app.join("Madosho"),"isekai=true\n[observer]\nexclude=['public/index.php']").unwrap();
+        assert!(scan_protected(&File::open(&scope).unwrap(),Path::new("site"),&[],&[PathBuf::from("public/index.php")],false,||false).is_err());
+        fs::write(app.join("Madosho"),"isekai=true\n[observer]\nextra_files=['/outside-satellite/file.php']").unwrap();
+        assert!(scan(&File::open(&scope).unwrap(),Path::new("site"),&[],false,||false).is_err());
+    }
+
 }

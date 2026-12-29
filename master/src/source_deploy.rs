@@ -275,6 +275,9 @@ impl Source{
             copy_tree(&source,&app_target,&self.app_relative,0,md.uid(),md.dev(),self.gid,&mut fresh,&mut budget)?;
             let config=crate::observer_scope::settings(&File::open(&app_target)?)?;
             if config.isekai!=Some(true){return Err(err("source Madosho must declare isekai=true"))}
+            // Standalone scope options are separately qualified. Managed staging
+            // must normalize and validate these options before copying files.
+            if !config.exclude.is_empty()||config.extra.iter().any(|p|p.is_absolute()){return Err(err("managed observer path options are not qualified"))}
             if !config.extra.is_empty(){
                 let scope=self.scope.as_ref().ok_or_else(||err("extra files require source_observer_root"))?;
                 for extra in &config.extra{copy_extra(scope,&self.app_relative,extra,&candidate.root,self.uid,self.gid,&mut fresh,&mut budget)?;}

@@ -1732,15 +1732,16 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         ghost_delivery::install(policy.clone())?;
     }
     let rules=madosho_rules_live::Watcher::start(&root,handoff_sock.is_some(),cache.clone())?;
+    let observer_protected=scripts.values().map(|script|Path::new(&script.filename).strip_prefix(&root).map(Path::to_owned)).collect::<Result<Vec<_>,_>>()?;
     let dynamic_generation=Arc::new(AtomicU64::new(0));
     if dynamic_db{
         let generation=if dynamic_snapshot{persistent.as_ref().ok_or("automatic snapshot generation unavailable")?.generation.clone()}else{dynamic_generation.clone()};
         tensekai_runtime::db_scope::configure(generation)?;
     }
     let persistent_watcher=match (persistent.as_ref(),deploy_socket.as_ref()){
-        (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
-        (None,_) if dynamic_db=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,dynamic_generation,cache.clone(),false)?)),
-        (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start(root.clone(),observer_root.clone(),persistent_watch_exclude,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
+        (Some(p),_)=>Some(Arc::new(persistent_watch::Watcher::start_protected(root.clone(),observer_root.clone(),persistent_watch_exclude,observer_protected,p.generation.clone(),cache.clone(),!p.auto&&!production_snapshot)?)),
+        (None,_) if dynamic_db=>Some(Arc::new(persistent_watch::Watcher::start_protected(root.clone(),observer_root.clone(),persistent_watch_exclude,observer_protected,dynamic_generation,cache.clone(),false)?)),
+        (None,Some(_))=>Some(Arc::new(persistent_watch::Watcher::start_protected(root.clone(),observer_root.clone(),persistent_watch_exclude,observer_protected,Arc::new(AtomicU64::new(0)),cache.clone(),false)?)),
         (None,None)=>None,
     };
     let deploy_control=match (&deploy_socket,&persistent_watcher){
