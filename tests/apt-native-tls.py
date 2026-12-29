@@ -3,7 +3,7 @@
 import http.client,json,os,pathlib,pwd,re,shutil,socket,ssl,subprocess as sp,sys
 assert os.geteuid()==0 and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('TENSEKAI_DISPOSABLE_CI')=='1'
 package=pathlib.Path(sys.argv[1]).resolve()
-config=pathlib.Path('/etc/tensekai/master.toml')
+config=pathlib.Path('/etc/tensekai/kamisho.toml')
 first=pathlib.Path('/etc/tensekai/sites/default')
 second=pathlib.Path('/etc/tensekai/sites/tls-test-second')
 doc=pathlib.Path('/var/www/tensekai')

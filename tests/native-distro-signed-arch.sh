@@ -54,7 +54,7 @@ for name,meta in manifest['files'].items():
     path=root/name
     if path.is_file():
         assert hashlib.sha256(path.read_bytes()).hexdigest()==meta['sha256'],name
-assert pathlib.Path('/etc/tensekai/master.toml').is_file()
+assert pathlib.Path('/etc/tensekai/kamisho.toml').is_file()
 assert pathlib.Path('/var/www/tensekai/htdocs/index.html').is_file()
 assert not pathlib.Path('/etc/systemd/system/multi-user.target.wants/tensekai.service').exists()
 PY
@@ -70,7 +70,7 @@ pac -S tensekai
 pacman -Q tensekai | grep -Fx "$expected_v1"
 assert_payload
 printf 'signed repository retained content\n' > /var/www/tensekai/htdocs/retained.txt
-sha256sum /etc/tensekai/master.toml /var/www/tensekai/htdocs/retained.txt > "$root/retained.sha256"
+sha256sum /etc/tensekai/kamisho.toml /var/www/tensekai/htdocs/retained.txt > "$root/retained.sha256"
 publish "$v2"
 # Normal sync/update from the same configured repository, no local -U override.
 pac -Syyu

@@ -77,14 +77,8 @@ mod quic_datagram;
 mod quic_identity;
 #[allow(dead_code)]
 mod quic_relay;
-mod kamisho;
 use std::net::SocketAddr;
 fn audited(command:&'static str,args:&[String],run:fn(&[String])->Result<(),Box<dyn std::error::Error>>)->Result<(),Box<dyn std::error::Error>>{
-    let mut resolved=args.to_vec();
-    if let Some(first)=resolved.first_mut(){
-        *first=kamisho::resolve(std::path::Path::new(first)).to_string_lossy().into_owned();
-    }
-    let args=&resolved;
     let enabled=args.first().is_some_and(|path|supervisor::audit_enabled(std::path::Path::new(path)));
     let result=run(args);
     if enabled{audit::management(command,result.is_ok());}
@@ -93,7 +87,7 @@ fn audited(command:&'static str,args:&[String],run:fn(&[String])->Result<(),Box<
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let args:Vec<String>=std::env::args().collect();
     if args.len()==4&&args[1]=="systemd-host"&&args[2]=="--config"{
-        return supervisor::serve_systemd(&kamisho::resolve(std::path::Path::new(&args[3])))
+        return supervisor::serve_systemd(std::path::Path::new(&args[3]))
     }
     if args.get(1).map(String::as_str)==Some("installer"){
         return installer::cli(&args[2..])
@@ -153,7 +147,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         return audited("extension-import",&args[2..],supervisor::import_extension)
     }
     if args.len()==3&&args[1]=="--config"{
-        return supervisor::serve(&kamisho::resolve(std::path::Path::new(&args[2])))
+        return supervisor::serve(std::path::Path::new(&args[2]))
     }
     if args.len()<4||args[1]!="handoff-dispatch"{
         return Err("usage: tensekai-kami --config PATH | handoff-dispatch LOOPBACK:PORT HOST=FD ...".into())

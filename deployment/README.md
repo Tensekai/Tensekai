@@ -27,10 +27,10 @@ Before installing the global `tensekai` executable, run `/bin/bash deployment/ch
 
 ## Native ACME renewal timer (candidate)
 
-Add `acme_email` to each intended Let's Encrypt site in the protected master configuration; omit it for manual certificates. Set the site's protected ACME webroot, verify public HTTP:80 and HTTPS:443 and use the native issuance instructions in [TLS-ROTATION.md](../docs/manual/tls.md). Inspect the sample `tensekai-acme-renew.service` paths (default `/opt/tensekai/tensekai` and `/etc/tensekai/master.toml`) and change them to match the actual installation. Run the offline preflight as root before enabling. Then copy the two unit files into `/etc/systemd/system/` and run:
+Add `acme_email` to each intended Let's Encrypt site in the protected master configuration; omit it for manual certificates. Set the site's protected ACME webroot, verify public HTTP:80 and HTTPS:443 and use the native issuance instructions in [TLS-ROTATION.md](../docs/manual/tls.md). Inspect the sample `tensekai-acme-renew.service` paths (default `/opt/tensekai/tensekai` and `/etc/tensekai/kamisho.toml`) and change them to match the actual installation. Run the offline preflight as root before enabling. Then copy the two unit files into `/etc/systemd/system/` and run:
 
 ```sh
-sudo /opt/tensekai/tensekai tls renew-all /etc/tensekai/master.toml --plan
+sudo /opt/tensekai/tensekai tls renew-all /etc/tensekai/kamisho.toml --plan
 sudo systemctl daemon-reload
 sudo systemctl enable --now tensekai-acme-renew.timer
 sudo systemctl list-timers tensekai-acme-renew.timer
@@ -46,7 +46,7 @@ The configurable policy candidate changes the example native ACME timer to hourl
 The existing hourly tensekai-acme-renew.timer now prepares/renews native standby material for explicitly opted-in acme_fallback sites without publishing it. For automatic activation/restoration, additionally copy tensekai-tls-failover.service and tensekai-tls-failover.timer to /etc/systemd/system/, adjust the executable/master config paths as needed, and run:
 
 ```sh
-sudo /opt/tensekai/tensekai tls failover-all /etc/tensekai/master.toml --plan
+sudo /opt/tensekai/tensekai tls failover-all /etc/tensekai/kamisho.toml --plan
 sudo systemctl daemon-reload
 sudo systemctl enable --now tensekai-acme-renew.timer tensekai-tls-failover.timer
 sudo systemctl list-timers tensekai-acme-renew.timer tensekai-tls-failover.timer

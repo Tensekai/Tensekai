@@ -32,8 +32,8 @@ Example:
 ```sh
 tensekai config capture php85-original.ini site-edited.ini site-overrides.ini
 tensekai config validate 8.5.13 < site-overrides.ini
-sudo tensekai config stage /etc/tensekai/master.toml shop.example.com php84 auto /etc/tensekai/shop/overrides.ini auto auto /etc/tensekai/shop/locked.ini site-v2.toml
-sudo tensekai config approve /etc/tensekai/master.toml shop.example.com site-v2.toml
+sudo tensekai config stage /etc/tensekai/kamisho.toml shop.example.com php84 auto /etc/tensekai/shop/overrides.ini auto auto /etc/tensekai/shop/locked.ini site-v2.toml
+sudo tensekai config approve /etc/tensekai/kamisho.toml shop.example.com site-v2.toml
 ```
 
 Illustrative protected paths; actual catalog must include target runtime, portable guard and deploy support.

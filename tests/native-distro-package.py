@@ -4,7 +4,7 @@ import hashlib,http.client,json,os,pathlib,pwd,signal,socket,subprocess as sp,sy
 assert os.geteuid()==0 and os.environ.get('TENSEKAI_DISPOSABLE_CI')=='1'
 backend=sys.argv[1];v1=pathlib.Path(sys.argv[2]);v2=pathlib.Path(sys.argv[3])
 assert backend in ('rpm','pacman') and v1.is_file() and v2.is_file()
-root=pathlib.Path('/var/www/tensekai');config=pathlib.Path('/etc/tensekai/master.toml')
+root=pathlib.Path('/var/www/tensekai');config=pathlib.Path('/etc/tensekai/kamisho.toml')
 assert not config.exists() and not root.exists()
 def run(*args,check=True):
     r=sp.run(list(map(str,args)),stdout=sp.PIPE,stderr=sp.STDOUT,text=True,timeout=300)

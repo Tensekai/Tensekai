@@ -69,10 +69,10 @@ EOF
     dnf_local --refresh install tensekai
     test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' tensekai)" = "$old"
 fi
-test -s /etc/tensekai/master.toml
+test -s /etc/tensekai/kamisho.toml
 test -s /var/www/tensekai/htdocs/index.html
 printf 'retain through signed snapshot upgrade\n' > /var/www/tensekai/htdocs/snapshot-canary.txt
-sha256sum /etc/tensekai/master.toml /var/www/tensekai/htdocs/snapshot-canary.txt > "$root/retained.sha256"
+sha256sum /etc/tensekai/kamisho.toml /var/www/tensekai/htdocs/snapshot-canary.txt > "$root/retained.sha256"
 activate "$v2"
 if [[ "$backend" == arch ]]; then
     pacman --config "$root/pacman.conf" --noconfirm -Syyu

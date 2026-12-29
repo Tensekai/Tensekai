@@ -4,8 +4,7 @@
 [Unit]
 Description=Tensekai isolated PHP host
 After=network.target
-ConditionPathExists=|/etc/tensekai/kamisho.toml
-ConditionPathExists=|/etc/tensekai/master.toml
+ConditionPathExists=/etc/tensekai/kamisho.toml
 
 [Service]
 Type=notify

@@ -1,4 +1,4 @@
-name: Kamisho configuration compatibility
+name: Kamisho canonical configuration
 on:
   push:
     branches: [experiment/kamisho-config]
@@ -6,17 +6,17 @@ on:
 permissions:
   contents: read
 jobs:
-  name-compatibility:
+  canonical-name:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test installed configuration name selection
-        run: cargo test --manifest-path master/Cargo.toml --locked kamisho::tests -- --nocapture
+      - name: Build Kami with canonical installed configuration name
+        run: cargo test --manifest-path master/Cargo.toml --locked installer::tests -- --nocapture
       - name: Check lifecycle scripts and unit names
         run: |
           sh -n deployment/debian/postinst scripts/install-apt.sh scripts/tensekai
           grep -F 'cat > /etc/tensekai/kamisho.toml' deployment/debian/postinst
-          grep -F 'ConditionPathExists=|/etc/tensekai/master.toml' deployment/tensekai.service.example
+          grep -F 'ConditionPathExists=/etc/tensekai/kamisho.toml' deployment/tensekai.service.example
           grep -F 'systemd-host --config /etc/tensekai/kamisho.toml' deployment/tensekai.service.example

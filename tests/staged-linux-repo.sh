@@ -3,7 +3,7 @@
 set -euo pipefail
 test "${TENSEKAI_DISPOSABLE_CI:-}" = 1
 test "$(id -u)" = 0
-test ! -e /etc/tensekai/master.toml
+test ! -e /etc/tensekai/kamisho.toml
 key=E838057B812A0773D5804EA58302BE8D184F49AD
 backend="$1"
 case "$backend" in
@@ -47,11 +47,11 @@ EOF
    ;;
  *) exit 1;;
 esac
-test -f /etc/tensekai/master.toml
+test -f /etc/tensekai/kamisho.toml
 test -f /var/www/tensekai/htdocs/index.html
 test ! -e /etc/systemd/system/multi-user.target.wants/tensekai.service
 printf 'retain exact staged repository\n' > /var/www/tensekai/htdocs/retained.txt
-sha256sum /etc/tensekai/master.toml /var/www/tensekai/htdocs/retained.txt > /tmp/retained.sha256
+sha256sum /etc/tensekai/kamisho.toml /var/www/tensekai/htdocs/retained.txt > /tmp/retained.sha256
 case "$backend" in
  apt)
    apt-get install -y -qq --only-upgrade tensekai

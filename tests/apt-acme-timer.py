@@ -27,7 +27,7 @@ class Occupier(http.server.BaseHTTPRequestHandler):
 server=http.server.ThreadingHTTPServer(('0.0.0.0',80),Occupier)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 installed=False
-config=pathlib.Path('/etc/tensekai/master.toml');site=pathlib.Path('/etc/tensekai/sites/default/initial.toml');doc=pathlib.Path('/var/www/tensekai/htdocs')
+config=pathlib.Path('/etc/tensekai/kamisho.toml');site=pathlib.Path('/etc/tensekai/sites/default/initial.toml');doc=pathlib.Path('/var/www/tensekai/htdocs')
 try:
     assert get()==(200,b'foreign listener unchanged')
     doc.parent.mkdir(parents=True);(doc.parent/'sentinel').write_text('keep')

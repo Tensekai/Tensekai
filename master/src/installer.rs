@@ -338,7 +338,7 @@ fn publish_host()->Result<(),Box<dyn std::error::Error>>{
     verify_layout(Path::new(STATE_DIR),prefix,"state",0o700)?;
     // Explicitly supplied administrator config, never generate a public
     // listener or adopt preexisting sites by default.
-    crate::supervisor::check_systemd_config(&crate::kamisho::resolve(&Path::new(CONFIG_DIR).join("kamisho.toml")))?;
+    crate::supervisor::check_systemd_config(Path::new(CONFIG_DIR).join("kamisho.toml").as_path())?;
     for dir in ["/etc/systemd/system","/run/systemd/system","/usr/local/lib/systemd/system","/usr/lib/systemd/system","/lib/systemd/system"]{
         for name in ["tensekai.service","tensekai.service.d"]{require_absent(&Path::new(dir).join(name))?;}
     }
@@ -634,10 +634,10 @@ mod tests{
         assert!(!config.exists());assert_eq!(fs::read_to_string(state.join("foreign")).unwrap(),"preserve");
         fs::remove_file(state.join("foreign")).unwrap();fs::remove_dir(&state).unwrap();
         provision_layout(&prefix,&config,&state).unwrap();
-        fs::write(config.join("master.toml"),"administrator configuration").unwrap();
+        fs::write(config.join("kamisho.toml"),"administrator configuration").unwrap();
         fs::write(state.join("processes").join("state.json"),"persistent").unwrap();
         provision_layout(&prefix,&config,&state).unwrap();
-        assert_eq!(fs::read_to_string(config.join("master.toml")).unwrap(),"administrator configuration");
+        assert_eq!(fs::read_to_string(config.join("kamisho.toml")).unwrap(),"administrator configuration");
         assert_eq!(fs::read_to_string(state.join("processes/state.json")).unwrap(),"persistent");
         let unit=root.join("unit");
         publish_file(&unit,UNIT.as_bytes(),0o644).unwrap();
@@ -683,7 +683,7 @@ mod tests{
         };
         let old=make("old");let new=make("new");let bad=make("bad");
         select_initial(&prefix,&old).unwrap();
-        let config=base.join("master.toml");fs::write(&config,"keep").unwrap();
+        let config=base.join("kamisho.toml");fs::write(&config,"keep").unwrap();
         let mut service=Mock{running:false,executable:PathBuf::new(),prefix:prefix.clone(),fail_candidate:None,fail_stop:false};
         service.start().unwrap();
         // Serialize writers without changing the selected release.

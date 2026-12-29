@@ -58,5 +58,5 @@ with tempfile.TemporaryDirectory(prefix='tensekai-image-',dir=os.environ['RUNNER
             assert 'ISEKAI_MEMORY_FAIL' not in logfile.read_text(),logfile.read_text()
             print('TENSEKAI_APPIMAGE_MODE_OK',mode,flush=True)
     # No system installation or global config was created.
-    assert not pathlib.Path('/etc/tensekai/master.toml').exists()
+    assert not pathlib.Path('/etc/tensekai/kamisho.toml').exists()
 print('TENSEKAI_APPIMAGE_LOCAL_OK init no overwrite, bundled PHP Classic and Isekai',flush=True)

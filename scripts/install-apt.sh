@@ -52,5 +52,5 @@ else
   apt-get install -y tensekai
 fi
 dpkg-query -W -f='Tensekai package: ${Version}\n' tensekai
-printf '\nInstalled. The installer does not start or enable Tensekai. Review /etc/tensekai/kamisho.toml (existing installations may retain master.toml) and port availability.\n'
+printf '\nInstalled. The installer does not start or enable Tensekai. Review /etc/tensekai/kamisho.toml and port availability.\n'
 printf 'When ready: sudo systemctl start tensekai.service\n'
