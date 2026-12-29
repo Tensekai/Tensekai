@@ -125,7 +125,7 @@ static void probe_pg_released(PGconn *conn){
 static pthread_once_t pool_once=PTHREAD_ONCE_INIT;
 static PQconninfoOption *pool_options[16];
 static size_t pool_count;
-static int dynamic_pool;
+static int dynamic_pool,dynamic_isekai;
 static char dynamic_host[16],dynamic_port[6];
 static int pool_config_ok=1;
 static _Atomic(PQnoticeProcessor) original_processor;
@@ -185,6 +185,8 @@ static void configure_pool(void){
         }
         snprintf(dynamic_host,sizeof(dynamic_host),"%s",host);
         snprintf(dynamic_port,sizeof(dynamic_port),"%ld",strtol(port,NULL,10));
+        const char *snapshot=getenv("TENSEKAI_CI_DYNAMIC_DB_ISEKAI"),*ci=getenv("GITHUB_ACTIONS");
+        dynamic_isekai=snapshot&&!strcmp(snapshot,"1")&&ci&&!strcmp(ci,"true");
         dynamic_pool=1;fprintf(stderr,"PG_DYNAMIC_CLASSIC_READY\n");return;
     }
     const char *count=getenv("TENSEKAI_PG_POOL_COUNT");
@@ -350,8 +352,7 @@ fail:
 /* The physical connect is also an owner-local operation. Its stock libpq
  * state machine determines read/write interest, and timeout/cancel destroys
  * the unfinished session before releasing the reserved capacity. */
-static PGconn *cooperative_connect(const char *info,int64_t deadline){
-    PGconn *conn=__real_PQconnectStart(info);
+static PGconn *cooperative_connect_poll(PGconn *conn,int64_t deadline){
     if(!conn)return NULL;
     PostgresPollingStatusType state=PGRES_POLLING_WRITING;
     for(;;){
@@ -373,9 +374,12 @@ static PGconn *cooperative_connect(const char *info,int64_t deadline){
      * without a network attempt, preserving PDO's synchronous error API. */
     return __real_PQconnectdb("tensekai_pool_connect_cancelled=1");
 }
-/* The only supported automatic path is synchronous, explicit local
- * loopback authentication. Unsupported alias options fail closed. No
- * caller-selected upstream or disabling an explicitly requested TLS mode. */
+static PGconn *cooperative_connect(const char *info,int64_t deadline){
+    return cooperative_connect_poll(__real_PQconnectStart(info),deadline);
+}
+/* Explicit local authentication only. The experimental registered Isekai
+ * path uses the same stock libpq connection state machine with the fixed
+ * operator endpoint. Unsupported options fail closed. */
 static PGconn *dynamic_connect(const char *info,int *selected){
     *selected=0;
     if(!dynamic_pool||!info)return NULL;
@@ -388,7 +392,8 @@ static PGconn *dynamic_connect(const char *info,int *selected){
         *db=option(opts,"dbname"),*pw=option(opts,"password"),*ct=option(opts,"connect_timeout"),*encoding=option(opts,"client_encoding");
     int valid=(!port||!strcmp(port,"5432"))&&ssl&&!strcmp(ssl,"disable")&&
         user&&*user&&strlen(user)<=128&&db&&*db&&strlen(db)<=128&&pw&&*pw&&strlen(pw)<=1024&&
-        decimal(ct,2,10)&&(!encoding||utf8_option(encoding))&&compatible_environment()&&!pr_isekai_cooperative_acquire();
+        decimal(ct,2,10)&&(!encoding||utf8_option(encoding))&&compatible_environment()&&
+        (!pr_isekai_cooperative_acquire()||dynamic_isekai);
     for(PQconninfoOption *p=opts;p->keyword;p++)if(p->val&&
         strcmp(p->keyword,"client_encoding")&&strcmp(p->keyword,"host")&&strcmp(p->keyword,"port")&&
         strcmp(p->keyword,"sslmode")&&strcmp(p->keyword,"user")&&strcmp(p->keyword,"dbname")&&
@@ -402,7 +407,11 @@ static PGconn *dynamic_connect(const char *info,int *selected){
         int kind=pr_pg_dynamic_checkout(user,pw,db,ct,encoding?"UTF8":"",&id,&ptr);
         if(!kind){PQconninfoFree(opts);return __real_PQconnectdb("tensekai_pool_saturated=1");}
         if(kind==1){
-            PGconn *conn=__real_PQconnectdbParams(keys,values,0);
+            int cooperative=dynamic_isekai&&pr_isekai_cooperative_acquire();
+            int64_t deadline=monotonic_ms()+(int64_t)strtol(ct,NULL,10)*1000;
+            PGconn *conn=cooperative?
+                cooperative_connect_poll(__real_PQconnectStartParams(keys,values,0),deadline):
+                __real_PQconnectdbParams(keys,values,0);
             const char *addr=conn?PQhostaddr(conn):NULL;
             int authorized=conn&&PQstatus(conn)==CONNECTION_OK&&addr&&!strcmp(addr,dynamic_host)&&
                 PQuser(conn)&&!strcmp(PQuser(conn),user)&&PQdb(conn)&&!strcmp(PQdb(conn),db)&&
@@ -416,13 +425,13 @@ static PGconn *dynamic_connect(const char *info,int *selected){
             atomic_compare_exchange_strong(&original_processor,&empty,previous);
             PQconninfoFree(opts);
             if(!pr_pg_dynamic_new_done(id,(uintptr_t)conn))return __real_PQconnectdb("tensekai_pool_retired_generation=1");
-            return conn;
+            probe_pg_acquired(conn);return conn;
         }
         PGconn *conn=(PGconn *)ptr;
         if(idle_healthy(conn)&&PQuser(conn)&&!strcmp(PQuser(conn),user)&&PQdb(conn)&&!strcmp(PQdb(conn),db)){
             PQnoticeProcessor original=atomic_load(&original_processor);
             if(original)__real_PQsetNoticeProcessor(conn,original,NULL);
-            pr_pg_dynamic_reused();PQconninfoFree(opts);return conn;
+            probe_pg_acquired(conn);pr_pg_dynamic_reused();PQconninfoFree(opts);return conn;
         }
         int owned=pr_pg_dynamic_begin_release(ptr);
         if(!owned)abort();
@@ -520,6 +529,7 @@ void __wrap_PQfinish(PGconn *conn) {
     if(dynamic_pool){
         int dynamic_owned=pr_pg_dynamic_begin_release((uintptr_t)conn);
         if(dynamic_owned){
+            probe_pg_released(conn);
             size_t id=(size_t)(dynamic_owned<0?-dynamic_owned:dynamic_owned);
             uintptr_t original=(uintptr_t)conn;
             if(dynamic_owned<0){pr_pg_dynamic_return(id,original,0);}

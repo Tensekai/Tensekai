@@ -7,6 +7,7 @@ on:
       - 'src/probe_scheduler.rs'
       - 'src/main.rs'
       - 'src/mysql_wire.rs'
+      - 'native/libpq_probe.c'
       - 'tests/dynamic-db-isekai-maseki.py'
       - '.github/workflows/dynamic-db-isekai-scope.yml'
   workflow_dispatch:
