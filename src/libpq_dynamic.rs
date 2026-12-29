@@ -1,6 +1,6 @@
 //! Dynamic libpq registry with exclusively owned native sessions. All physical connections
 //! are established by libpq with the caller's actual credentials.
-use std::{collections::{HashMap,VecDeque},ffi::{c_char,CStr},os::fd::{AsRawFd,FromRawFd,OwnedFd},sync::{Condvar,Mutex,OnceLock},thread::{self,JoinHandle},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},ffi::{c_char,CStr},os::fd::{AsRawFd,FromRawFd,OwnedFd},sync::{Condvar,Mutex,OnceLock,atomic::{AtomicU64,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
 use aws_lc_rs::hmac;
 use zeroize::Zeroize;
 use tensekai_runtime::db_scope;
@@ -12,11 +12,11 @@ struct Entry{key:Key,generation:u64,retired:bool,idle:Vec<Idle>,active:HashMap<C
 impl Entry{fn empty(&self)->bool{self.idle.is_empty()&&self.active.is_empty()&&self.releasing.is_empty()&&self.pending==0}}
 struct State{
     generation:u64,next:usize,used:usize,keys:HashMap<Key,usize>,entries:HashMap<usize,Entry>,
-    created:u64,reused:u64,resets:u64,discarded:u64,
+    created:u64,resets:u64,discarded:u64,
     reset_pending:VecDeque<(usize,Conn)>,reset_inflight:usize,reset_stop:bool,async_submitted:u64,async_completed:u64,
     waiters:HashMap<u64,OwnedFd>,next_waiter:u64,
 }
-struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>,async_mode:bool,ready:Condvar}
+struct Registry{secret:hmac::Key,max:usize,state:Mutex<State>,async_mode:bool,ready:Condvar,reused:AtomicU64}
 static REGISTRY:OnceLock<Registry>=OnceLock::new();
 static RESETTERS:Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 extern "C"{fn pr_pg_close_physical(conn:usize);fn pr_pg_dynamic_reset_physical(conn:usize)->i32;}
@@ -52,9 +52,9 @@ pub(crate) fn start_resetters()->std::io::Result<()>{
                 // Only native state crosses the queue, with capacity reserved.
                 // The C helper leaves the handle live even after reset failure.
                 let clean=unsafe{pr_pg_dynamic_reset_physical(conn)};
-                pr_pg_dynamic_return(id,conn,clean);
                 let mut s=r.state.lock().expect("dynamic PG reset completion");
                 s.reset_inflight-=1;s.async_completed+=1;
+                return_locked(&mut s,id,conn,clean);
             }
         }){
             Ok(t)=>handles.push(t),
@@ -106,8 +106,8 @@ pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
     if getrandom::getrandom(&mut seed).is_err(){return 0}
     let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
     let async_mode=std::env::var("TENSEKAI_CI_DYNAMIC_DB_ISEKAI").as_deref()==Ok("1")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true");
-    i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),state:Mutex::new(State{
-        generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,reused:0,resets:0,discarded:0,
+    i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),reused:AtomicU64::new(0),state:Mutex::new(State{
+        generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,resets:0,discarded:0,
         reset_pending:VecDeque::new(),reset_inflight:0,reset_stop:false,async_submitted:0,async_completed:0,waiters:HashMap::new(),next_waiter:0,
     })}).is_ok())
 }
@@ -198,7 +198,7 @@ fn key(r:&Registry,scope:db_scope::Scope,fields:&[&[u8]])->Key{
     e.active.insert(conn,Active{birth:Instant::now(),tainted:false});s.created+=1;1
 }
 #[no_mangle] pub extern "C" fn pr_pg_dynamic_reused(){
-    if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){s.reused+=1;}}
+    if let Some(r)=REGISTRY.get(){r.reused.fetch_add(1,Ordering::Relaxed);}
 }
 pub(crate) fn taint(conn:usize)->bool{
     if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){for e in s.entries.values_mut(){if let Some(v)=e.active.get_mut(&conn){v.tainted=true;return true}}}}
@@ -227,22 +227,27 @@ pub(crate) fn wait_lease(conn:usize)->Option<i32>{
 #[no_mangle] pub extern "C" fn pr_pg_dynamic_return(id:usize,original:usize,clean:i32){
     let Some(r)=REGISTRY.get()else{close(original);return};
     let Ok(mut s)=r.state.lock()else{close(original);return};
+    return_locked(&mut s,id,original,clean);
+}
+// Single publication lock: reset completion accounting and the acknowledged
+// idle/discard transition are committed together.
+fn return_locked(s:&mut State,id:usize,original:usize,clean:i32){
     let Some(e)=s.entries.get_mut(&id)else{close(original);std::process::abort()};
     let birth=e.releasing.remove(&original).unwrap_or_else(||std::process::abort());
     if clean!=0&&!e.retired&&e.generation==db_scope::observer_generation()&&birth.elapsed()<Duration::from_secs(300){
         e.idle.push(Idle{conn:original,birth,since:Instant::now()});s.resets+=1;
     }else{
-        close(original);dec(&mut s,1);s.discarded+=1;
-        remove_empty(&mut s);
+        close(original);dec(s,1);s.discarded+=1;
+        remove_empty(s);
     }
-    wake_waiters(&s);
+    wake_waiters(s);
 }
 pub(crate) fn shutdown(){
     stop_resetters();
     if let Some(r)=REGISTRY.get(){if let Ok(mut s)=r.state.lock(){
         let used=s.used;
         align(&mut s,0);
-        println!("PG_DYNAMIC_CLASSIC_STATS physical_at_shutdown={} created={} reused={} reset={} discarded={} drained={}",used,s.created,s.reused,s.resets,s.discarded,s.used==0);
+        println!("PG_DYNAMIC_CLASSIC_STATS physical_at_shutdown={} created={} reused={} reset={} discarded={} drained={}",used,s.created,r.reused.load(Ordering::Relaxed),s.resets,s.discarded,s.used==0);
         println!("PG_DYNAMIC_ASYNC_RESET submitted={} completed={} pending={} inflight={} waiters={}",s.async_submitted,s.async_completed,s.reset_pending.len(),s.reset_inflight,s.waiters.len());
         assert_eq!(s.async_submitted,s.async_completed);assert!(s.reset_pending.is_empty()&&s.reset_inflight==0&&s.waiters.is_empty());
         assert_eq!(s.used,0,"automatic PG physical sessions not drained");

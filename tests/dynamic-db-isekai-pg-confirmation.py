@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix='tensekai-ise-paired-vendor-') as tmp:
     for delay in ((0,) if engine=='ping' else (0,5000)):
         try:
             if delay:sp.check_call(['bash',str(ROOT/'scripts/probe-db-delay.sh'),'apply',engine,str(delay)])
-            for concurrency in ((16,) if delay==0 else (64,)):
+            for concurrency in ((16,64) if delay==0 else (64,)):
                 for trial,order in enumerate(itertools.permutations(modes)):
                     for mode in order:
                         row=run(mode,f'{engine}-{delay}-{concurrency}-{trial}-{mode}',delay,concurrency,template)

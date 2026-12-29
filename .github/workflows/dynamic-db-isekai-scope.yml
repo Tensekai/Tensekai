@@ -4,6 +4,7 @@ on:
     branches: [experiment/native-database-endpoints-isekai]
     paths:
       - 'src/db_scope.rs'
+      - 'src/libpq_dynamic.rs'
       - 'src/probe_scheduler.rs'
       - 'src/main.rs'
       - 'src/mysql_wire.rs'
