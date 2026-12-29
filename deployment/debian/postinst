@@ -69,7 +69,7 @@ if [ "$fresh" = 1 ]; then
             install -d -m 0755 "$p"
         fi
     done
-    for p in /var/www/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/runtimes /etc/tensekai/master.toml; do
+    for p in /var/www/tensekai /etc/tensekai/sites /etc/tensekai/tls /etc/tensekai/runtimes /etc/tensekai/kamisho.toml /etc/tensekai/master.toml; do
         if exists "$p"; then fail "default-site path already exists: $p"; fi
     done
     if getent passwd tensekai-default >/dev/null || getent group tensekai-default >/dev/null; then
@@ -132,7 +132,7 @@ EOF
     chown 0:"$site_gid" "$default/initial.toml"
     chmod 0640 "$default/initial.toml"
     (set -C; printf '%s\n' initial.toml > "$default/current")
-    (set -C; cat > /etc/tensekai/master.toml <<EOF
+    (set -C; cat > /etc/tensekai/kamisho.toml <<EOF
 # Primary Tensekai HTTP service. Enable HTTPS explicitly with approved TLS.
 # Configuration is generated once, never replaced by package upgrades.
 listen = "0.0.0.0:80"
@@ -165,7 +165,7 @@ generation_memory_mib = 512
 generation_pids_max = 64
 EOF
     )
-    chmod 0600 /etc/tensekai/master.toml "$default/current"
+    chmod 0600 /etc/tensekai/kamisho.toml "$default/current"
     (set -C; cat > /etc/tensekai/tls/README <<'EOF'
 HTTPS is deliberately not activated by package installation.
 Configure an approved certificate/private key and the public TLS / HTTP

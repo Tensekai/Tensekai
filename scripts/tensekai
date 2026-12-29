@@ -9,7 +9,7 @@ Tensekai — public CLI
   tensekai reset  # run from the writable application Madosho root
   tensekai run [APP PORT THREADS INFLIGHT | --config PATH]
   tensekai serve --config PATH
-  tensekai host --config MASTER_TOML
+  tensekai host --config KAMISHO_TOML
   tensekai process [--state-dir PATH] list|save
   tensekai process [--state-dir PATH] start --site HOST --name NAME --cwd PATH [OPTIONS] -- EXECUTABLE [ARGS ...]
   tensekai process [--state-dir PATH] start|stop|restart|status|delete --site HOST --name NAME

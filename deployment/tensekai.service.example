@@ -4,7 +4,8 @@
 [Unit]
 Description=Tensekai isolated PHP host
 After=network.target
-ConditionPathExists=/etc/tensekai/master.toml
+ConditionPathExists=|/etc/tensekai/kamisho.toml
+ConditionPathExists=|/etc/tensekai/master.toml
 
 [Service]
 Type=notify
@@ -14,7 +15,7 @@ User=root
 Group=root
 Slice=system.slice
 Delegate=cpu memory pids
-ExecStart=/opt/tensekai/current/tensekai-kami systemd-host --config /etc/tensekai/master.toml
+ExecStart=/opt/tensekai/current/tensekai-kami systemd-host --config /etc/tensekai/kamisho.toml
 Restart=on-failure
 RestartSec=2s
 KillMode=mixed
