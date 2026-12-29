@@ -602,7 +602,7 @@ fn serve_inner(path:&Path,notify:bool)->Result<()>{
             if !mysql.rsa_public_key.is_absolute(){return Err("database RSA public key requires an absolute protected path".into())}
             protected(&mysql.rsa_public_key,false)?;
             let pem=read_toml(&mysql.rsa_public_key)?;
-            if pem.len()>8192||!pem.starts_with("-----BEGIN PUBLIC KEY-----"){return Err("invalid database RSA public key".into())}
+            if pem.len()>8192||pem.as_bytes().contains(&0)||!pem.starts_with("-----BEGIN PUBLIC KEY-----"){return Err("invalid database RSA public key".into())}
         }
     }else if cfg.sites.iter().any(|site|site.database_limits.is_some()){
         return Err("database limits require operator pool policy".into())
