@@ -105,7 +105,7 @@ pub(crate) fn enabled()->bool{REGISTRY.get().is_some()}
     let mut seed=[0u8;32];
     if getrandom::getrandom(&mut seed).is_err(){return 0}
     let secret=hmac::Key::new(hmac::HMAC_SHA256,&seed);seed.zeroize();
-    let async_mode=crate::db_scope::cooperative_mode();
+    let async_mode=db_scope::cooperative_mode();
     i32::from(REGISTRY.set(Registry{secret,max,async_mode,ready:Condvar::new(),capacity:Condvar::new(),reused:AtomicU64::new(0),state:Mutex::new(State{
         generation:0,next:1000,used:0,keys:HashMap::new(),entries:HashMap::new(),created:0,resets:0,discarded:0,
         reset_pending:VecDeque::new(),reset_inflight:0,reset_stop:false,async_submitted:0,async_completed:0,waiters:HashMap::new(),next_waiter:0,classic_waiters:0,
