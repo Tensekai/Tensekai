@@ -1,0 +1,16 @@
+name: Qualify corrected AlmaLinux and CentOS PGO builders
+on:
+  push:
+    branches: [experiment/native-linux-release-matrix]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    uses: ./.github/workflows/enterprise-native-pgo-ci.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+      rust_toolchain: '1.100.1'
+      php_version: '8.5.14'
+      php_sha256: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'

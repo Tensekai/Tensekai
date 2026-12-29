@@ -1,7 +1,5 @@
 name: Qualify native Linux PGO builds on default PHP
 on:
-  push:
-    branches: [experiment/native-linux-release-matrix]
   workflow_dispatch:
 permissions:
   contents: read

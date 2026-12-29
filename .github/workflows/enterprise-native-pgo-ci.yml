@@ -1,0 +1,143 @@
+name: Exact enterprise native PGO candidate retry
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: true
+      rust_toolchain:
+        type: string
+        required: true
+      artifact_suffix:
+        type: string
+        default: ''
+      php_version:
+        type: string
+        default: '8.5.14'
+      php_sha256:
+        type: string
+        default: '1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-pgo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: almalinux9
+            dockerfile: packaging/native-distro/Alma9.PGO.Dockerfile
+            native_wrk: true
+          - distro: almalinux10
+            dockerfile: packaging/native-distro/Alma10.PGO.Dockerfile
+            native_wrk: true
+          - distro: centos-stream9
+            dockerfile: packaging/native-distro/CentOS9.PGO.Dockerfile
+            native_wrk: true
+          - distro: centos-stream10
+            dockerfile: packaging/native-distro/CentOS10.PGO.Dockerfile
+            native_wrk: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-symfony
+          ref: ${{ (startsWith(inputs.php_version, '8.1.') || startsWith(inputs.php_version, '8.2.') || startsWith(inputs.php_version, '8.3.') || startsWith(inputs.php_version, '8.4.')) && '848a8b0cb2ef27fcd39c4d67469482360a38351f' || 'cd224ecd3b0ef20dbfd625c4b37e335d88efbfef' }}
+          path: _training_adapter
+          persist-credentials: false
+      - name: Independently verify source, compiler and exact locked inputs
+        env:
+          CORE: ${{ inputs.candidate_sha }}
+          TOOLCHAIN: ${{ inputs.rust_toolchain }}
+          PHP_VERSION: ${{ inputs.php_version }}
+          PHP_SHA: ${{ inputs.php_sha256 }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          DISTRO: ${{ matrix.distro }}
+          NATIVE_WRK: ${{ matrix.native_wrk == true }}
+        run: |
+          set -euo pipefail
+          test "$CORE" = "$GITHUB_SHA"
+          [[ "$TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PHP_VERSION" =~ ^8\.[1-6]\.[0-9]+$ && "$PHP_SHA" =~ ^[0-9a-f]{64}$ ]]
+          git ls-files --error-unmatch Cargo.lock master/Cargo.lock engine/isekai-memory/http/Cargo.lock
+          bash -n scripts/probe-product-pgo.sh
+          bash scripts/verify-php-upstream.sh "$PHP_VERSION" "$PHP_SHA" verified
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --component llvm-tools-preview
+          sysroot=$(rustc +"$TOOLCHAIN" --print sysroot)
+          test -x "$sysroot/bin/rustc"
+          test -x "$sysroot/lib/rustlib/$(rustc +"$TOOLCHAIN" -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
+          printf '%s\n' "$sysroot" > "$RUNNER_TEMP/native-rust-sysroot"
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y wrk
+          mkdir -p .ci-tools results
+          cp -L "$(command -v composer)" .ci-tools/composer
+          chmod 0555 .ci-tools/composer
+          if [[ "$NATIVE_WRK" == true ]]; then
+            load_tool=/usr/bin/wrk
+          else
+            cp -L "$(command -v wrk)" .ci-tools/wrk
+            chmod 0555 .ci-tools/wrk
+            sha256sum .ci-tools/wrk > results/wrk-binary.txt
+            load_tool=/opt/bench-tools/wrk
+          fi
+          rustc +"$TOOLCHAIN" -Vv > results/rust-toolchain.txt
+          sha256sum Cargo.lock master/Cargo.lock engine/isekai-memory/http/Cargo.lock > results/lock-digests.txt
+          docker build --pull -f "$DOCKERFILE" -t "tensekai-native-pgo:$DISTRO" packaging/native-distro
+          docker image inspect "tensekai-native-pgo:$DISTRO" > results/builder-image.json
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --volume "$PWD/.ci-tools:/opt/bench-tools:ro" --volume "$PWD/scripts/native-pgo-load-smoke.sh:/opt/native-pgo-load-smoke.sh:ro" --volume "$PWD/benchmarks/wrk.lua:/opt/bench-wrk.lua:ro" "tensekai-native-pgo:$DISTRO" bash /opt/native-pgo-load-smoke.sh "$load_tool" /opt/bench-wrk.lua | tee results/wrk-native-preflight.txt
+      - name: Use the previously qualified exact-engine local Isekai profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(docker version --format '{{.Server.Version}}' | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*$/\1/')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for tag in "docker-v$version" "v$version"; do
+            if gh api "repos/moby/moby/git/ref/tags/$tag" > results/moby-ref.json 2>/dev/null; then break; fi
+          done
+          sha=$(jq -r .object.sha results/moby-ref.json)
+          type=$(jq -r .object.type results/moby-ref.json)
+          if [[ "$type" == tag ]]; then sha=$(gh api "repos/moby/moby/git/tags/$sha" --jq 'select(.object.type=="commit")|.object.sha'); else test "$type" = commit; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for path in vendor/github.com/moby/profiles/seccomp/default.json profiles/seccomp/default.json; do
+            if gh api "repos/moby/moby/contents/$path?ref=$sha" --jq '.content' | base64 -d > results/default-seccomp.json && test -s results/default-seccomp.json; then break; fi
+          done
+          printf '%s\n' "$version $sha $path" > results/seccomp-source.txt
+          printf '%s\n' '#include <fcntl.h>' '#include <stdio.h>' '#include <linux/userfaultfd.h>' 'int main(void){printf("%u\n",O_CLOEXEC|O_NONBLOCK|UFFD_USER_MODE_ONLY);}' > "$RUNNER_TEMP/native-flags.c"
+          cc "$RUNNER_TEMP/native-flags.c" -o "$RUNNER_TEMP/native-flags"
+          python3 packaging/docker/seccomp-profile.py results/default-seccomp.json results/isekai-seccomp.json "$("$RUNNER_TEMP/native-flags")"
+      - name: Native PGO training and build, no Docker socket or host privileges
+        env:
+          PHP_VERSION: ${{ inputs.php_version }}
+          PHP_SHA: ${{ inputs.php_sha256 }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          docker run -d --name tensekai-native-training --network host -e POSTGRES_USER=tensekai_ci -e POSTGRES_PASSWORD=tensekai-runtime-ci-test-only -e POSTGRES_DB=tensekai_ci -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c listen_addresses=127.0.0.1 -c port=15432
+          trap 'docker rm -f tensekai-native-training >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do docker exec tensekai-native-training pg_isready -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci && break; sleep 1; done
+          docker exec -e PGPASSWORD=tensekai-runtime-ci-test-only tensekai-native-training psql -w -h 127.0.0.1 -p 15432 -U tensekai_ci -d tensekai_ci -Atc 'SELECT 1'
+          sysroot=$(cat "$RUNNER_TEMP/native-rust-sysroot")
+          docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --security-opt "seccomp=$PWD/results/isekai-seccomp.json" \
+            --user "$(id -u):$(id -g)" --volume "$PWD:/work" --volume "$sysroot:/opt/tensekai-rust:ro" --workdir /work \
+            -e HOME=/tmp -e RUNNER_TEMP=/tmp -e CARGO_HOME=/tmp/native-cargo -e GITHUB_ACTIONS=true -e TENSEKAI_PGO_NATIVE_BUILD=1 -e TENSEKAI_PGO_EXTERNAL_TRAIN_DB=1 \
+            -e TENSEKAI_PHP_VERSION="$PHP_VERSION" -e TENSEKAI_PHP_SHA256="$PHP_SHA" -e TENSEKAI_PHP_SOURCE_ARCHIVE=/work/verified/php.tar.xz \
+            "tensekai-native-pgo:$DISTRO" bash -c 'set -euo pipefail; export PATH=/opt/tensekai-rust/bin:/work/.ci-tools:$PATH; rustc -Vv; cargo -V; bash scripts/probe-product-pgo.sh; TENSEKAI_CORE_ARTIFACT="$PWD/benchmark-results/probe-product-pgo/runtime" bash scripts/build.sh; cmp dist/tensekai-linux-x86_64/tensekai-runtime benchmark-results/probe-product-pgo/runtime/tensekai-runtime; test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$TENSEKAI_PHP_VERSION"; (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)'
+          sha256sum -c results/lock-digests.txt
+          jq -e --arg sha "$GITHUB_SHA" '.release==$sha' dist/tensekai-linux-x86_64/release-manifest.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pgo-${{ matrix.distro }}${{ inputs.artifact_suffix }}
+          path: |
+            dist/tensekai-linux-x86_64.tar.gz
+            dist/tensekai-linux-x86_64.tar.gz.sha256
+            results
+            benchmark-results/probe-product-pgo/*.txt
+            benchmark-results/probe-product-pgo/*.log
+            benchmark-results/probe-product-pgo/training-composer.lock
+          if-no-files-found: warn
