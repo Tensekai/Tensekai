@@ -130,7 +130,8 @@ Inspired by Japanese isekai anime, where a character is reincarnated into anothe
 | **Tensekai** (転世界) | The whole server and runtime |
 | **Isekai** (異世界) | An isolated PHP execution context, with its own context and Fiber |
 | **Tensei** (転生) | Request admission, execution and renewal of the Isekai |
-| **Kami** (神) | The supervisor that manages sites and application lifecycles |
+| **Kami** (神) | The supervisor that manages Sekai and application lifecycles |
+| **Sekai** (世界) | A managed, isolated hosting space (site/satellite), with its own domain(s), worker identity and resource limits. Distinct from an Isekai execution context. |
 | **Kamisho** (神書) | Kami’s protected server-wide TOML configuration (`master.toml` in the published v0.3.0 packages) |
 | **Madosho** (魔導書) | The private application configuration file, with no extension |
 | **Madosho.rules** | Optional HTTP rewrite and cache rules for an application |
@@ -153,7 +154,7 @@ A single site can serve ordinary PHP, static assets and separate Isekai applicat
 
 ## Get started
 
-The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable satellites for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (distribution revision `0.3.0-2`) (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. The [notice-corrected distribution revision](https://github.com/Tensekai/Tensekai/releases/tag/dist-v0.3.0-r2) provides signed-checksum standalone, AppImage, RPM and Arch artifacts without changing the originally published v0.3.0 payload. Inclusion in official distribution package repositories is separate.
+The standard Linux installation is Tensekai as the primary web server, with Kami, a generated default virtual host and document root, and configurable Sekai (managed sites) for additional domains. The signed Tensekai APT repository now provides the qualified **v0.3.0** package (distribution revision `0.3.0-2`) (PHP 8.5.14) for Ubuntu 24.04 LTS (noble) and 26.04 LTS (resolute) on amd64. Installation does not start the service automatically. The [notice-corrected distribution revision](https://github.com/Tensekai/Tensekai/releases/tag/dist-v0.3.0-r2) provides signed-checksum standalone, AppImage, RPM and Arch artifacts without changing the originally published v0.3.0 payload. Inclusion in official distribution package repositories is separate.
 
 ### Ubuntu APT installation
 

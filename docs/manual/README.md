@@ -6,7 +6,7 @@ This manual documents stable v0.3.0 and its exact qualified runtime. Historical 
 |---|---|
 | [Quick start](quick-start.md) | Verified archive, layout, Classic and Isekai, Kami and deploy |
 | [Runtime glossary](runtime-glossary.md) | Names, architecture and safety boundaries |
-| [How Tensekai works](runtime-architecture.md) | Diagrams: Kami, Maseki, Tensei, Kage and request lifecycle |
+| [How Tensekai works](runtime-architecture.md) | Diagrams: Kami, Sekai, Maseki, Tensei, Kage and request lifecycle |
 | [Madosho](madosho.md) | Complete private application declaration |
 | [TOML configuration](configuration.md) | Worker, Kami, catalog, TLS, limits and policy settings |
 | [Performance and memory tuning](tuning.md) | CPU threads, Isekai, verification, latency, RAM and pool sizing |
