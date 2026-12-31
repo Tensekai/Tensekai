@@ -32,6 +32,12 @@ jobs:
             for f in crt1.o Scrt1.o crti.o crtn.o; do p=$(gcc -print-file-name="$f"); echo "$p"; readelf -n "$p" || true; done
             readelf -n /lib/x86_64-linux-gnu/libc.so.6
           } 2>&1 | tee results/toolchain.txt
+      - name: Verify baseline Ubuntu 26 container and its package architecture
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 ubuntu:26.04
+          docker image inspect ubuntu:26.04 > results/baseline-image.json
+          docker run --rm ubuntu:26.04 bash -c 'set -euo pipefail; cat /etc/os-release; dpkg --print-architecture; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential binutils; gcc -Q --help=target | grep -E "march=|mtune="; printf "int main(void){return 0;}\n" >/tmp/baseline.c; gcc -O2 -march=x86-64 -mtune=generic /tmp/baseline.c -o /tmp/baseline; readelf -n /tmp/baseline; if readelf -n /tmp/baseline | grep -Eq "x86-64-v[234]"; then exit 1; fi; /tmp/baseline' | tee results/baseline-container.txt
       - uses: actions/download-artifact@v4
         with:
           name: ubuntu26-managed-php-8.4.29
@@ -41,7 +47,7 @@ jobs:
       - name: Inspect actual qualified archive and the linked library baseline
         run: |
           set -euo pipefail
-          (cd previous; sha256sum -c '*.sha256') || (cd previous; sha256sum -c runtime-php-8.4.29-linux-x86_64-ubuntu26.04.tar.gz.sha256)
+          (cd previous; sha256sum -c runtime-php-8.4.29-linux-x86_64-ubuntu26.04.tar.gz.sha256)
           tar -xzf previous/runtime-php-8.4.29-linux-x86_64-ubuntu26.04.tar.gz -C previous
           d=previous/runtime-php-8.4.29-linux-x86_64
           for f in php-cli runtime opcache.so; do echo "=== $f ==="; readelf -n "$d/$f"; ldd "$d/$f"; done | tee results/package.txt
