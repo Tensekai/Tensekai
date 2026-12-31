@@ -40,13 +40,19 @@ esac
 "$tmp/php-cli" -n -r 'exit(PHP_SAPI === "cli" && PHP_ZTS && PHP_VERSION === $argv[1] ? 0 : 1);' -- "$version"
 "$tmp/runtime" --ini-defaults > "$tmp/native-defaults.txt"
 python3 - "$tmp" "$version" <<'PY'
-import hashlib,pathlib,sys
+import hashlib,pathlib,re,subprocess,sys
 p=pathlib.Path(sys.argv[1]);version=sys.argv[2]
 values=dict(line.split("=",1) for line in (p/"native-defaults.txt").read_text().splitlines())
 keys=("memory_limit","max_execution_time","max_input_time","max_input_vars","post_max_size",
       "upload_max_filesize","max_file_uploads","date.timezone","precision","serialize_precision",
       "display_errors","log_errors")
 assert all(k in values for k in keys), "native portable defaults missing"
+# PHP 8.1 leaves date.timezone empty while its effective default is UTC.
+# Preserve the real effective value; validate the final portable INI below.
+if values["date.timezone"] == "":
+    effective=subprocess.check_output([str(p/"php-cli"),"-n","-r","echo date_default_timezone_get();"],text=True).strip()
+    assert re.fullmatch(r"[A-Za-z0-9_+/-]{1,128}",effective), "invalid effective PHP timezone"
+    values["date.timezone"]=effective
 for k in ("display_errors","log_errors"):
     v=values[k].lower()
     assert v in ("","0","1","off","on","true","false"), (k,v)

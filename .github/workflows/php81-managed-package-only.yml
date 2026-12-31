@@ -1,0 +1,76 @@
+name: PHP 8.1 managed package from the qualified PGO artifact
+on:
+  push:
+    branches: [experiment/ubuntu26-runtime-catalog]
+    paths: ['.github/workflows/php81-managed-package-only.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 120271f124f437e35740e7d21dedf000a6611bb7
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: packaging-revision
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: php-minor-pgo-package-8.1.34
+          path: previous
+          run-id: 52886478184
+          github-token: ${{ github.token }}
+      - name: Verify original binary hashes and package without rebuilding
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          p=$(find previous -name tensekai-linux-x86_64.tar.gz -type f -print -quit)
+          test -n "$p"
+          (cd "$(dirname "$p")"; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          mkdir extracted; tar -xzf "$p" -C extracted
+          d="$PWD/extracted/tensekai-linux-x86_64"
+          test "$(jq -r .release "$d/release-manifest.json")" = "$(git rev-parse HEAD)"
+          (cd "$d"; sha256sum -c release-manifest.sha256)
+          sums=$(find previous -path '*/runtime/SHA256SUMS' -type f -print -quit)
+          test -n "$sums"
+          original="$(dirname "$sums")"
+          mkdir verified-runtime
+          cp "$d/tensekai-runtime" verified-runtime/tensekai-runtime
+          cp "$d/php-cli" verified-runtime/php
+          cp "$d/opcache.so" verified-runtime/opcache.so
+          cp "$original/"{core-sha.txt,php-version.txt,php-source-sha256.txt} verified-runtime/
+          grep -E '^[0-9a-f]{64}  (tensekai-runtime|php|opcache\.so|core-sha\.txt|php-version\.txt|php-source-sha256\.txt)$' "$sums" > verified-runtime/SHA256SUMS
+          test "$(wc -l < verified-runtime/SHA256SUMS)" = 6
+          (cd verified-runtime; sha256sum -c SHA256SUMS)
+          test "$(cat verified-runtime/php-source-sha256.txt)" = ffa9e0982e82eeaea848f57687b425ed173aa278fe563001310ae2638db5c251
+          cp packaging-revision/scripts/package-runtime.sh scripts/package-runtime.sh
+          mkdir managed-release
+          sha256sum scripts/package-runtime.sh > managed-release/packaging-script.sha256
+          git -C packaging-revision rev-parse HEAD > managed-release/packaging-revision.txt
+          TENSEKAI_CORE_ARTIFACT="$root/verified-runtime" bash scripts/package-runtime.sh 8.1.34
+          package=runtime-php-8.1.34-linux-x86_64
+          (cd "dist/$package"; sha256sum -c manifest.sha256)
+          sha=$(cut -d' ' -f1 "dist/$package/manifest.sha256")
+          "$d/tensekai" package check "$root/dist/$package/manifest.toml" "$sha"
+          grep -Fx 'date.timezone=UTC' "dist/$package/defaults.ini"
+          for file in runtime php-cli opcache.so; do
+            ldd "dist/$package/$file"
+            ! ldd "dist/$package/$file" | grep -q 'not found'
+            ! readelf -n "dist/$package/$file" | grep -Eq 'x86 ISA needed:.*x86-64-v[234]'
+          done
+          tar -C dist -czf "managed-release/$package-ubuntu26.04.tar.gz" "$package"
+          (cd managed-release; sha256sum "$package-ubuntu26.04.tar.gz" > "$package-ubuntu26.04.tar.gz.sha256")
+          git rev-parse HEAD > managed-release/core-sha.txt
+          printf '%s\n' 26.04 > managed-release/ubuntu-version.txt
+          cp verified-runtime/SHA256SUMS managed-release/original-runtime.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu26-amd64-baseline-managed-php-8.1.34
+          path: managed-release/
+          if-no-files-found: error
