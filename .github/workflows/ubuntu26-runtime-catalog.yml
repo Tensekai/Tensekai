@@ -1,0 +1,156 @@
+name: Ubuntu 26.04 native PHP runtime catalog qualification (unpublished)
+on:
+  push:
+    branches: [experiment/ubuntu26-runtime-catalog]
+    paths: ['.github/workflows/ubuntu26-runtime-catalog.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '8.1.34'
+            sha256: 'ffa9e0982e82eeaea848f57687b425ed173aa278fe563001310ae2638db5c251'
+          - version: '8.2.37'
+            sha256: 'aa378de49f461ec66f17e9f6ed6df755452744680fad67275df60e70b40c4263'
+          - version: '8.3.38'
+            sha256: 'c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415'
+          - version: '8.4.29'
+            sha256: 'f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47'
+          - version: '8.6.1'
+            sha256: '0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TENSEKAI_PHP_VERSION: ${{ matrix.version }}
+      TENSEKAI_PHP_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Tensekai/adapter-php
+          ref: aee801513a92e74b4a7b48fa52eb77279316e627
+          path: _php_maseki
+          persist-credentials: false
+      - name: Verify official signed PHP source and prepare toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          bash scripts/verify-php-upstream.sh "$TENSEKAI_PHP_VERSION" "$TENSEKAI_PHP_SHA256" "$PWD/verified"
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y build-essential pkg-config autoconf bison re2c curl xz-utils libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libicu-dev libpq-dev libzip-dev libjpeg-dev libpng-dev libfreetype6-dev libsodium-dev libsqlite3-dev zlib1g-dev binutils wrk iproute2 time
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools-preview
+          rustup component add llvm-tools-preview
+          go build -trimpath -o "$RUNNER_TEMP/drained-http" benchmarks/feature-cost-drained.go
+      - name: Build and verify the actual PGO release candidate
+        id: package
+        run: |
+          set -euo pipefail
+          export TENSEKAI_PHP_SOURCE_ARCHIVE="$PWD/verified/php.tar.xz"
+          bash scripts/build.sh
+          runtime=benchmark-results/probe-product-pgo/runtime
+          test "$(cat "$runtime/core-sha.txt")" = "$GITHUB_SHA"
+          test "$(cat "$runtime/php-version.txt")" = "$TENSEKAI_PHP_VERSION"
+          test "$(cat "$runtime/php-source-sha256.txt")" = "$TENSEKAI_PHP_SHA256"
+          (cd "$runtime"; sha256sum -c SHA256SUMS)
+          cmp "$runtime/tensekai-runtime" dist/tensekai-linux-x86_64/tensekai-runtime
+          cmp "$runtime/php" dist/tensekai-linux-x86_64/php-cli
+          python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/tensekai-runtime dist/tensekai-linux-x86_64/tensekai-kami dist/tensekai-linux-x86_64/php-cli
+          if test -f dist/tensekai-linux-x86_64/opcache.so; then
+            python3 scripts/check-product-name.py dist/tensekai-linux-x86_64/opcache.so
+            cmp "$runtime/opcache.so" dist/tensekai-linux-x86_64/opcache.so
+            test "$(sha256sum dist/tensekai-linux-x86_64/opcache.so | cut -d' ' -f1)" = "$(jq -r '.files["opcache.so"].sha256' dist/tensekai-linux-x86_64/release-manifest.json)"
+          fi
+          test "$(dist/tensekai-linux-x86_64/tensekai-runtime --php-version)" = "$TENSEKAI_PHP_VERSION"
+          (cd dist; sha256sum -c tensekai-linux-x86_64.tar.gz.sha256)
+          (cd dist/tensekai-linux-x86_64; sha256sum -c release-manifest.sha256)
+          sha=$(cut -d' ' -f1 dist/tensekai-linux-x86_64/release-manifest.sha256)
+          dist/tensekai-linux-x86_64/tensekai installer check "$PWD/dist/tensekai-linux-x86_64" "$sha"
+          printf '%s\n' 'PHP GCC PGO + Rust LLVM PGO + ThinLTO; unpublished candidate' > results/build-profile.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: php-minor-pgo-package-${{ matrix.version }}
+          path: |
+            dist/tensekai-linux-x86_64.tar.gz
+            dist/tensekai-linux-x86_64.tar.gz.sha256
+            benchmark-results/probe-product-pgo/runtime/SHA256SUMS
+            benchmark-results/probe-product-pgo/runtime/core-sha.txt
+            benchmark-results/probe-product-pgo/runtime/php-version.txt
+            benchmark-results/probe-product-pgo/runtime/php-source-sha256.txt
+            results/build-profile.txt
+            benchmark-results/probe-product-pgo/*.txt
+            benchmark-results/probe-product-pgo/training-composer.lock
+          if-no-files-found: error
+      - name: Test actual public Classic and registered Isekai entrypoint
+        run: |
+          set -euo pipefail
+          python3 -u tests/production-classic-discovery.py "$PWD/dist/tensekai-linux-x86_64" > results/classic.log 2>&1 || { tail -100 results/classic.log; exit 1; }
+          python3 -u tests/php-minor-production-smoke.py "$PWD/dist/tensekai-linux-x86_64" "$TENSEKAI_PHP_VERSION" "$PWD/results/production-smoke" "$PWD/_php_maseki"
+      - name: Real MySQL pool and cooperative SQL wait
+        if: always() && steps.package.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p results/mysql
+          trap 'docker rm -f tensekai-plain-db >/dev/null 2>&1 || true' EXIT
+          python3 engine/isekai-memory/plain-php-db.py mysql results/mysql
+          pool_rc=0
+          python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime mysql results/mysql/pool || pool_rc=$?
+          scheduler_rc=0
+          TENSEI_REGISTERED_ADAPTER=1 TENSEI_REGISTERED_METADATA=1 python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime results/mysql/scheduler mysql 1 || scheduler_rc=$?
+          test "$pool_rc" = 0 && test "$scheduler_rc" = 0
+      - name: Real PostgreSQL pool and cooperative SQL wait
+        if: always() && steps.package.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p results/pgsql
+          trap 'docker rm -f tensekai-plain-db >/dev/null 2>&1 || true' EXIT
+          python3 engine/isekai-memory/plain-php-db.py pgsql results/pgsql
+          pool_rc=0
+          python3 -u tests/probe_owner_db.py dist/tensekai-linux-x86_64/tensekai-runtime pgsql results/pgsql/pool || pool_rc=$?
+          scheduler_rc=0
+          TENSEI_REGISTERED_ADAPTER=1 TENSEI_REGISTERED_METADATA=1 python3 -u tests/probe_scheduler.py dist/tensekai-linux-x86_64/tensekai-runtime results/pgsql/scheduler pgsql 1 || scheduler_rc=$?
+          test "$pool_rc" = 0 && test "$scheduler_rc" = 0
+      - name: Package only the fully qualified native runtime for the Kami catalog
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$VERSION_ID" = 26.04
+          runtime="$PWD/benchmark-results/probe-product-pgo/runtime"
+          TENSEKAI_CORE_ARTIFACT="$runtime" bash scripts/package-runtime.sh "$TENSEKAI_PHP_VERSION"
+          package="runtime-php-$TENSEKAI_PHP_VERSION-linux-x86_64"
+          (cd "dist/$package"; sha256sum -c manifest.sha256)
+          for file in runtime php-cli opcache.so; do
+            if test -f "dist/$package/$file"; then
+              ldd "dist/$package/$file"
+              if ldd "dist/$package/$file" | grep -q 'not found'; then exit 1; fi
+            fi
+          done
+          mkdir -p managed-release
+          tar -C dist -czf "managed-release/$package-ubuntu26.04.tar.gz" "$package"
+          (cd managed-release; sha256sum "$package-ubuntu26.04.tar.gz" > "$package-ubuntu26.04.tar.gz.sha256")
+          printf '%s\n' "$GITHUB_SHA" > managed-release/core-sha.txt
+          printf '%s\n' "$VERSION_ID" > managed-release/ubuntu-version.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu26-managed-php-${{ matrix.version }}
+          path: managed-release/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-minor-pgo-evidence-${{ matrix.version }}
+          path: |
+            results
+            benchmark-results/probe-product-pgo/*.*
+            benchmark-results/probe-product-pgo/*/*.log
+            benchmark-results/probe-product-pgo/*/*.json
+            verified/php-version.txt
+            verified/php-source-sha256.txt
+            verified/signature-status.txt
+          if-no-files-found: warn
