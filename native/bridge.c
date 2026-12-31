@@ -1987,7 +1987,13 @@ static bool pr_discardable_closure(zend_object *obj){
        (fn->common.fn_flags&ZEND_ACC_FAKE_CLOSURE)||
        fn->op_array.static_variables)return false;
     zval holder;ZVAL_OBJ(&holder,obj);
+#if PHP_VERSION_ID >= 80600
+    // PHP 8.6 exposes the actual bound object pointer (NULL if unbound).
+    // Test the same invariant without treating a zend_object as a zval.
+    return zend_get_closure_this_ptr(&holder)==NULL;
+#else
     return Z_TYPE_P(zend_get_closure_this_ptr(&holder))==IS_UNDEF;
+#endif
 }
 static int pr_plain_restore_walk(zval *v,unsigned depth,size_t *budget,zend_object **ancestors,unsigned n){
     if(!*budget||depth>16)return 0;
