@@ -1,0 +1,52 @@
+name: Ubuntu 26.04 distribution CPU baseline diagnostic
+on:
+  push:
+    branches: [experiment/ubuntu26-runtime-catalog]
+    paths: ['.github/workflows/ubuntu26-cpu-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - name: Compare installed toolchain and explicit architecture flags
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          {
+            cat /etc/os-release
+            dpkg --print-architecture
+            dpkg-query -W libc6 libc6-dev gcc gcc-15 gcc-16 || true
+            gcc -v
+            gcc -Q --help=target | grep -E 'march=|mtune='
+            printf '#include <stdio.h>\nint main(void){return puts("baseline")<0;}\n' > /tmp/baseline.c
+            for arch in default x86-64 x86-64-v2; do
+              flags=(); if test "$arch" != default; then flags=("-march=$arch" -mtune=generic); fi
+              gcc -O2 "${flags[@]}" /tmp/baseline.c -o "results/$arch"
+              echo "=== $arch ==="
+              readelf -n "results/$arch"
+            done
+            for f in crt1.o Scrt1.o crti.o crtn.o; do p=$(gcc -print-file-name="$f"); echo "$p"; readelf -n "$p" || true; done
+            readelf -n /lib/x86_64-linux-gnu/libc.so.6
+          } 2>&1 | tee results/toolchain.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: ubuntu26-managed-php-8.4.29
+          path: previous
+          run-id: 52880339629
+          github-token: ${{ github.token }}
+      - name: Inspect actual qualified archive and the linked library baseline
+        run: |
+          set -euo pipefail
+          (cd previous; sha256sum -c '*.sha256') || (cd previous; sha256sum -c runtime-php-8.4.29-linux-x86_64-ubuntu26.04.tar.gz.sha256)
+          tar -xzf previous/runtime-php-8.4.29-linux-x86_64-ubuntu26.04.tar.gz -C previous
+          d=previous/runtime-php-8.4.29-linux-x86_64
+          for f in php-cli runtime opcache.so; do echo "=== $f ==="; readelf -n "$d/$f"; ldd "$d/$f"; done | tee results/package.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ubuntu26-cpu-baseline
+          path: results/
