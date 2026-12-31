@@ -57,7 +57,10 @@ jobs:
           package=runtime-php-8.1.34-linux-x86_64
           (cd "dist/$package"; sha256sum -c manifest.sha256)
           sha=$(cut -d' ' -f1 "dist/$package/manifest.sha256")
-          sudo "$d/tensekai" package check "$root/dist/$package/manifest.toml" "$sha"
+          sudo install -d -m 0755 /opt/tensekai-package-qualification
+          sudo cp -a "$root/dist/$package" /opt/tensekai-package-qualification/
+          sudo chown -R root:root "/opt/tensekai-package-qualification/$package"
+          sudo "$d/tensekai" package check "/opt/tensekai-package-qualification/$package/manifest.toml" "$sha"
           grep -Fx 'date.timezone=UTC' "dist/$package/defaults.ini"
           for file in runtime php-cli opcache.so; do
             ldd "dist/$package/$file"
