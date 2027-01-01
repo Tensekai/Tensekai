@@ -6,7 +6,7 @@ Verified source [806364a](https://github.com/Tensekai/Tensekai/commit/806364a3ef
 
 ## Purpose and prerequisites
 
-Supervise foreground background services (Ariel sync/Workerman, queues and similar commands) without PM2 or Forever. Optional, PHP-free master supervision, independent of HTTP dispatch. No internal cron: use Linux crontab or systemd timers; future Kantei panel manages the real OS entries.
+Supervise foreground background services (application sync workers / Workerman, queues and similar commands) without PM2 or Forever. Optional, PHP-free master supervision, independent of HTTP dispatch. No internal cron: use Linux crontab or systemd timers; future Kantei panel manages the real OS entries.
 
 Enable only on a root-launched isolated master with dedicated protected cgroup v2 parent, cpu/memory/pids controllers available, unique unprivileged site UID/GID and canonical root-owned state directory mode 0700. All ancestors must be root-owned and not group/world writable. Create the state directory before starting the master; use the same path across restarts. Do not share a state directory between masters. Example fragments, not a complete host configuration:
 
@@ -21,7 +21,7 @@ For managed PHP register the companion in the existing runtime catalog:
 ```toml
 [runtimes.php85]
 binary = "/opt/tensekai/runtimes/php85/runtime"
-php_version = "8.5.13"
+php_version = "8.5.14"
 [runtimes.php85.cli]
 binary = "/opt/tensekai/runtimes/php85/php-cli"
 sha256 = "REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
@@ -32,14 +32,14 @@ Full distribution contains php-cli and php-cli.sha256 from the matching native P
 ## Register and operate
 
 ```sh
-sudo tensekai process start --site ariel.example.com --name sync --cwd /srv/ariel -- php ariel sync:run
+sudo tensekai process start --site app.example.com --name sync --cwd /srv/myapp -- php bin/console app:sync
 sudo tensekai process list
-sudo tensekai process status --site ariel.example.com --name sync
-sudo tensekai process logs --site ariel.example.com --name sync --bytes 8192
-sudo tensekai process watch --site ariel.example.com --name sync --after 0
-sudo tensekai process restart --site ariel.example.com --name sync
+sudo tensekai process status --site app.example.com --name sync
+sudo tensekai process logs --site app.example.com --name sync --bytes 8192
+sudo tensekai process watch --site app.example.com --name sync --after 0
+sudo tensekai process restart --site app.example.com --name sync
 sudo tensekai process save
-sudo tensekai process stop --site ariel.example.com --name sync
+sudo tensekai process stop --site app.example.com --name sync
 ```
 
 Commands above assume default state path. For a different directory use process --state-dir PATH before the subcommand. Start with -- and argv registers a new definition and starts it; start with site/name only starts an existing one. Update supplies a full replacement definition using the same options as registration; only stopped CLI registrations may be updated/deleted. Update leaves the service stopped; start explicitly. Delete retains protected history and logs. TOML definitions must be changed in administrator configuration. Definitions and intent are persisted on transitions; save is an explicit durable checkpoint, not a prerequisite for normal restoration. The master restores desired running services when restarted; intentional stopped and completed/failed jobs remain stopped/terminal. Boot activation requires the OS service manager. No claim of exactly-once effects in application code.
@@ -76,8 +76,8 @@ auto_start = true
 [sites.processes.command]
 name = "sync"
 executable = "php"
-args = ["ariel", "sync:run"]
-cwd = "/srv/ariel"
+args = ["bin/console", "app:sync"]
+cwd = "/srv/myapp"
 env = { PATH = "/usr/bin:/bin" }
 [sites.processes.command.policy]
 restart = "always"
