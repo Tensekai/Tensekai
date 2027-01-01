@@ -7,7 +7,7 @@
   [![License: MIT](https://img.shields.io/badge/License-MIT-D4A017?style=flat-square)](LICENSE)
   [![Rust](https://img.shields.io/badge/Server-Rust-0F1113?style=flat-square)](https://www.rust-lang.org/)
   [![PHP](https://img.shields.io/badge/Runtime-PHP%20%2F%20Zend-2FB7A7?style=flat-square)](https://www.php.net/)
-  [![Status](https://img.shields.io/badge/Status-Beta-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
+  [![Status](https://img.shields.io/badge/Status-Beta%20candidate-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
 
   [Releases](https://github.com/Tensekai/Tensekai/releases) · [CI and tests](https://github.com/Tensekai/Tensekai/actions) · [Roadmap](ROADMAP.md) · [Brand assets](branding/TENSEKAI.md)
 </div>
