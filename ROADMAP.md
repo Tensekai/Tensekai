@@ -1,6 +1,6 @@
 # Tensekai roadmap
 
-Tensekai is one Rust web server and embedded PHP runtime with Classic and opt-in Isekai. The public beta focuses on a clear installation path, supported configurations and reproducible results.
+Tensekai is one Rust web server and embedded PHP runtime with Classic and opt-in Isekai. Tensekai remains in beta until v1.0.0. The public beta focuses on a clear installation path, supported configurations and reproducible results.
 
 ## 2026-12-28 v0.3.0 release status
 

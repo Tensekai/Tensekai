@@ -1,6 +1,6 @@
 # Final security review: scope and evidence requirements
 
-This page records the evidence and outstanding review for the beta candidate; it is not a final security assertion or independent security certification. Requalify affected paths after a runtime change.
+This page records the evidence and outstanding review for the beta release; it is not a final security assertion or independent security certification. Requalify affected paths after a runtime change.
 
 - **Dependencies:** freeze the exact Cargo locks used by all production builds; audit the same locks against a recorded RustSec advisory database commit. Recheck final PHP source signatures, SHA256, official security support and patch freshness. Check Composer-adapter stock fixture locks and the actual distribution libraries/OCI image inventories. Known findings require remediation or narrowly documented applicability review, never a broad ignore list.
 - **PHP security boundary:** embedded PHP still uses PHP engine code. An upstream memory-safety fix must be incorporated; an HTTP-server restriction may reduce exposure but is not a substitute for the patched runtime. PHP 8.1 and 8.2 are archival upstream branches as of 1 January 2027; PHP 8.2 ended upstream security support on 31 December 2026. Do not claim vendor security fixes for archived editions. [Official supported versions](https://www.php.net/supported-versions.php/) and [current upstream releases](https://www.php.net/news/2026-12-17-1/php-8-2-37-php-8-3-38-php-8-4-29-php-8-5-14-and-php-8-6-1-released).
