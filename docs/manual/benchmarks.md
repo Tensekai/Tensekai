@@ -1,8 +1,8 @@
-# Stable v0.3.0 benchmark evidence and methodology
+# v0.3.0 benchmark evidence and methodology
 
 [Manual index](README.md) · [Tuning](tuning.md) · [Complete primary results](../benchmark-evidence/2026-12-28/FINAL-MATCHED.md)
 
-The stable release uses core `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44` and PHP 8.5.14. [Primary CI 52237442682](https://github.com/Tensekai/Tensekai/actions/runs/52237442682) passed 36 jobs, of which 24 are primary comparison jobs; other jobs test gates or paired modes. Compare only within the same job, path, concurrency and framework fixture.
+The published release uses core `94bfb2e3c7aabfb1c1f5734f1cc2419aa1bdbd44` and PHP 8.5.14. [Primary CI 52237442682](https://github.com/Tensekai/Tensekai/actions/runs/52237442682) passed 36 jobs, of which 24 are primary comparison jobs; other jobs test gates or paired modes. Compare only within the same job, path, concurrency and framework fixture.
 
 - 14 of 14 Classic rows had the highest median RPS among the named competitors. There are two no-database rows; all 12 SQL rows add 5 ms of artificial database response latency. Comparator errors are retained.
 - 48 of 50 Isekai rows had a higher median RPS than FrankenPHP Worker. The two exceptions are Laravel/MySQL read and search at +0.5 ms. This describes median throughput, not reliability or universal superiority.

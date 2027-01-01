@@ -13,12 +13,10 @@ managed multi-satellite hosting package or production benchmark topology.
 ## Registry tags and prerequisites
 
 Use Docker Engine with the Compose v2 plugin on a qualified Linux amd64 host.
-The [GHCR package](https://github.com/Tensekai/Tensekai/pkgs/container/tensekai)
-contains the six exact images from the [publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52264082146).
-The notice-corrected revision is also public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai).
-The six corrected version tags, the default revision tag, and moving aliases were verified anonymously with identical manifest digests in the [revision 2 publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52339325570). Original v0.3.0 immutable tags remain unchanged. The runtime is byte-identical; only the bundled notice inventory changed.
-No registry login is required to pull. Pin the exact version tag for
-reproducible local development.
+The supported download channel for this beta guide is [Docker Hub](https://hub.docker.com/r/tensekai/tensekai).
+The corrected version tags were verified in the [revision 2 publication workflow](https://github.com/Tensekai/Tensekai/actions/runs/52339325570). Original v0.3.0 immutable tags remain unchanged; the runtime is byte-identical.
+Pin the exact version tag for reproducible local development.
+A repeat pull of the default Docker Hub tag succeeded on 1 January 2027; availability of the GHCR mirror was not confirmed in that check.
 
 | PHP | Exact image tag |
 | --- | --- |
@@ -30,9 +28,8 @@ reproducible local development.
 | 8.6.1 | `0.3.0-r2-php8.6.1` |
 
 Image repository: `tensekai/tensekai` (Docker Hub).
-Alternatively use `ghcr.io/tensekai/tensekai` with the same tag.
 `latest` and `0.3.0-r2` reference the PHP 8.5.14 corrected image at publication;
-`php8.1` through `php8.6` are moving minor aliases. PHP 8.1 is upstream
+`php8.1` through `php8.6` are moving minor aliases. PHP 8.1 and 8.2 are upstream
 end-of-life; technical compatibility is not security maintenance.
 Do not use unsupported legacy PHP for public workloads. Native arm64 and
 untested Docker Desktop configurations are not claimed qualified.

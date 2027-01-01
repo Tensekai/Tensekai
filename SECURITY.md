@@ -1,5 +1,7 @@
 # Security reporting
 
-Please report suspected vulnerabilities privately to **info@tensekai.dev**. Do not publish reproduction material involving other people's systems, personal information, credentials, tokens or production logs. Include the Tensekai release, embedded PHP patch, framework/adapter version, configuration, and a minimal synthetic reproducer on an environment you control. Remove secrets from evidence.
+Please report suspected vulnerabilities using [GitHub private vulnerability reporting](https://github.com/Tensekai/Tensekai/security/advisories/new). Do not post sensitive findings as public issues. Include the release, embedded PHP patch, framework/adapter version, configuration and observed behavior; remove credentials, personal data and production logs.
 
-Evaluate the currently published stable release and upstream-maintained PHP series. Technical compatibility with older PHP is not upstream security maintenance. Automated isolation and lifecycle tests do not establish independent security certification or sandbox equivalence. No fixed response-time SLA is promised.
+Tensekai v0.3.0 is a beta candidate. Use a currently supported and qualified PHP minor with the latest security patches. PHP 8.1 and 8.2 are archival upstream releases and technical compatibility does not imply ongoing security maintenance.
+
+See the [release security review](docs/manual/release-security-review.md). Automated qualification is not independent security certification, and no system can promise absolute security. No fixed response-time SLA is promised.

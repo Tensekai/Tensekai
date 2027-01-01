@@ -7,7 +7,7 @@
   [![License: MIT](https://img.shields.io/badge/License-MIT-D4A017?style=flat-square)](LICENSE)
   [![Rust](https://img.shields.io/badge/Server-Rust-0F1113?style=flat-square)](https://www.rust-lang.org/)
   [![PHP](https://img.shields.io/badge/Runtime-PHP%20%2F%20Zend-2FB7A7?style=flat-square)](https://www.php.net/)
-  [![Status](https://img.shields.io/badge/Release-v0.3.0-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
+  [![Status](https://img.shields.io/badge/Status-Beta-D4A017?style=flat-square)](https://github.com/Tensekai/Tensekai/releases)
 
   [Releases](https://github.com/Tensekai/Tensekai/releases) · [CI and tests](https://github.com/Tensekai/Tensekai/actions) · [Roadmap](ROADMAP.md) · [Brand assets](branding/TENSEKAI.md)
 </div>
@@ -18,7 +18,9 @@ Tensekai is an open-source web server and reverse proxy written in Rust, with an
 
 **One runtime. Two modes.** Classic follows the normal PHP request lifecycle. Isekai reuses an initialized application baseline while restoring private request state before the Isekai can be reused. Compatible database I/O can suspend a Fiber, allowing another Isekai to make progress on the same owner thread. No automatic HTTP response caching is required.
 
-**Start here:** [Installation and first configuration](#get-started) · [Operational manual](docs/manual/README.md) · [Stable v0.3.0](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) · [Security reporting](SECURITY.md).
+**Beta candidate:** Tensekai is available for evaluation on the exact qualified release. This is not a claim of independent security certification or suitability for arbitrary production workloads. See [release security review](docs/manual/release-security-review.md).
+
+**Start here:** [Installation and first configuration](#get-started) · [Operational manual](docs/manual/README.md) · [v0.3.0 downloads](https://github.com/Tensekai/Tensekai/releases/tag/v0.3.0) · [Security reporting](SECURITY.md).
 
 ## Classic mode
 
@@ -171,7 +173,7 @@ Review port availability and the generated configuration before explicitly start
 
 ### Docker and Docker Compose
 
-For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). All six exact PHP images and their aliases are public on [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) and [GitHub Container Registry](https://github.com/orgs/Tensekai/packages/container/package/tensekai), with [identical verified revision-2 manifest digests](https://github.com/Tensekai/Tensekai/actions/runs/52339325570). Start with `docker pull tensekai/tensekai:0.3.0-r2` (PHP 8.5.14). The notice correction retains the original runtime bytes; the original immutable tags remain available. The [revision-2 Compose smoke test](https://github.com/Tensekai/Tensekai/actions/runs/52344965165) anonymously pulled all six exact PHP images and verified the documented example.
+For a single trusted local PHP application, the registry image includes the native runtime and matching PHP CLI. See the [Docker installation and Compose guide](docs/manual/docker-candidate.md) and [runnable example](examples/docker-compose/README.md). Use the [Docker Hub](https://hub.docker.com/r/tensekai/tensekai) channel. The default revision-2 tag was pulled again on 1 January 2027; see the [original registry qualification](https://github.com/Tensekai/Tensekai/actions/runs/52339325570) for the recorded image digests. Native Linux amd64 is the qualified architecture. Start with `docker pull tensekai/tensekai:0.3.0-r2` (PHP 8.5.14). The notice correction retains the original runtime bytes; the original immutable tags remain available. The [revision-2 Compose smoke test](https://github.com/Tensekai/Tensekai/actions/runs/52344965165) anonymously pulled all six exact PHP images and verified the documented example.
 
 For a local PHP project with an `htdocs/index.php` and a `Madosho` containing `isekai = false`, place this `compose.yaml` in the project root:
 
@@ -300,11 +302,13 @@ Choose the relevant public Composer package (v0.3.0):
 | [Symfony](https://github.com/Tensekai/adapter-symfony) | `composer require tensekai/adapter-symfony:^0.3` | [Packagist](https://packagist.org/packages/tensekai/adapter-symfony) |
 | [Framework-free PHP](https://github.com/Tensekai/adapter-php) | `composer require tensekai/adapter-php:^0.3` | [Packagist](https://packagist.org/packages/tensekai/adapter-php) |
 
-Each package has one public stable release and the main development branch. Use the actual tested framework/runtime combinations in its integration README.
+Each adapter has a published v0.3.0 release and the main development branch. Use the actual tested framework/runtime combinations in its integration README.
 
 The actual eligible Composer package and entrypoint are required; the file alone does not make arbitrary PHP applications safe to run in Isekai.
 
 ## Performance and verification boundary
+
+The default embedded PHP release is 8.5.14. PHP 8.3, 8.4, 8.5 and 8.6 remain upstream-supported as of 1 January 2027. PHP 8.1 and 8.2 builds are archival compatibility options, not maintained upstream security branches. Use a currently supported minor and its latest qualified security patch. [PHP support policy](https://www.php.net/supported-versions.php).
 
 For Laravel Isekai, the ordinary booted in-memory router is already warm. Optional route caching is supported but compiled closure routes may add work. [Matched router evidence](docs/LARAVEL-ISEKAI-THROUGHPUT.md).
 

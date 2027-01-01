@@ -1,6 +1,6 @@
 # Tensekai — implementation manual
 
-This manual documents stable v0.3.0 and its exact qualified runtime. Historical evidence and experimental paths are marked separately. Use the [release and qualification status](../../ROADMAP.md#2026-12-28-v030-release-status) and [post-release review](../../ROADMAP.md#prelaunch-review) before deployment.
+This manual documents v0.3.0, its exact qualified runtime and the beta evaluation scope. It does not assert production readiness. Historical evidence and experimental paths are marked separately. Use the [release and qualification status](../../ROADMAP.md#2026-12-28-v030-release-status) and [post-release review](../../ROADMAP.md#prelaunch-review) before deployment.
 
 | Start here | What you will learn |
 |---|---|
